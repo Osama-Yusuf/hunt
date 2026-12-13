@@ -1,1 +1,1 @@
-From the repository root on macOS with Node 22+, Google Chrome and Homebrew ffmpeg installed, run `npm ci --ignore-scripts && npm run build:prep && (cd src-tauri && cargo build) && node scripts/demo-gif/capture.mjs`. For subsequent captures, run just the Node command. It starts its own demo server and temporary Chrome profile and writes `docs/demo.gif` and `docs/demo.png`.
+The README capture now builds the trailer, reduced-motion poster and dashboard screenshots. The original command runs the new renderer. See the [regeneration instructions](../trailer/README.md).

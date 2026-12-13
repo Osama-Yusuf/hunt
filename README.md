@@ -7,11 +7,11 @@ Formerly DevDock.
 Find which project or coding agent started a dev server on your Mac, then jump to its session or stop the server.
 
 <picture>
-  <source media="(prefers-reduced-motion: reduce)" srcset="docs/demo.png">
-  <img src="docs/demo.gif" alt="Port 3000 belongs to Claude Code in the storefront tmux session on feat/checkout. Home shows the same server using 246% CPU with a Stop button." />
+  <source media="(prefers-reduced-motion: reduce)" srcset="docs/hero-poster.png">
+  <img src="docs/hero.gif" alt="Hunt traces port 3000 to Claude Code in storefront on feat/checkout, opens its terminal, then stops the server using 246% CPU." />
 </picture>
 
-[Download for macOS](https://github.com/Osama-Yusuf/hunt/releases/latest) · [View the still image](docs/demo.png)
+[Download for macOS](https://github.com/Osama-Yusuf/hunt/releases/latest) · [Watch in HD](docs/hero.mp4) · [View the still image](docs/hero-poster.png)
 
 ## Port 3000 already in use?
 
@@ -93,7 +93,7 @@ If Gatekeeper blocks an unsigned or unnotarized build you trust, use System Sett
 
 The screenshots come from demo mode, which runs the real UI on seeded data: `DEVDOCK_DEMO=1 DEVDOCK_PORT=4010 cargo run -- serve` in `src-tauri`, then open the link it prints. Use `serve` only for that: in a browser, every other server on 127.0.0.1 gets the key cookie too.
 
-To rebuild the README animation and still, follow the [demo capture instructions](scripts/demo-gif/README.md).
+To regenerate the trailer, poster and screenshots, follow the [trailer capture instructions](scripts/trailer/README.md).
 
 Run `npm run perfcheck` before a PR. It compares memory and CPU of your tree against `origin/main` in demo mode (`--quick` takes about 12 minutes; `--help` lists the rest).
 
