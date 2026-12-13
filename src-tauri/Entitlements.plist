@@ -2,7 +2,7 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-  <!-- the hardened runtime blocks Apple Events without it: DevDock drives Terminal, Ghostty and app quits through osascript -->
+  <!-- the hardened runtime blocks Apple Events without it: Hunt drives Terminal, Ghostty and app quits through osascript -->
   <key>com.apple.security.automation.apple-events</key>
   <true/>
 </dict>

@@ -1,10 +1,10 @@
-// devdock-key: DevDock's action key, kept in the Secure Enclave.
+// devdock-key: Hunt's action key, kept in the Secure Enclave.
 // The private key never leaves the chip; the file only holds a blob this Mac's
 // Secure Enclave can use. Every signature needs Touch ID (or the login password).
 //
 //   devdock-key pubkey <keyfile>          creates the key if missing, prints its public key (base64 SPKI)
 //   devdock-key sign <keyfile> <reason>   signs stdin, prints base64 DER ECDSA P-256/SHA-256
-//   devdock-key unlock <reason>           Touch ID (or the login password) to open DevDock; exit 0 = you
+//   devdock-key unlock <reason>           Touch ID (or the login password) to open Hunt; exit 0 = you
 //
 // Build: swiftc -O native/devdock-key.swift -o native/devdock-key
 import CryptoKit

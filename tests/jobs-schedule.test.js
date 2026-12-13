@@ -71,7 +71,7 @@ test('cron Every N only takes even steps', () => {
 });
 
 const { commandOf } = jobsView;
-test('the command box edits only what DevDock wrote', () => {
+test('the command box edits only what Hunt wrote', () => {
   assert.deepEqual(commandOf({ kind: 'launchd', args: ['/bin/sh', '-c', 'echo "a b" | tee x'] }), { text: 'echo "a b" | tee x', editable: true });
   assert.deepEqual(commandOf({ kind: 'launchd', args: ['/usr/bin/rsync', '-a', '/my dir', "it's"] }), { text: "/usr/bin/rsync -a '/my dir' 'it'\\''s'", editable: false });
   assert.equal(commandOf({ kind: 'launchd', hasProgram: true, args: ['/bin/sh', '-c', 'x'] }).editable, false);
@@ -265,7 +265,7 @@ test('each step gates Next with a reason, and Create checks them all', () => {
   assert.equal(J.stepError('pick', base), 'Pick a template', 'a new job leaves Template only once one is picked');
   assert.equal(J.stepError('pick', s({ picked: true })), '');
   assert.equal(J.stepError('pick', s({ edit: true })), '');
-  assert.equal(J.stepError('what', s({ tpl: 'clean', v: { cleaners: ['npm'] }, buildErr: 'DevDock won’t schedule a clean of that folder' })), 'DevDock won’t schedule a clean of that folder', 'the server refusal holds Next');
+  assert.equal(J.stepError('what', s({ tpl: 'clean', v: { cleaners: ['npm'] }, buildErr: 'Hunt won’t schedule a clean of that folder' })), 'Hunt won’t schedule a clean of that folder', 'the server refusal holds Next');
   assert.equal(J.stepError('what', s({ command: ' ' })), 'Type a command');
   assert.equal(J.stepError('what', s({ tpl: 'clean', v: { cleaners: [] } })), 'Pick at least one thing to clean');
   assert.equal(J.stepError('what', s({ tpl: 'clean', v: { cleaners: ['folder'], dir: '', older: 30 } })), 'Pick the folder to clean');

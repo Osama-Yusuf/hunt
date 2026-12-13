@@ -163,7 +163,7 @@
       <div class="un-rv-head"><span class="un-ico un-ico-none">${WT_ICON}</span><div><h3>Remove ${plan.length === 1 ? 'this worktree' : plural(plan.length, 'worktree')}</h3><span>The folders go. Branches and commits stay in the repo</span></div><b class="un-rv-total"></b></div>
       <div class="st-plan bin-plan wt-plan"><ul>${plan.map(w => `<li data-path="${esc(w.path)}"><i class="bin-sw wt-sw-${w.state}"></i>
         <span class="bin-rv"><b>${esc(wtName(w))} <em>${esc(w.branch || 'detached')}</em></b><span title="${esc(w.path)}">${esc(tildify(w.path))}</span><span>${esc(wtWhat(w))}</span></span><span></span><span></span></li>`).join('')}</ul></div>
-      <p class="st-fine">Runs <code>git worktree remove &lt;folder&gt;</code> for each, without --force. DevDock checked each has no changes and no ignored files that a build doesn't make again; node_modules and build output go with it.</p>
+      <p class="st-fine">Runs <code>git worktree remove &lt;folder&gt;</code> for each, without --force. Hunt checked each has no changes and no ignored files that a build doesn't make again; node_modules and build output go with it.</p>
       <div class="st-review-btns"><button class="hbtn" id="wtCancel">Cancel</button><button class="un-danger" id="wtGo">Remove ${plan.length === 1 ? 'it' : plan.length}</button></div>
     </div>`;
     document.body.appendChild(ov);
@@ -231,7 +231,7 @@
     if (!a) return;
     sourceAction('coding', 'focus', { pid }).then(r => { window.rexHint?.(r); if (r?.here) openHere(pid); });
   }
-  // a multiplexer pane, opened in DevDock's own terminal
+  // a multiplexer pane, opened in Hunt's own terminal
   function openHere(pid) {
     closeAllMenus();
     const w = byPid(String(pid))?.where;

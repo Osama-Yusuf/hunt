@@ -94,30 +94,9 @@
       margin-bottom: 28px;
       border-bottom-color: var(--border);
     }
+    .card-header > img { border-radius: 22%; flex-shrink: 0; }
     .card-header .stats-left { grid-column: 3; grid-row: 1; min-width: 0; }
     .header-actions { grid-column: 4; grid-row: 1; }
-
-    .logo {
-      width: 36px; height: 36px;
-      border-radius: 10px;
-      background: rgba(255, 255, 255, 0.06);
-      border: 1px solid rgba(255, 255, 255, 0.08);
-      display: flex; align-items: center; justify-content: center;
-    }
-
-    html[data-theme="light"] .logo {
-      background: rgba(15, 23, 42, 0.08);
-      border-color: rgba(15, 23, 42, 0.1);
-    }
-
-    html[data-theme="light"] .logo svg rect:not([fill="#22c55e"]) {
-      fill: #1e293b;
-    }
-
-    @keyframes logoShimmer {
-      0%, 100% { background-position: 0% 50%; }
-      50% { background-position: 100% 50%; }
-    }
 
     .title { font-size: 1.2rem; font-weight: 700; color: var(--accent-title); }
     .subtitle { font-size: 0.78rem; color: var(--text-muted); margin-top: 1px; }
@@ -3203,8 +3182,7 @@ body.bin-dragging, body.bin-dragging * { cursor: grabbing !important; user-selec
     @keyframes ob-step { from { opacity: 0; transform: translateX(calc(var(--dir, 1) * 18px)); } }
     .ob h1 { font-size: 1.55rem; font-weight: 650; letter-spacing: -.02em; line-height: 1.2; color: var(--text); margin: 0 auto 8px; max-width: 26ch; text-wrap: balance; }
     .ob-lead { color: var(--text-muted); font-size: .9rem; margin-bottom: 26px; }
-    .ob-hero { display: inline-grid; place-items: center; width: 72px; height: 72px; border-radius: 18px; margin: 6px 0 22px;
-      background: linear-gradient(160deg, #1f2937, #0b0f15); box-shadow: 0 10px 30px rgba(0,0,0,.25), 0 0 0 1px rgba(255,255,255,.06) inset; }
+    .ob-hero { width: 72px; height: 72px; margin: 6px 0 22px; }
     .ob-tiles { display: grid; grid-template-columns: repeat(var(--n, 5), 1fr); gap: 10px; }
     .ob-tile[hidden] { display: none; }
     .ob-tile { --hue: var(--accent); padding: 14px 8px 12px; border-radius: 14px; display: grid; justify-items: center; gap: 2px;

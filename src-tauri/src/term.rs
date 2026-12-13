@@ -1,4 +1,4 @@
-//! Terminals inside DevDock: the source's command (tmux attach, ssh, docker exec...) runs in a
+//! Terminals inside Hunt: the source's command (tmux attach, ssh, docker exec...) runs in a
 //! real pty, rendered by xterm.js in the page, so prefix keys, copy mode and mouse behave like Terminal.
 use crate::state::Ctx;
 use portable_pty::{native_pty_system, Child, CommandBuilder, MasterPty, PtySize};
@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use tokio::sync::mpsc::UnboundedSender;
 
-/// Set by multiplexers: DevDock started inside one would make the attach refuse to nest
+/// Set by multiplexers: Hunt started inside one would make the attach refuse to nest
 const NESTING_VARS: &[&str] = &["TMUX", "TMUX_PANE", "ZELLIJ", "ZELLIJ_SESSION_NAME", "STY", "HERDR_SESSION", "HERDR_SOCKET_PATH"];
 
 type Writer = Arc<Mutex<Box<dyn Write + Send>>>;
@@ -58,7 +58,7 @@ impl Utf8Stream {
     }
 }
 
-const BLOCKED: &str = "\r\n\x1b[33mmacOS kept DevDock off your local network. Turn on DevDock in System Settings > Privacy & Security > Local Network, then try again.\x1b[0m\r\n";
+const BLOCKED: &str = "\r\n\x1b[33mmacOS kept Hunt off your local network. Turn on Hunt in System Settings > Privacy & Security > Local Network, then try again.\x1b[0m\r\n";
 
 fn send(out: &UnboundedSender<String>, generation: Option<u64>, mut msg: Value) {
     if let Some(g) = generation { msg["gen"] = json!(g); }

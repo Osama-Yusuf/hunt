@@ -1,4 +1,4 @@
-//! Updates the way Chrome and Sparkle apps do them: DevDock checks the latest GitHub release's
+//! Updates the way Chrome and Sparkle apps do them: Hunt checks the latest GitHub release's
 //! latest.json in the background, downloads the new app, verifies its signature against the
 //! public key built into this one, and swaps the bundle in place. The page then offers
 //! "Restart to update"; quitting normally also lands in the new version. No server needed.
@@ -10,7 +10,7 @@ use std::time::Duration;
 use tauri::AppHandle;
 use tauri_plugin_updater::UpdaterExt;
 
-const RELEASES: &str = "https://github.com/Osama-Yusuf/devdock/releases";
+const RELEASES: &str = "https://github.com/Osama-Yusuf/hunt/releases";
 const EVERY: Duration = Duration::from_secs(6 * 3600);
 
 static APP: OnceLock<AppHandle> = OnceLock::new();
@@ -26,7 +26,7 @@ fn status() -> &'static Mutex<Status> {
 
 /// Quit and open again: what macOS needs before a Full Disk Access grant takes effect
 pub fn relaunch() -> ApiResult<serde_json::Value> {
-    let a = APP.get().ok_or_else(|| ApiErr::new(503, "Restart DevDock yourself: this isn't the app"))?.clone();
+    let a = APP.get().ok_or_else(|| ApiErr::new(503, "Restart Hunt yourself: this isn't the app"))?.clone();
     tauri::async_runtime::spawn(async move { tokio::time::sleep(Duration::from_millis(400)).await; a.restart(); });
     Ok(serde_json::json!({ "restarting": true }))
 }

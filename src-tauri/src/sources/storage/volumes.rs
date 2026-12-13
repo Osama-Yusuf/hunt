@@ -175,7 +175,7 @@ impl Storage {
     }
 }
 
-/// Can DevDock read everything? Opening the privacy database answers without a prompt
+/// Can Hunt read everything? Opening the privacy database answers without a prompt
 /// Only readable with Full Disk Access. macOS 27 has no per-user TCC.db any more, so the system one counts too
 pub fn full_disk_access() -> bool {
     [home().join("Library/Application Support/com.apple.TCC/TCC.db"), "/Library/Application Support/com.apple.TCC/TCC.db".into()]
@@ -338,7 +338,7 @@ fn fdesetup() -> Option<bool> {
 /// it as a folder (a nobrowse or otherwise unlisted mount), Err for a .dmg or Time Machine mount
 pub(super) fn disk_pick(path: &str, listed: bool, excluded: bool) -> Result<Option<String>, &'static str> {
     if path == "/" || path == DATA { return Ok(Some("/".into())); }
-    if excluded { return Err("DevDock doesn't map disk images or Time Machine disks"); }
+    if excluded { return Err("Hunt doesn't map disk images or Time Machine disks"); }
     Ok(listed.then(|| path.to_string()))
 }
 

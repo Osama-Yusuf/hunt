@@ -219,7 +219,7 @@
     full: 'Full access: it runs any command without asking, including stopping or deleting things.',
     claude: 'Read-only: only inspection commands (docker ps/inspect/logs, kubectl get/describe/logs, ps, lsof, git status, cat…).',
     opencode: 'Read-only: only inspection commands (docker ps/inspect/logs, kubectl get/describe/logs, ps, lsof, git status, cat…).',
-    codex: "Read-only: Codex's sandbox can't change files or reach Docker; it works from the snapshot DevDock attaches.",
+    codex: "Read-only: Codex's sandbox can't change files or reach Docker; it works from the snapshot Hunt attaches.",
   };
   const KIND_ICON = {
     server: '<path d="M4 4h16v6H4zM4 14h16v6H4z"/><path d="M8 7h.01M8 17h.01"/>',

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Signs agent releases with DevDock's Ed25519 release key, in OpenSSH's signature format,
+// Signs agent releases with Hunt's Ed25519 release key, in OpenSSH's signature format,
 // so any server checks it with stock `ssh-keygen -Y verify`: no extra tools to install.
 //
 //   node agent/release-sign.js keygen          create the key (once; back it up, keep it off GitHub)

@@ -2,7 +2,7 @@
 //! agents ran in, each with what removing it would lose. Removing is `git worktree remove`
 //! without --force, and only when nothing would be lost: git refuses changes itself, but it
 //! deletes ignored files (.env, a local database) and, with showUntrackedFiles=no, untracked
-//! ones, so DevDock checks those first. The branch stays.
+//! ones, so Hunt checks those first. The branch stays.
 use crate::util::{find_bin, home, run, secs};
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};

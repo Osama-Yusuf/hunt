@@ -185,7 +185,7 @@ function vitalsPanel(source) {
     cpu: '% of one core, like Activity Monitor. Grouped by what started it: a dev server or agent owns everything it launched.',
     mem: 'Memory like Activity Monitor. macOS processes show resident memory: macOS doesn\'t share their exact footprint.',
     disk: 'Reads and writes by your processes. macOS doesn\'t share other users\' disk use, so its own services aren\'t listed.',
-    net: 'Traffic on every interface but loopback, so not DevDock talking to your dev servers. From macOS\'s nettop, which runs only while this is open.',
+    net: 'Traffic on every interface but loopback, so not Hunt talking to your dev servers. From macOS\'s nettop, which runs only while this is open.',
   };
 
   // how much of the period is recorded, said plainly
@@ -193,7 +193,7 @@ function vitalsPanel(source) {
   function coverage() {
     if (live() || !(source ? data?.covered : data?.groups?.length)) return '';
     const of = PERIODS.find(p => p[0] === period)[1];
-    const gap = data.covered < period * 60 * 0.9 ? `Recorded ${span(data.covered)} of the last ${of}: DevDock records only while it runs. ` : '';
+    const gap = data.covered < period * 60 * 0.9 ? `Recorded ${span(data.covered)} of the last ${of}: Hunt records only while it runs. ` : '';
     const net = !source && open === 'net' ? `Per-app traffic covers ${span(data.netCovered)}, the time this view was open; the total above is the whole Mac. ` : '';
     return gap + net;
   }
@@ -203,7 +203,7 @@ function vitalsPanel(source) {
     if (live()) return `Nothing is using the ${m.label.toLowerCase()} right now.`;
     if (!data.on) return 'App usage isn\'t being recorded. <button class="link-btn" onclick="DevDockViews.vitals.settings()">Turn it on in Settings</button>';
     if (!source && open === 'net' && !data.netCovered) return '<span class="tp-rec"><i></i>Recording per-app traffic now.</span> The first minute shows up here in about 2 minutes, and it keeps recording while this view is open. <button class="link-btn" onclick="DevDockViews.vitals.period(\'live\')">Watch it live</button>';
-    return data.covered ? `Nothing used the ${m.label.toLowerCase()} in this period.` : 'Nothing recorded yet. DevDock records once a minute: check back in a couple of minutes.';
+    return data.covered ? `Nothing used the ${m.label.toLowerCase()} in this period.` : 'Nothing recorded yet. Hunt records once a minute: check back in a couple of minutes.';
   }
 
   function render() {

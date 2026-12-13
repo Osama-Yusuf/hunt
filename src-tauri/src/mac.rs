@@ -7,7 +7,7 @@ use objc2_service_management::{SMAppService, SMAppServiceStatus};
 use std::ptr::NonNull;
 
 /// Touch ID, or the login password when there's no sensor or the lid is closed. The prompt reads
-/// "DevDock is trying to <reason>". Blocks until answered; true only when it's you.
+/// "Hunt is trying to <reason>". Blocks until answered; true only when it's you.
 pub fn authenticate(reason: &str) -> bool {
     let (tx, rx) = std::sync::mpsc::channel();
     let ctx = unsafe { LAContext::new() };
@@ -39,7 +39,7 @@ pub fn on_lock(f: impl Fn() + 'static) {
     }
 }
 
-/// A banner from DevDock in Notification Center. macOS asks once whether DevDock may notify;
+/// A banner from Hunt in Notification Center. macOS asks once whether Hunt may notify;
 /// outside an app bundle (cargo run, `serve`) there's no Notification Center, so nothing shows.
 pub fn notify(title: &str, body: &str) {
     use objc2_foundation::{NSBundle, NSUUID};
@@ -66,7 +66,7 @@ const OFF: [&str; 2] = ["WebKitDebugAcceleratedDrawingEnabled", "NSAutoFillHeuri
 ///   time the page repaints (Apps does every few seconds), so the total swings by that much. Drawn
 ///   on the CPU it looks the same and stays flat, for ~0.2% of a core.
 /// - Once the window has focus, AppKit looks for password and contact fields to AutoFill and starts
-///   an 11 MB helper for it. DevDock has none.
+///   an 11 MB helper for it. Hunt has none.
 pub fn register_defaults() {
     use objc2::runtime::AnyObject;
     use objc2_foundation::{NSDictionary, NSNumber, NSUserDefaults};

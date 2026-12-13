@@ -1,6 +1,6 @@
 // Machines tab: servers running devdock-agent, from src-tauri/src/sources/machines.rs.
 // A card per machine (your name, emoji or picture, colour), a sheet to add one with the
-// scope you choose, and a page per machine with the same tabs as DevDock: Overview (what
+// scope you choose, and a page per machine with the same tabs as Hunt: Overview (what
 // needs you, like Home), Processes, Ports, Containers, Terminal and Settings.
 (function () {
   const view = document.getElementById('machinesView');
@@ -108,7 +108,7 @@
         ${(() => { const l = live(m).filter(i => i.type !== 'offline' && i.severity !== 'done'); return l.length ? `<div class="missues sev-${l.some(i => i.severity === 'critical') ? 'critical' : 'tidy'}">${ICON.warn}${[...new Set(l.map(i => LABEL[i.type]))].join(' · ')}</div>` : ''; })()}
         ${s ? `<div class="mrings">${ring(s.cpu?.usage || 0, 'CPU', 'var(--accent)')}${ring(s.mem ? pct(s.mem.used, s.mem.total) : 0, 'Memory', '#a78bfa')}${ring(d ? pct(d.used, d.total) : 0, 'Disk', '#34d399')}
           <div class="mnet"><span class="down">↓ ${rate(n.rx)}</span><span>↑ ${rate(n.tx)}</span>${sparkline(m.spark?.cpu, { color: 'var(--accent)', w: 96, h: 28 })}</div></div>`
-        : `<div class="mempty">${m.status === 'untrusted' ? 'DevDock stopped talking to it: its key isn\'t the one you paired.' : esc(m.error || 'No data yet')}</div>`}
+        : `<div class="mempty">${m.status === 'untrusted' ? 'Hunt stopped talking to it: its key isn\'t the one you paired.' : esc(m.error || 'No data yet')}</div>`}
         <footer>
           <span>${h ? `${h.cores} cores · ${bytes(h.memTotal)} · up ${dur(s.uptime)}` : ''}</span>
           <span class="mshield" title="${layersOn(m)} of 5 security layers on">${ICON.shield}${s?.version ? `v${esc(s.version)}` : ''}</span>
@@ -161,7 +161,7 @@
         <div class="mlink-node">${ICON.server}<span>Your machine</span></div>
       </div>
       <ol class="msteps">
-        <li><b>1</b><span>Tell DevDock where it is</span></li>
+        <li><b>1</b><span>Tell Hunt where it is</span></li>
         <li><b>2</b><span>Run one command on it</span></li>
         <li><b>3</b><span>Check the key, and it's paired</span></li>
       </ol>
@@ -213,7 +213,7 @@
       <div class="modal-header"><div class="modal-title">Check ${esc(m.name)}'s key</div><button class="modal-close" onclick="DevDockViews.machines.close()">&times;</button></div>
       <p class="msub">An agent answered with the pairing code. The install on ${esc(m.host)} printed its key as it finished: pair only if it's this one.</p>
       <div class="mkey big">${esc(m.keyCode)}</div>
-      <p class="msub">If it differs, something else on the network or on that machine answered first. DevDock forgets it, and you can start over.</p>
+      <p class="msub">If it differs, something else on the network or on that machine answered first. Hunt forgets it, and you can start over.</p>
       <div class="modal-footer"><button class="hbtn danger" onclick="DevDockViews.machines.confirm('${m.id}', false)">It doesn't match</button>
         <button class="btn-primary" onclick="DevDockViews.machines.confirm('${m.id}', true)">${ICON.check}It matches</button></div>`);
     if (m && m.status !== 'pending') { // paired while the sheet was open
@@ -228,13 +228,13 @@
   // ── Step 3: run the command, and a short tour of what it does ─────
   // Each stop lights up its part of the command and plays a small loop that shows the idea.
   const TOUR = [
-    ['download', 'It fetches the installer and checks it', 'The download must match the installer inside this DevDock, byte for byte. The installer then only accepts an agent signed with DevDock\'s release key.',
+    ['download', 'It fetches the installer and checks it', 'The download must match the installer bundled with Hunt, byte for byte. The installer then only accepts an agent signed with Hunt\'s release key.',
       [/curl -fsSLo "\$d\/i\.sh" \S+/, /grep -q "\^[0-9a-f]+ "/]],
     ['master', 'It trusts only this Mac', 'This Mac\'s key fingerprint is baked in. Anything else that knocks on the agent\'s port is turned away, even on your own network.', [/--master \S+/]],
     ['token', 'A one-time code proves it\'s yours', 'The code works once, within an hour. It goes to the installer on its input, so it never shows up in a command line other users could read.', [/t=[^;]+;/, /IFS= read -r t/]],
-    ['scope', 'It shares only what you picked', 'The list is written into the agent\'s settings. Only root on that machine can widen it later, never DevDock.', [/--scope \S+/, /--action-key \S+/]],
+    ['scope', 'It shares only what you picked', 'The list is written into the agent\'s settings. Only root on that machine can widen it later, never Hunt.', [/--scope \S+/, /--action-key \S+/]],
     ['sandbox', 'It runs locked down', 'Root access is only needed to set up the service. The agent itself runs as its own user, with no privileges and a 64 MB memory cap.', [/"\$@" "\$d\/i\.sh"/]],
-    ['key', 'You check its key', 'When it finishes it prints the agent\'s key. DevDock shows you the same key before it trusts the machine.', []],
+    ['key', 'You check its key', 'When it finishes it prints the agent\'s key. Hunt shows you the same key before it trusts the machine.', []],
   ];
   function marked(cmd, res) {
     const hits = [];
@@ -276,7 +276,7 @@
       <h3 class="mwz-q">How do you want to run it?</h3>
       <div class="mpresets">
         <label class="mpreset"><input type="radio" name="how" value="ssh" ${how === 'ssh' ? 'checked' : ''} onchange="DevDockViews.machines.set('how', 'ssh')">
-          <span class="mpreset-ic">${ICON.term}</span><span><b>Run it for me<em>Recommended</em></b><small>DevDock runs the installer over SSH. sudo or doas may ask for your password.</small></span></label>
+          <span class="mpreset-ic">${ICON.term}</span><span><b>Run it for me<em>Recommended</em></b><small>Hunt runs the installer over SSH. sudo or doas may ask for your password.</small></span></label>
         <label class="mpreset"><input type="radio" name="how" value="paste" ${how === 'paste' ? 'checked' : ''} onchange="DevDockViews.machines.set('how', 'paste')">
           <span class="mpreset-ic">${ICON.copy}</span><span><b>I'll paste it myself</b><small>Copy one command and run it in any terminal on ${esc(m.name)}.</small></span></label>
       </div>
@@ -299,7 +299,7 @@
     ['custom', ICON.sliders, 'Choose myself', 'Pick exactly what it may share.', null],
   ];
   const STEPS = ['Where', 'Access', 'Install'];
-  let found = null; // machines DevDock spotted on this Mac's network, fetched once per open
+  let found = null; // machines Hunt spotted on this Mac's network, fetched once per open
   function defaultName(host) {
     const addr = host.startsWith('[') && host.endsWith(']') ? host.slice(1, -1) : host;
     const octets = addr.split('.');
@@ -325,7 +325,7 @@
     }
     const custom = f.preset === 'custom';
     sheet('maddSheet', `${head}
-      <h3 class="mwz-q">What may DevDock do on ${esc(f.name || f.host)}?</h3>
+      <h3 class="mwz-q">What may Hunt do on ${esc(f.name || f.host)}?</h3>
       <div class="mpresets">${PRESETS.map(([k, ic, t, d]) => `<label class="mpreset"><input type="radio" name="preset" value="${k}" ${f.preset === k ? 'checked' : ''} onchange="DevDockViews.machines.set('preset', this.value)">
         <span class="mpreset-ic">${ic}</span><span><b>${t}${k === 'watch' ? '<em>Recommended</em>' : ''}</b><small>${d}</small></span></label>`).join('')}</div>
       ${custom ? `<div class="mscopes mcompact">${SCOPES.map(([k, label, hint]) => `<label class="mscope" title="${esc(hint)}"><input type="checkbox" ${f.scope[k] ? 'checked' : ''} onchange="DevDockViews.machines.scope('${k}', this.checked)"><span><b>${label}</b></span></label>`).join('')}</div>` : ''}
@@ -393,7 +393,7 @@
     if (look) lookHTML();
   }
 
-  // ── One machine: a page with the same tabs as DevDock itself ───────
+  // ── One machine: a page with the same tabs as Hunt itself ───────
   const TABS = [
     ['overview', 'Home'], ['ports', 'Ports', 'ports'], ['sessions', 'Sessions'], ['containers', 'Containers', 'containers'],
     ['agents', 'Agents', 'processes'], ['processes', 'Processes', 'processes'], ['services', 'Services'], ['settings', 'Settings'],
@@ -550,7 +550,7 @@
   // and esc() quotes come back as quotes before an onclick runs. Values ride in data-*.
   const actBtn = (m, action, target, label, cls, content, title = '') => `<button class="${cls}" title="${esc(title)}" data-id="${m.id}" data-a="${action}"
     data-t="${esc(String(target ?? ''))}" data-l="${esc(String(label ?? ''))}" onclick="DevDockViews.machines.act(this)">${content}</button>`;
-  // The row's ⋯ menu, shown on hover, the same as every other DevDock table
+  // The row's ⋯ menu, shown on hover, the same as every other Hunt table
   const canAct = m => m.scope?.actions && m.status === 'online';
   function rowMenu(id, items) {
     items = items.filter(Boolean).join('');
@@ -769,7 +769,7 @@
         ${rowMenu(`mg-${a.pid}`, [`<button onclick="closeAllMenus();DevDockViews.machines.tab('sessions')">${ICON.term}Find its session</button>`, copyItem(a.pid, 'PID'),
           signed(m, 'process-stop', a.pid, a.name, ICON.stop, 'Stop'), signed(m, 'process-kill', a.pid, a.name, ICON.close, 'Force quit', 'danger')])}</tr>`]);
       return filters + table(regions, [['Agent', '', 'name'], ['State'], ['User', '', 'user'], ['PID', '', 'pid'], ['CPU', '', 'cpu'], ['Memory', '', 'mem'], ...(started ? [['Running for', 'num', 'start']] : []), ['']], rows,
-        'No agents match.', 'mtable magents') + '<p class="hcap mnote">Working means it\'s using CPU. Over SSH DevDock can\'t tell when one is waiting on you.</p>';
+        'No agents match.', 'mtable magents') + '<p class="hcap mnote">Working means it\'s using CPU. Over SSH Hunt can\'t tell when one is waiting on you.</p>';
     }
     if (mtab === 'ports') {
       const publishers = new Map();
@@ -843,7 +843,7 @@
     return '';
   }
 
-  // Terminal: your own SSH from this Mac, in DevDock's terminal. The agent plays no part.
+  // Terminal: your own SSH from this Mac, in Hunt's terminal. The agent plays no part.
   function termHTML(m, regions) {
     const x = muxes[m.id] || {};
     const rows = (x.sessions || []).map(t => [JSON.stringify([t.mux, t.name]), `<button class="mrowbtn" data-id="${m.id}" data-mux="${esc(t.mux)}" data-s="${esc(t.name)}" onclick="DevDockViews.machines.attach(this.dataset.id, this.dataset.mux, this.dataset.s)">
@@ -930,14 +930,14 @@
         <label class="mlistrow"><span>SSH target</span><input class="minline right mono" value="${esc(m.ssh || '')}" placeholder="Automatic" onchange="DevDockViews.machines.customize('${m.id}', {ssh: this.value.trim()}, this)"></label>
         <label class="mlistrow"><span>Pair again</span><input name="repair" class="minline right mono" placeholder="code from sudo /usr/local/bin/devdock-agent pair" spellcheck="false"><button class="link-btn" onclick="DevDockViews.machines.repair('${m.id}')">Pair</button></label>
       </div></section>
-      <section class="mgroup"><div class="mlist"><button class="mrowbtn danger" onclick="DevDockViews.machines.remove('${m.id}')">${ICON.trash}<b>Remove from DevDock</b></button></div></section>
+      <section class="mgroup"><div class="mlist"><button class="mrowbtn danger" onclick="DevDockViews.machines.remove('${m.id}')">${ICON.trash}<b>Remove from Hunt</b></button></div></section>
     </div><div>${securityHTML(m)}</div></div>`;
   }
 
   // advisory only: the button always works, a known problem just shows next to it
   function shellHint(m) {
     const why = reach[m.id]?.reason, ssh = `ssh ${esc(m.ssh || m.host)}`;
-    return { why: why ? ` · ${esc(why)}` : '', title: why ? `${esc(why)}: ${ssh} may not connect` : `${ssh} in DevDock` };
+    return { why: why ? ` · ${esc(why)}` : '', title: why ? `${esc(why)}: ${ssh} may not connect` : `${ssh} in Hunt` };
   }
   function shellBtn(m) {
     const h = shellHint(m);
@@ -955,7 +955,7 @@
         <div class="mpid">${avatar(m, 44)}<div class="mtitle"><b>${esc(m.name)}</b><span>${esc(h?.hostname || m.host)}${h?.distro ? ` · ${esc(h.distro)}` : ''}${s ? ` · up ${dur(s.uptime)}` : ''}</span></div>${statusPill(m)}</div>
         ${shellBtn(m)}
       </header>
-      ${m.status === 'untrusted' ? `<div class="malert">${ICON.warn}<div><b>This machine's key changed.</b> DevDock stopped talking to it. If you reinstalled the agent, run <code>sudo /usr/local/bin/devdock-agent pair</code> there and paste the code in Settings. If you didn't, someone may be posing as it.</div></div>` : ''}
+      ${m.status === 'untrusted' ? `<div class="malert">${ICON.warn}<div><b>This machine's key changed.</b> Hunt stopped talking to it. If you reinstalled the agent, run <code>sudo /usr/local/bin/devdock-agent pair</code> there and paste the code in Settings. If you didn't, someone may be posing as it.</div></div>` : ''}
       <nav class="subtabs mtabs" role="tablist">${tabs.map(([k, l], i) => `<button role="tab" aria-selected="${k === mtab}" aria-label="${l}" title="${l}${count[k] ? ` · ${count[k]}` : ''}" onclick="DevDockViews.machines.tab('${k}')">${TAB_ICON[k]()}<span class="tab-label">${l}</span>${count[k] ? `<span class="${k === 'overview' ? 'malertn' : 'mcount'}">${count[k]}</span>` : ''}</button>`).join('')}</nav>
       <div class="mpbody">${tabBody(m, q, regions)}</div>
     </div>`;
@@ -1175,11 +1175,11 @@
     },
     async repair(id) {
       const token = view.querySelector('[name="repair"]')?.value || '';
-      if (await sourceAction('machines', 'repair', { id, token })) { const f = view.querySelector('[name="repair"]'); if (f) f.value = ''; showToast('Pairing again: DevDock will check in a few seconds'); }
+      if (await sourceAction('machines', 'repair', { id, token })) { const f = view.querySelector('[name="repair"]'); if (f) f.value = ''; showToast('Pairing again: Hunt will check in a few seconds'); }
     },
     async remove(id) {
       const m = byId(id);
-      if (!m || !await confirmDialog(`Remove ${m.name}?`, 'DevDock forgets it and its key. The agent keeps running there until you run sudo /usr/local/bin/devdock-agent uninstall on it.', 'Remove')) return;
+      if (!m || !await confirmDialog(`Remove ${m.name}?`, 'Hunt forgets it and its key. The agent keeps running there until you run sudo /usr/local/bin/devdock-agent uninstall on it.', 'Remove')) return;
       if (await sourceAction('machines', 'remove', { id })) { close(); openId = null; render(); showToast(`Removed ${m.name}`); }
     },
   };

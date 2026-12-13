@@ -1,8 +1,8 @@
 //! Machines tab: your servers running devdock-agent (agent/ in this repo).
 //!
-//! Trust: DevDock has its own P-256 key (made once with the system's openssl). The install
+//! Trust: Hunt has its own P-256 key (made once with the system's openssl). The install
 //! command carries its fingerprint and a one-time token. At pairing, the agent proves it
-//! holds that token, bound to its own certificate (see agent/identity.go); DevDock keeps
+//! holds that token, bound to its own certificate (see agent/identity.go); Hunt keeps
 //! that certificate and from then on talks only to it. No passwords, no certificate authority.
 //!
 //! Everything lives outside the app bundle, so updates keep it (the same files the Node app wrote):
@@ -278,7 +278,7 @@ fn check_manifest(body: &[u8], sig: &[u8], now: i64) -> Result<Value, ManifestEr
 }
 
 async fn fetch_agent_manifest(http: &reqwest::Client) -> Result<Value, ManifestErr> {
-    const REPO: &str = "https://github.com/Osama-Yusuf/devdock/releases";
+    const REPO: &str = "https://github.com/Osama-Yusuf/hunt/releases";
     // Resolve the tag once so the manifest and its .sig come from the same release.
     let latest = http.get(format!("{REPO}/latest")).send().await.map_err(|_| Transient("network".into()))?;
     if !latest.status().is_success() { return Err(status_err(latest.status().as_u16())); }
@@ -483,13 +483,13 @@ impl Machines {
             let r = run("/usr/bin/openssl", &["req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1",
                 "-pkeyopt", "ec_param_enc:named_curve", "-nodes", // LibreSSL's default spells the curve out, which Go rejects
                 "-keyout", &k, "-out", &ce, "-days", "7300", "-subj", &format!("/CN=devdock-master {}", hostname())], secs(10)).await;
-            if r.code != 0 { return Err(ApiErr::new(500, format!("Could not create DevDock's key: {}", r.stderr))); }
+            if r.code != 0 { return Err(ApiErr::new(500, format!("Could not create Hunt's key: {}", r.stderr))); }
         }
         use std::os::unix::fs::PermissionsExt;
         let _ = std::fs::set_permissions(&p.key, std::fs::Permissions::from_mode(0o600));
         let read = |f: &Path| std::fs::read_to_string(f).map_err(|e| ApiErr::new(500, e.to_string()));
         let (key, cert) = (read(&p.key)?, read(&p.cert)?);
-        let fp = pin::pem_fingerprint(&cert).ok_or_else(|| ApiErr::new(500, "DevDock's certificate is unreadable"))?;
+        let fp = pin::pem_fingerprint(&cert).ok_or_else(|| ApiErr::new(500, "Hunt's certificate is unreadable"))?;
         let action_key = keytool(c, &["pubkey", &p.action_key.to_string_lossy()], None).await.ok();
         let m = Arc::new(Master { key, cert, fp, action_key });
         *self.master.lock().unwrap() = Some(m.clone());
@@ -507,14 +507,14 @@ impl Machines {
 
     /// The token never lands in a command line, where any user on that machine could read it
     /// from /proc: the shell keeps it in a variable and pipes it to the installer. Over SSH,
-    /// DevDock types it into the terminal instead, so it's not in the remote command either.
+    /// Hunt types it into the terminal instead, so it's not in the remote command either.
     fn install_command(c: &Ctx, master: &Master, m: &Value, via_ssh: bool) -> String {
         let scope: Vec<&str> = SCOPES.iter().copied().filter(|k| m["scope"][*k] == json!(true)).collect();
         let scope = if scope.is_empty() { "system".to_string() } else { scope.join(",") };
         let mut args = format!("--master {} --scope {scope} --port {}", master.fp, m["port"]);
         if m.str_of("networks") == "any" { args.push_str(" --networks any"); }
         if m["scope"]["actions"] == json!(true) { args.push_str(&format!(" --action-key {}", master.action_key.as_deref().unwrap_or("null"))); }
-        let url = std::env::var("DEVDOCK_INSTALL_URL").unwrap_or_else(|_| format!("https://github.com/Osama-Yusuf/devdock/releases/download/v{}/install-agent.sh", c.version));
+        let url = std::env::var("DEVDOCK_INSTALL_URL").unwrap_or_else(|_| format!("https://github.com/Osama-Yusuf/hunt/releases/download/v{}/install-agent.sh", c.version));
         // the installer must hash to the copy we ship: a swapped file on GitHub, or anyone in between, fails before sudo runs anything
         let sha = std::fs::read(c.res.join("agent/install-agent.sh")).map(|b| sha256_hex(&b)).unwrap_or_default();
         Self::install_shell(&url, &sha, &args, m.str_of("token"), via_ssh)
@@ -527,7 +527,7 @@ impl Machines {
             r#"elif command -v sudo >/dev/null; then set -- sudo sh; elif command -v doas >/dev/null; then set -- doas sh; "#,
             r#"else echo "Installing needs root: log in as root, or install sudo or doas, then run this again" >&2; false; fi && "#,
             r#"printf "%s\n" "$t" | "$@" "$d/i.sh" {args}; "#,
-            r#"else echo "That installer is not the one this DevDock ships: not running it." >&2; false; fi; "#,
+            r#"else echo "Installer does not match the copy bundled with Hunt. Installation stopped." >&2; false; fi; "#,
             r#"rc=$?; rm -rf "$d"; exit "$rc""#), url=url, sha=sha, args=args);
         // Keep exits and positional parameters local, including when pasted interactively.
         if via_ssh { format!("sh -c 'stty -echo; printf \"\\033]0;{READY}\\007\"; IFS= read -r t; stty echo; {run}'") } else { format!("(t={token}; {run})") }
@@ -777,7 +777,7 @@ impl Machines {
                 save(c, &list)?;
                 Ok(json!({}))
             }
-            // you compared the key DevDock shows with the one the install printed
+            // you compared the key Hunt shows with the one the install printed
             "confirm" => {
                 let mut list = load(&c.data);
                 let id = p.str_of("id").to_string();

@@ -195,7 +195,7 @@ function renderTable() {
       ? '<div class="ematch"><span>No entries match your filters.</span></div>'
       // this window doesn't load dashboard.js, so the empty screen is written out here with the same classes
       : `<section class="ehero"><div class="ehero-art" aria-hidden="true"><i></i><i></i><i></i><b><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l3 2"/></svg></b></div>
-          <h2>No port history yet</h2><p>Every port DevDock sees is kept here after it stops, so you can see what ran and start it again.</p></section>`;
+          <h2>No port history yet</h2><p>Every port Hunt sees is kept here after it stops, so you can see what ran and start it again.</p></section>`;
     $('tableContainer').style.display = 'none';
     return;
   }

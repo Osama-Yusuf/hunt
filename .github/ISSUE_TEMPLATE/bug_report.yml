@@ -1,14 +1,14 @@
 name: Bug report
 labels: ["bug"]
-description: Report something that went wrong in DevDock.
+description: Report something that went wrong in Hunt.
 body:
   - type: markdown
     attributes:
-      value: "For vulnerabilities, follow the [security policy](https://github.com/Osama-Yusuf/devdock/security/policy). Remove personal data from logs and screenshots."
+      value: "For vulnerabilities, follow the [security policy](https://github.com/Osama-Yusuf/hunt/security/policy). Remove personal data from logs and screenshots."
   - type: input
     id: versions
     attributes:
-      label: DevDock and OS versions
+      label: Hunt and OS versions
       description: For a Machines bug, include the remote agent version and OS if known.
     validations:
       required: true

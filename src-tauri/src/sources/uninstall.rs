@@ -123,7 +123,7 @@ pub fn finder_trash(p: &Path) -> Result<(), String> {
     let o = Command::new("/usr/bin/osascript").args(["-e", &finder_script(p)]).output().map_err(|e| e.to_string())?;
     if o.status.success() { return Ok(()); }
     let err = String::from_utf8_lossy(&o.stderr);
-    Err(if err.contains("-128") { "Cancelled".into() } else if err.contains("-1712") { "Finder waited too long for the password".into() } else if err.contains("-1743") { "DevDock isn't allowed to ask Finder: allow it in System Settings, Privacy & Security, Automation".into() } else { err.trim().to_string() })
+    Err(if err.contains("-128") { "Cancelled".into() } else if err.contains("-1712") { "Finder waited too long for the password".into() } else if err.contains("-1743") { "Hunt isn't allowed to ask Finder: allow it in System Settings, Privacy & Security, Automation".into() } else { err.trim().to_string() })
 }
 
 fn finder_script(p: &Path) -> String {

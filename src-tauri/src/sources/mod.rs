@@ -41,7 +41,7 @@ pub const IDS: [&str; 11] = ["sessions", "containers", "apps", "coding", "agents
 /// Sources only their own tab reads: they sleep while that tab is turned off
 pub const TAB_GATED: [&str; 2] = ["machines", "jobs"];
 
-/// A command to run in DevDock's terminal (or Terminal.app)
+/// A command to run in Hunt's terminal (or Terminal.app)
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct TermSpec {
     pub file: String,

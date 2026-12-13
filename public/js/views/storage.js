@@ -130,7 +130,7 @@
   };
   const HOW = {
     delete: ['Deleted', 'They come back on their own when needed', I.gone],
-    command: ['Cleaned by its own tool', 'DevDock runs exactly these commands', I.term],
+    command: ['Cleaned by its own tool', 'Hunt runs exactly these commands', I.term],
     trash: ['Moved to the Trash', 'Put Back from the Trash if you change your mind', I.trash],
   };
 
@@ -164,7 +164,7 @@
     }
     if (vol) return;
     items = c?.items || [];
-    // your own picks and un-picks outlive a rescan; the rest start from DevDock's suggestion
+    // your own picks and un-picks outlive a rescan; the rest start from Hunt's suggestion
     picked = new Set(items.filter(i => !i.blocked && (chosen.has(i.id) || i.pick && !unpicked.has(i.id))).map(i => i.id));
     renderClean();
     loadFreed();
@@ -204,7 +204,7 @@
     if (!el.firstChild) el.innerHTML = `<span class="st-medal"><svg viewBox="0 0 24 24" width="22" height="22"><path d="M8 2.5 10.5 9M16 2.5 13.5 9" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" opacity=".6"/><circle cx="12" cy="15" r="6.5" fill="currentColor"/><path d="m12 11.6 1 2.1 2.3.3-1.7 1.6.4 2.3-2-1.1-2 1.1.4-2.3-1.7-1.6 2.3-.3z" fill="rgb(0 0 0 / .28)"/></svg></span>
       <span class="st-freed-t"><span class="st-freed-k"></span><b id="stFreedN"></b></span><span class="st-streak" hidden></span>`;
     el.style.setProperty('--medal', color);
-    el.title = `${tier ? `${tier}: ` : ''}what DevDock's cleans freed ${PERIODS.find(p => p[0] === ui.freed)[1]}. Click for another period.`;
+    el.title = `${tier ? `${tier}: ` : ''}what Hunt's cleans freed ${PERIODS.find(p => p[0] === ui.freed)[1]}. Click for another period.`;
     el.querySelector('.st-freed-k').textContent = `Freed ${PERIODS.find(p => p[0] === ui.freed)[1]}`;
     countTo(el.querySelector('#stFreedN'), sum, big);
     const s = el.querySelector('.st-streak');
@@ -805,7 +805,7 @@
     const snapDetail = snap.count == null ? 'The snapshot list was unavailable.' : `${snap.count} local restore point${snap.count === 1 ? '' : 's'}.` +
       (snap.count > snap.measured ? ` macOS reported private sizes for ${snap.measured} of ${snap.count}.` : '');
     const homeNote = s.fda ? 'These folders were inaccessible during the scan. Scan again after a permission change.'
-      : 'Full Disk Access lets DevDock read protected folders. Restart DevDock and scan again after granting access.';
+      : 'Full Disk Access lets Hunt read protected folders. Restart Hunt and scan again after granting access.';
     const hidden = sorted([
       folder('home', 'Protected folders in your home', homeNote,
         s.fda === false && h.folders?.home?.count !== 0 && !s.demo ? '<button class="hbtn" data-act="fda">Grant Full Disk Access</button>' : ''),
@@ -896,7 +896,7 @@
   function paintNotes() {
     const s = S(), notes = [];
     let asked = false; try { asked = !!localStorage.getItem('devdock:storage-fda'); } catch {}
-    if (s.fda === false && !asked && s.scan?.at) notes.push(`<div class="st-note">${I.lock}<span><b>Desktop, Documents, Downloads and app containers aren't counted.</b> macOS asks before an app reads them; DevDock skipped them so you got no prompts.</span><button class="hbtn" data-act="fda">Allow Full Disk Access</button><button class="hbtn ghost" data-act="fdaNo">Not now</button></div>`);
+    if (s.fda === false && !asked && s.scan?.at) notes.push(`<div class="st-note">${I.lock}<span><b>Desktop, Documents, Downloads and app containers aren't counted.</b> macOS asks before an app reads them; Hunt skipped them so you got no prompts.</span><button class="hbtn" data-act="fda">Allow Full Disk Access</button><button class="hbtn ghost" data-act="fdaNo">Not now</button></div>`);
     view.querySelector('#stNotes').html = notes.join('');
   }
 
@@ -956,7 +956,7 @@
     }
     box.dataset.mode = '';
     const shown = visible();
-    if (!shown.length) { box.html = items.length ? emptyMatch('items') : emptyHero({ tab: 'storage', tone: 'green', title: 'Nothing worth cleaning', text: 'No stale builds, big caches or leftovers. DevDock looks again on every scan.' }); paint(); return; }
+    if (!shown.length) { box.html = items.length ? emptyMatch('items') : emptyHero({ tab: 'storage', tone: 'green', title: 'Nothing worth cleaning', text: 'No stale builds, big caches or leftovers. Hunt looks again on every scan.' }); paint(); return; }
     const regions = Live.regions();
     regions.render(box, `<div class="st-groups">` + Object.keys(GROUPS).map(g => {
       const list = shown.filter(i => i.group === g);
@@ -1020,7 +1020,7 @@
         return `<div class="st-plan-g"><div class="st-plan-h">${HOW[h][2]}<b>${HOW[h][0]}</b><span>${HOW[h][1]}</span><em>${fmtBytes(l.reduce((a, i) => a + i.size, 0))}</em></div>
           <ul>${l.map(i => `<li data-id="${esc(i.id)}"><span class="st-st"></span><span class="st-plan-t">${esc(i.title)}</span><span class="st-plan-p" title="${esc(i.path || i.cmd)}">${esc(tail(i.how === 'command' ? i.cmd : tilde(i.path || '')))}</span><b>${fmtBytes(i.size)}</b></li>`).join('')}</ul></div>`;
       }).join('')}</div>
-      <p class="st-fine">Only what's listed here is touched. Each step is logged in DevDock's data folder.</p>
+      <p class="st-fine">Only what's listed here is touched. Each step is logged in Hunt's data folder.</p>
       <div class="st-review-btns">${reviewer() ? `<button class="sel-ask ask-${esc(reviewer().id)} st-ask" id="stRvAsk" title="${esc(reviewer().label)} reads each folder and flags anything that isn't safe to lose. Read-only: it can't delete anything.">${window.DevDockGlyph?.(reviewer().id) || ''}<span>Ask ${esc(reviewer().label)}</span></button>` : ''}<button class="hbtn" id="stRvCancel">Cancel</button><button class="st-go" id="stRvGo">Clean ${fmtBytes(total)}</button></div>
     </div>`;
     document.body.appendChild(ov);
@@ -1063,7 +1063,7 @@
     if (ask) ask.onclick = async () => {
       const a = reviewer(), top = [...sel].sort((x, y) => y.size - x.size).slice(0, 40); // the agent takes 40 items
       ask.disabled = go.disabled = true;
-      const request = `DevDock is about to free disk space by cleaning the ${sel.length === 1 ? "item" : `${sel.length} items`} below${sel.length > top.length ? ` (the ${top.length} biggest shown)` : ''}. Check each one and tell me if any isn't safe to lose: uncommitted or unpushed work, files that can't be rebuilt or downloaded again, something a running app or project still needs. Say plainly which are fine.`;
+      const request = `Hunt is about to free disk space by cleaning the ${sel.length === 1 ? "item" : `${sel.length} items`} below${sel.length > top.length ? ` (the ${top.length} biggest shown)` : ''}. Check each one and tell me if any isn't safe to lose: uncommitted or unpushed work, files that can't be rebuilt or downloaded again, something a running app or project still needs. Say plainly which are fine.`;
       const res = await sourceAction('agents', 'start', { agent: a.id, request, readOnly: true, cwd: '',
         items: top.map(i => ({ kind: 'folder', name: i.title, facts: { path: i.path, size: fmtBytes(i.size), how: HOW[i.how]?.[0], command: i.cmd, after: i.after, untouched: i.age ? ago(i.age) : '' } })) });
       ask.disabled = go.disabled = false;

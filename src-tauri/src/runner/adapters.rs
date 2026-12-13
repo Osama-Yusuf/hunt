@@ -1,4 +1,4 @@
-//! Coding agents DevDock can run headless, and how to read what they do.
+//! Coding agents Hunt can run headless, and how to read what they do.
 //!
 //! Every agent prints JSON events; each adapter turns them into the same small set of
 //! milestones the run window shows. Shapes checked against real runs (Nov 2026):

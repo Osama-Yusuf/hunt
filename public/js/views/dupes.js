@@ -87,7 +87,7 @@
   // the agent opens each copy and the one that stays: are they the same, and is the right one staying?
   async function ask(rows) {
     const r0 = reviewer(), top = [...rows].sort((a, b) => b.g.size - a.g.size).slice(0, 40); // the agent takes 40 items
-    const request = `DevDock found these files as duplicates (same size, same SHA-256) and would move each to the Trash, keeping the copy listed as "kept"${rows.length > top.length ? ` (the ${top.length} biggest of ${rows.length} shown)` : ''}. For each: open it and the kept copy and confirm they really are the same, then tell me if trashing it could break something: a file an app or project expects at that path, or this copy being the one in the right place while the kept one is the stray. Say plainly which are fine.`;
+    const request = `Hunt found these files as duplicates (same size, same SHA-256) and would move each to the Trash, keeping the copy listed as "kept"${rows.length > top.length ? ` (the ${top.length} biggest of ${rows.length} shown)` : ''}. For each: open it and the kept copy and confirm they really are the same, then tell me if trashing it could break something: a file an app or project expects at that path, or this copy being the one in the right place while the kept one is the stray. Say plainly which are fine.`;
     const res = await sourceAction('agents', 'start', { agent: r0.id, request, readOnly: true, cwd: '',
       items: top.map(({ g, f, keep }) => ({ kind: 'file', name: tilde(f.path), facts: { path: f.path, size: fmtBytes(g.size), kept: keep.path, modified: date(f.mtime), keptModified: date(keep.mtime) } })) });
     if (!res) return false;
@@ -106,7 +106,7 @@
       <div class="un-rv-head"><span class="un-ico un-ico-none">${I.copy}</span><div><h3>Trash ${rows.length} extra cop${rows.length === 1 ? 'y' : 'ies'}</h3><span>These go to the Trash. The copy each one matches stays where it is</span></div><b class="un-rv-total" id="dpTotal">${fmtBytes(total)}</b></div>
       <div class="st-plan dp-plan"><ul>${rows.map(({ g, f, keep }) => `<li data-path="${esc(f.path)}"><span class="dp-st"></span>
         <span class="dp-rv"><b title="${esc(f.path)}">${esc(base(f.path))}</b><span title="${esc(f.path)}">${esc(dir(f.path))}</span><em title="${esc(keep.path)}">Copy of ${esc(base(keep.path))} in ${esc(dir(keep.path))}, which stays</em></span><b class="dp-sz">${fmtBytes(g.size)}</b></li>`).join('')}</ul></div>
-      <p class="st-fine">Found by size and a SHA-256 of every byte. Right before each copy moves, DevDock compares it byte for byte with the copy that stays: one that differs, or whose kept copy is gone, stays put. Everything goes to the Trash: Put Back undoes it.</p>
+      <p class="st-fine">Found by size and a SHA-256 of every byte. Right before each copy moves, Hunt compares it byte for byte with the copy that stays: one that differs, or whose kept copy is gone, stays put. Everything goes to the Trash: Put Back undoes it.</p>
       <div class="st-review-btns">${r0 ? `<button class="sel-ask ask-${esc(r0.id)} st-ask" id="dpAsk" title="${esc(r0.label)} looks at each copy and the one that stays, and flags anything that isn't safe to trash. Read-only.">${window.DevDockGlyph?.(r0.id) || ''}<span>Ask ${esc(r0.label)}</span></button>` : ''}<button class="hbtn" id="dpCancel">Cancel</button><button class="st-go" id="dpGo">Move to the Trash · ${fmtBytes(total)}</button></div>
     </div>`;
     document.body.appendChild(ov);

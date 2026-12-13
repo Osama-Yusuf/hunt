@@ -1,6 +1,6 @@
 //! TLS to an agent. Its certificate is self-signed, so trust is the exact pin: the handshake
 //! fails unless the certificate's SHA-256 is the one paired, before a single byte of HTTP is
-//! sent. The handshake signature is still checked, so the agent must hold that key. DevDock's
+//! sent. The handshake signature is still checked, so the agent must hold that key. Hunt's
 //! own certificate goes along: the agent only talks to the master it was installed for.
 use super::{sha256_hex, Master};
 use base64::Engine;
@@ -35,12 +35,12 @@ impl ServerCertVerifier for Pin {
 pub fn client(master: &Master, fp: Option<&str>) -> Result<reqwest::Client, String> {
     let provider = Arc::new(rustls::crypto::ring::default_provider());
     let algs = provider.signature_verification_algorithms;
-    let certs: Vec<CertificateDer<'static>> = CertificateDer::pem_slice_iter(master.cert.as_bytes()).collect::<Result<_, _>>().map_err(|e| format!("DevDock's certificate: {e}"))?;
-    let key = PrivateKeyDer::from_pem_slice(normalize_key(&master.key).as_bytes()).map_err(|e| format!("DevDock's key: {e}"))?;
-    // DevDock's certificate is X.509 v1 (LibreSSL's `req -x509` makes those), which rustls's
+    let certs: Vec<CertificateDer<'static>> = CertificateDer::pem_slice_iter(master.cert.as_bytes()).collect::<Result<_, _>>().map_err(|e| format!("Hunt's certificate: {e}"))?;
+    let key = PrivateKeyDer::from_pem_slice(normalize_key(&master.key).as_bytes()).map_err(|e| format!("Hunt's key: {e}"))?;
+    // Hunt's certificate is X.509 v1 (LibreSSL's `req -x509` makes those), which rustls's
     // key-matches-certificate check won't parse; the agent only hashes it, so skip that check
     let short = short_scalar(&key);
-    let signer = provider.key_provider.load_private_key(key).map_err(|e| if short { "DevDock's key has a short EC scalar that couldn't be repaired".into() } else { format!("DevDock's key: {e}") })?;
+    let signer = provider.key_provider.load_private_key(key).map_err(|e| if short { "Hunt's key has a short EC scalar that couldn't be repaired".into() } else { format!("Hunt's key: {e}") })?;
     let me = rustls::sign::SingleCertAndKey::from(rustls::sign::CertifiedKey::new(certs, signer));
     let tls = rustls::ClientConfig::builder_with_provider(provider as Arc<CryptoProvider>)
         .with_safe_default_protocol_versions().map_err(|e| e.to_string())?
@@ -51,7 +51,7 @@ pub fn client(master: &Master, fp: Option<&str>) -> Result<reqwest::Client, Stri
     b.build().map_err(|e| e.to_string())
 }
 
-/// DevDock's key as ring can load it: LibreSSL drops a leading zero byte from the P-256
+/// Hunt's key as ring can load it: LibreSSL drops a leading zero byte from the P-256
 /// scalar (1 key in 256), and ring only takes the fixed 32 bytes. Same key, padded back in
 /// memory; the file is left alone. PKCS#8 or SEC1; anything else comes back unchanged.
 fn normalize_key(pem: &str) -> String {
@@ -147,7 +147,7 @@ mod tests {
     use std::io::{Read, Write};
     use std::process::{Command, Stdio};
 
-    /// v1 like DevDock's own (plain `req -x509`), or v3 like the Go agent's (an extension makes it v3)
+    /// v1 like Hunt's own (plain `req -x509`), or v3 like the Go agent's (an extension makes it v3)
     fn keypair(dir: &std::path::Path, name: &str, v3: bool) -> (String, String) {
         let (k, c) = (dir.join(format!("{name}k.pem")), dir.join(format!("{name}c.pem")));
         let ext: &[&str] = if v3 { &["-addext", "basicConstraints=critical,CA:FALSE"] } else { &[] };

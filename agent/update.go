@@ -28,7 +28,7 @@ import (
 
 var updateKey = "" // base64 Ed25519 public key, set at build: -X main.updateKey=…
 
-const defaultManifest = "https://github.com/Osama-Yusuf/devdock/releases/latest/download/agent-manifest.json"
+const defaultManifest = "https://github.com/Osama-Yusuf/hunt/releases/latest/download/agent-manifest.json"
 
 type manifest struct {
 	Version string    `json:"version"`

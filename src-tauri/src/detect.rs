@@ -18,6 +18,11 @@ pub fn app_from_path(p: &str) -> Option<&str> {
     (start < i).then(|| &p[start..i])
 }
 
+pub(crate) fn in_own_bundle(exe: &Path, own_exe: Option<&Path>) -> bool {
+    own_exe.and_then(|p| p.ancestors().find(|a| a.extension().is_some_and(|e| e == "app")))
+        .is_some_and(|bundle| exe.starts_with(bundle.join("Contents")))
+}
+
 fn versionish(s: &str) -> bool {
     let mut parts = s.split('.');
     let first = parts.next().unwrap_or("");
@@ -319,6 +324,15 @@ mod tests {
         assert_eq!(agent_of("/Applications/Claude.app/Contents/Frameworks/Claude Helper.app/Contents/MacOS/Claude Helper"), None);
         assert_eq!(agent_of("node"), None);
         assert_eq!(agent_of(""), None);
+    }
+
+    #[test]
+    fn own_bundle_matches_only_the_running_copy() {
+        let own = Path::new("/Applications/Hunt 2.app/Contents/MacOS/devdock");
+        let helper = Path::new("/Applications/Hunt 2.app/Contents/Helpers/tool");
+        assert!(in_own_bundle(helper, Some(own)));
+        assert!(!in_own_bundle(Path::new("/Downloads/Hunt 2.app/Contents/Helpers/tool"), Some(own)));
+        assert!(!in_own_bundle(helper, Some(Path::new("/tmp/target/debug/devdock"))));
     }
 
     #[test]

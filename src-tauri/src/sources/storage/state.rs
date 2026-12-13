@@ -41,7 +41,7 @@ pub struct Storage {
     pub(super) st: Mutex<St>,
     /// the map changed since it was saved (a clean took something off it)
     pub(super) dirty: AtomicBool,
-    /// when DevDock started: "this session" in the freed stats
+    /// when Hunt started: "this session" in the freed stats
     pub(super) since: std::sync::OnceLock<i64>,
     /// the Apps pane's last listing, and each bundle's size by its mtime
     pub(super) apps: Mutex<(
@@ -55,7 +55,7 @@ pub struct Storage {
     pub(super) low: AtomicBool,
     /// a weekly clean is waiting on its scan
     pub(super) week: AtomicBool,
-    /// when the map was last needed: it's let go after a while (it's most of DevDock's memory)
+    /// when the map was last needed: it's let go after a while (it's most of Hunt's memory)
     /// and read back from disk on the next look
     pub(super) used: std::sync::atomic::AtomicI64,
     /// trashes and cleans under way: the map stays while they take things off it

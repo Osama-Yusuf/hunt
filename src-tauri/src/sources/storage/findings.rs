@@ -105,7 +105,7 @@ pub fn findings(t: &Tree, h: &str, now: i64, running: &[(String, String)], has: 
         if legacy_staging(&n.name) {
             let path = t.path(i as u32);
             if Path::new(&path).starts_with(h) && path != h {
-                let mut item = del("leftovers", path.clone(), "Leftover from an interrupted DevDock clean",
+                let mut item = del("leftovers", path.clone(), "Leftover from an interrupted Hunt clean",
                     path, "Inspect the contents before moving this folder to the Trash", false);
                 item.how = How::Trash;
                 out.push(item);
@@ -175,7 +175,7 @@ pub fn findings(t: &Tree, h: &str, now: i64, running: &[(String, String)], has: 
         for k in &t.nodes[ci as usize].kids {
             let kn = &t.nodes[*k as usize];
             if legacy_staging(&kn.name) || kn.size + kn.shared < 100 << 20 || claimed.contains(&&*kn.name) || NOT_CACHES.iter().any(|x| kn.name.eq_ignore_ascii_case(x)) || kn.name.starts_with("com.apple.") { continue; }
-            // offered, not picked: an app's cache is usually just a cache, but DevDock can't know for sure
+            // offered, not picked: an app's cache is usually just a cache, but Hunt can't know for sure
             let mut it = del("apps", format!("appcache:{}", kn.name), &kn.name, format!("{caches}/{}", kn.name), "The app fills it again as it needs to", false);
             it.blocked = open_app(&kn.name, running);
             out.push(it);
@@ -279,7 +279,7 @@ pub(super) async fn derived_data(t: &Tree, h: &str) -> Vec<Item> {
     for (k, ws) in kids.into_iter().zip(spaces) {
         let n = &t.nodes[k as usize];
         let path = format!("{base}/{}", n.name);
-        // only a definite "not there" means gone: a folder macOS won't let DevDock see isn't gone,
+        // only a definite "not there" means gone: a folder macOS won't let Hunt see isn't gone,
         // and looking inside Documents or Desktop without Full Disk Access would ask the user
         let asks = !full_disk_access() && ASKS.iter().any(|a| ws.starts_with(&format!("{h}/{a}/")));
         let gone = !ws.is_empty() && !asks && std::fs::symlink_metadata(&ws).err().is_some_and(|e| e.kind() == std::io::ErrorKind::NotFound);

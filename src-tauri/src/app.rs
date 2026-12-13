@@ -1,8 +1,8 @@
 //! The app around the page: one window, the menu bar icon, the menus, and the lock.
-//! The window is destroyed when closed, so a hidden DevDock holds no web view at all; the
+//! The window is destroyed when closed, so a hidden Hunt holds no web view at all; the
 //! server and the menu bar keep running and a new window opens in a blink.
 //!
-//! DevDock holds the keys to your machines, so it opens with Touch ID (or the login password)
+//! Hunt holds the keys to your machines, so it opens with Touch ID (or the login password)
 //! and locks again when the Mac does. Fails closed: the window shows the lock page and the
 //! dashboard only loads after Touch ID says yes. Touch ID is also what hands the window the API's
 //! key (auth.rs), and locking takes it back, so nothing else on this Mac can use the API either.
@@ -36,7 +36,7 @@ fn show(app: &AppHandle) {
     };
     let handle = app.clone();
     let built = WebviewWindowBuilder::new(app, "main", WebviewUrl::External(url(&start)))
-        .title("DevDock")
+        .title("Hunt")
         .inner_size(1400.0, 850.0)
         .min_inner_size(800.0, 500.0)
         .title_bar_style(tauri::TitleBarStyle::Overlay)
@@ -48,7 +48,7 @@ fn show(app: &AppHandle) {
         .initialization_script("window.__DEVDOCK_APP__ = true;")
         // nothing but the lock page while locked; the lock page's button asks again
         .on_navigation(move |u| {
-            // links away from DevDock open in the browser, not in this window
+            // links away from Hunt open in the browser, not in this window
             let ours = matches!(u.host_str(), Some("localhost" | "127.0.0.1")) && u.port() == Some(crate::server::port());
             if !ours { open_in_browser(u); return false; }
             if u.path() == "/__unlock" {
@@ -67,7 +67,7 @@ fn show(app: &AppHandle) {
     }
 }
 
-/// http(s) only: a page can't make DevDock open file: or app URL schemes
+/// http(s) only: a page can't make Hunt open file: or app URL schemes
 fn open_in_browser(u: &tauri::Url) {
     if matches!(u.scheme(), "http" | "https") { let _ = std::process::Command::new("/usr/bin/open").arg(u.as_str()).spawn(); }
 }
@@ -116,13 +116,13 @@ fn quit(app: &AppHandle) { QUITTING.store(true, Ordering::SeqCst); app.exit(0); 
 fn app_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     let item = |id: &str, label: &str, accel: Option<&str>| MenuItem::with_id(app, id, label, true, accel);
     let sep = || PredefinedMenuItem::separator(app);
-    let about = PredefinedMenuItem::about(app, Some("About DevDock"), None)?;
+    let about = PredefinedMenuItem::about(app, Some("About Hunt"), None)?;
     Menu::with_items(app, &[
-        &Submenu::with_items(app, "DevDock", true, &[
+        &Submenu::with_items(app, "Hunt", true, &[
             &about, &item("update", "Check for Updates…", None)?, &sep()?, &item("settings", "Settings…", Some("Cmd+,"))?, &sep()?,
             &PredefinedMenuItem::services(app, None)?, &sep()?,
             &PredefinedMenuItem::hide(app, None)?, &PredefinedMenuItem::hide_others(app, None)?, &PredefinedMenuItem::show_all(app, None)?, &sep()?,
-            &item("quit", "Quit DevDock", Some("Cmd+Q"))?,
+            &item("quit", "Quit Hunt", Some("Cmd+Q"))?,
         ])?,
         &Submenu::with_items(app, "File", true, &[&item("export", "Export…", Some("Shift+Cmd+E"))?, &sep()?, &PredefinedMenuItem::close_window(app, None)?])?,
         &Submenu::with_items(app, "Edit", true, &[
@@ -148,7 +148,7 @@ fn app_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     ])
 }
 
-fn listeners(n: usize) -> String { format!("DevDock: {n} listener{}", if n == 1 { "" } else { "s" }) }
+fn listeners(n: usize) -> String { format!("Hunt: {n} listener{}", if n == 1 { "" } else { "s" }) }
 
 fn tray(app: &AppHandle) -> tauri::Result<()> {
     let count = MenuItem::with_id(app, "count", listeners(0), false, None::<&str>)?;
@@ -158,12 +158,12 @@ fn tray(app: &AppHandle) -> tauri::Result<()> {
         &MenuItem::with_id(app, "show", "Show Dashboard", true, None::<&str>)?,
         &MenuItem::with_id(app, "open-history", "Open History", true, None::<&str>)?,
         &PredefinedMenuItem::separator(app)?, &login, &PredefinedMenuItem::separator(app)?,
-        &MenuItem::with_id(app, "quit", "Quit DevDock", true, None::<&str>)?,
+        &MenuItem::with_id(app, "quit", "Quit Hunt", true, None::<&str>)?,
     ])?;
     let res = crate::state::ctx().res.join("assets/trayTemplate@2x.png");
     let icon = tauri::image::Image::from_path(&res).unwrap_or_else(|_| app.default_window_icon().unwrap().clone());
-    let t = TrayIconBuilder::with_id("tray").icon(icon).icon_as_template(true).menu(&menu).show_menu_on_left_click(true).tooltip("DevDock").build(app)?;
-    // the count, refreshed from the scan DevDock already runs
+    let t = TrayIconBuilder::with_id("tray").icon(icon).icon_as_template(true).menu(&menu).show_menu_on_left_click(true).tooltip("Hunt").build(app)?;
+    // the count, refreshed from the scan Hunt already runs
     let login2 = login.clone();
     tauri::async_runtime::spawn(async move {
         let mut last = usize::MAX;
@@ -213,16 +213,16 @@ fn start(res: std::path::PathBuf) -> &'static crate::state::Ctx {
 /// here: whoever started it gets the key on stdout.
 pub fn serve() {
     let res = std::env::var_os("DEVDOCK_RES").map(Into::into).unwrap_or_else(|| std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().to_path_buf());
-    let l = crate::server::bind().unwrap_or_else(|e| { eprintln!("DevDock: port {} is taken ({e})", crate::server::port()); std::process::exit(1) });
-    println!("DevDock: open http://127.0.0.1:{}/__auth/{}", crate::server::port(), crate::auth::issue());
+    let l = crate::server::bind().unwrap_or_else(|e| { eprintln!("Hunt: port {} is taken ({e})", crate::server::port()); std::process::exit(1) });
+    println!("Hunt: open http://127.0.0.1:{}/__auth/{}", crate::server::port(), crate::auth::issue());
     tauri::async_runtime::block_on(async move { start(res); crate::server::serve(l).await });
 }
 
-/// Another program has DevDock's port (an old DevDock still in the menu bar, say): say so and stop
+/// Another program has Hunt's port (an old Hunt still in the menu bar, say): say so and stop
 fn taken(e: std::io::Error) -> ! {
-    let msg = format!("Port {} is in use ({e}). Quit whatever is using it, maybe an older DevDock in the menu bar, then open DevDock again.", crate::server::port());
+    let msg = format!("Port {} is in use ({e}). If you have DevDock, use Settings > Check for updates in DevDock to keep DevDock.app in place. To install Hunt.app from the disk image, quit DevDock and move DevDock.app to the Trash first. If another app is using the port, quit it and reopen Hunt.", crate::server::port());
     let _ = std::process::Command::new("/usr/bin/osascript")
-        .args(["-e", "on run argv", "-e", "display alert \"DevDock can't start\" message (item 1 of argv) as critical", "-e", "end run", &msg]).status();
+        .args(["-e", "on run argv", "-e", "display alert \"Hunt can't start\" message (item 1 of argv) as critical", "-e", "end run", &msg]).status();
     std::process::exit(1)
 }
 
@@ -256,11 +256,11 @@ pub fn run() {
             Ok(())
         })
         .on_window_event(|w, e| {
-            // closing the window frees its web view; DevDock keeps running in the menu bar
+            // closing the window frees its web view; Hunt keeps running in the menu bar
             if let WindowEvent::Destroyed = e { let _ = w.app_handle().set_dock_visibility(false); }
         })
         .build(tauri::generate_context!())
-        .expect("DevDock failed to start")
+        .expect("Hunt failed to start")
         .run(|app, e| match e {
             RunEvent::ExitRequested { api, code: None, .. } if !QUITTING.load(Ordering::SeqCst) => api.prevent_exit(),
             RunEvent::Reopen { .. } => show(app),

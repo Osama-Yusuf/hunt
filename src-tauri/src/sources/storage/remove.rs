@@ -41,7 +41,7 @@ const PROTECT: [&str; 22] = [
 ];
 const PROTECT_UNDER: [&str; 9] = ["Library/Keychains", ".ssh", ".gnupg", "Library/Mobile Documents", "Library/CloudStorage", "Library/Mail", "Library/Messages", "Library/Accounts", "Library/Cookies"];
 
-/// Renamed out of the way first: if DevDock stops halfway, the project sees its build folder
+/// Renamed out of the way first: if Hunt stops halfway, the project sees its build folder
 /// gone (one install brings it back), never a half-deleted one that breaks in odd ways
 pub(super) fn delete(p: &Path) -> std::io::Result<()> {
     delete_with(p, remove_staged)
@@ -79,7 +79,7 @@ fn reclaim_staging(parent: &Path) {
         let Some((pid, serial)) = suffix.split_once('-') else { continue };
         if !original.starts_with('.') || original.len() < 2 || serial.parse::<u64>().is_err() { continue; }
         let Some(owner) = pid.parse::<i32>().ok().filter(|p| *p > 0) else { continue };
-        // Another DevDock instance can still be removing or rolling back this directory.
+        // Another Hunt instance can still be removing or rolling back this directory.
         if unsafe { libc::kill(owner, 0) } == 0 || std::io::Error::last_os_error().raw_os_error() != Some(libc::ESRCH) { continue; }
         if entry.file_type().is_ok_and(|t| t.is_dir()) &&
             xattr::get(entry.path(), STAGING_ATTR).ok().flatten().as_deref() == Some(b"1") {

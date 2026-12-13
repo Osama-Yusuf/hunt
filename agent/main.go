@@ -1,4 +1,4 @@
-// devdock-agent: a small, read-mostly exporter for DevDock. See README.md in this folder.
+// devdock-agent: a small, read-mostly exporter for Hunt. See README.md in this folder.
 package main
 
 import (
@@ -19,12 +19,12 @@ import (
 
 var version = "dev" // set at build: -ldflags "-X main.version=1.0.0"
 
-const usage = `devdock-agent %s — DevDock's agent for your servers
+const usage = `devdock-agent %s — Hunt's agent for your servers
 
-  install    set up this machine (DevDock gives you the full command)
+  install    set up this machine (Hunt gives you the full command)
   status     what this agent shares, whether it's paired, and how to reach it
   doctor     check the setup; --fix repairs what it safely can
-  pair       a new pairing code, to pair with DevDock again
+  pair       a new pairing code, to pair with Hunt again
   update     install a newer signed release
   uninstall  remove the agent, its service and its data
   run        start the agent (the service does this)
@@ -135,9 +135,9 @@ func parseScope(s string) (Scope, error) {
 
 func install(args []string) error {
 	fs := flag.NewFlagSet("install", flag.ContinueOnError)
-	masterFP := fs.String("master", "", "SHA-256 fingerprint of DevDock's key (from the install command)")
+	masterFP := fs.String("master", "", "SHA-256 fingerprint of Hunt's key (from the install command)")
 	token := fs.String("token", "", "one-time pairing token; prefer $DEVDOCK_TOKEN, which other users can't read")
-	actionKey := fs.String("action-key", "", "DevDock's Touch ID key, needed for actions")
+	actionKey := fs.String("action-key", "", "Hunt's Touch ID key, needed for actions")
 	scopeArg := fs.String("scope", "recommended", "what to share: system,processes,ports,containers")
 	port := fs.Int("port", 7337, "port to listen on")
 	networks := fs.String("networks", "private", "who may connect: private (LAN, Tailscale) or any")
@@ -152,7 +152,7 @@ func install(args []string) error {
 		*token = os.Getenv("DEVDOCK_TOKEN")
 	}
 	if len(*masterFP) != 64 || len(*token) != 64 {
-		return fmt.Errorf("--master and --token come from DevDock: Machines → Add machine")
+		return fmt.Errorf("--master and --token come from Hunt: Machines → Add machine")
 	}
 	if _, err := hex.DecodeString(*masterFP + *token); err != nil {
 		return fmt.Errorf("--master and --token must be hex")
@@ -169,7 +169,7 @@ func install(args []string) error {
 	}
 	if scope.Actions {
 		if _, err := parseActionKey(*actionKey); err != nil {
-			return fmt.Errorf("actions need --action-key from DevDock: %v", err)
+			return fmt.Errorf("actions need --action-key from Hunt: %v", err)
 		}
 	}
 	p := paths()
@@ -220,7 +220,7 @@ func install(args []string) error {
 			return err
 		}
 	}
-	fmt.Printf("\nDone. DevDock will find this machine on port %d.\n\n  Agent key: %s\n\nDevDock will show a key too: pair only if the two match.\n", *port, keyCode(fingerprint(cert.Certificate[0])))
+	fmt.Printf("\nDone. Hunt will find this machine on port %d.\n\n  Agent key: %s\n\nHunt will show a key too: pair only if the two match.\n", *port, keyCode(fingerprint(cert.Certificate[0])))
 	return nil
 }
 
@@ -242,7 +242,7 @@ func repair() error {
 		gid, _ := strconv.Atoi(u.Gid)
 		chown(filepath.Join(p.State, "pairing.json"), uid, gid)
 	}
-	fmt.Printf("Pairing code (1 hour): %s\nIn DevDock: Machines → this machine → Pair again, and paste it.\n", t)
+	fmt.Printf("Pairing code (1 hour): %s\nIn Hunt: Machines → this machine → Pair again, and paste it.\n", t)
 	return nil
 }
 

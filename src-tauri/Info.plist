@@ -3,9 +3,9 @@
 <plist version="1.0">
 <dict>
   <key>NSLocalNetworkUsageDescription</key>
-  <string>DevDock connects to the machines you add, on your network, to show their stats and open SSH sessions.</string>
+  <string>Hunt connects to the machines you add, on your network, to show their stats and open SSH sessions.</string>
   <key>NSAppleEventsUsageDescription</key>
-  <string>DevDock opens your sessions and agents in Terminal, Ghostty or Rex, quits apps when you ask it to, and asks Finder to move an app you uninstall to the Trash.</string>
+  <string>Hunt opens your sessions and agents in Terminal, Ghostty or Rex, quits apps when you ask it to, and asks Finder to move an app you uninstall to the Trash.</string>
   <key>NSBonjourServices</key>
   <array><string>_ssh._tcp</string></array>
   <!-- macOS's allocator packs small blocks tighter: the same data in ~40% less memory (the disk map:

@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "DevDock",
+  "productName": "Hunt",
   "mainBinaryName": "DevDock",
   "version": "../package.json",
   "identifier": "com.devdock.desktop",
@@ -59,7 +59,7 @@
     "updater": {
       "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEIwQjBDM0FBRUU0M0IxRjYKUldUMnNVUHVxc093c0c4OVBIMUwycmJvNUxrWEo5Y044ZXFUMm1mQmxYa29ndnhaQTlJOExVUHMK",
       "endpoints": [
-        "https://github.com/Osama-Yusuf/devdock/releases/latest/download/latest.json"
+        "https://github.com/Osama-Yusuf/hunt/releases/latest/download/latest.json"
       ]
     }
   }

@@ -1,13 +1,13 @@
 #!/bin/sh
-# DevDock agent installer. DevDock's install command downloads this file, checks it against
-# the sha256 DevDock ships with, and hands over the pairing token on stdin (never in argv,
+# Hunt agent installer. Hunt's install command downloads this file, checks it against
+# the sha256 Hunt ships with, and hands over the pairing token on stdin (never in argv,
 # where any local user could read it from /proc). This script then trusts only binaries whose
-# SHA256SUMS carries a signature from DevDock's release key below: a tampered GitHub
+# SHA256SUMS carries a signature from Hunt's release key below: a tampered GitHub
 # release, or anyone between here and GitHub, gets a refusal.
 set -eu
 
 RELEASE_KEY="ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIPDrBd+WV7Nk4MKmf2GK1fqj/SLCYEK0zlHOg48MKUgb"
-BASE="${DEVDOCK_AGENT_URL:-https://github.com/Osama-Yusuf/devdock/releases/latest/download}"
+BASE="${DEVDOCK_AGENT_URL:-https://github.com/Osama-Yusuf/hunt/releases/latest/download}"
 
 main() {
   [ "$(id -u)" = 0 ] || { echo "Run it with sudo" >&2; exit 1; }
@@ -38,7 +38,7 @@ main() {
 
   echo "devdock-release namespaces=\"devdock-release\" $RELEASE_KEY" > "$tmp/allowed"
   ssh-keygen -Y verify -f "$tmp/allowed" -I devdock-release -n devdock-release -s "$tmp/SHA256SUMS.sig" < "$tmp/SHA256SUMS" >/dev/null 2>&1 \
-    || { echo "SHA256SUMS isn't signed by DevDock's release key: not installing." >&2; exit 1; }
+    || { echo "SHA256SUMS isn't signed by Hunt's release key: not installing." >&2; exit 1; }
 
   want=$(grep " $name\$" "$tmp/SHA256SUMS" | cut -d' ' -f1)
   if command -v sha256sum >/dev/null 2>&1; then got=$(sha256sum "$tmp/devdock-agent" | cut -d' ' -f1)

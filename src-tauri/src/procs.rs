@@ -200,7 +200,7 @@ pub(crate) fn check_selected(pid: i32, started: Option<i64>) -> crate::util::Api
 fn check_identity(pid: i32, started: Option<i64>, current: impl FnOnce() -> Option<(u32, Option<i64>)>) -> crate::util::ApiResult<()> {
     use crate::util::ApiErr;
     let started = started.ok_or_else(|| ApiErr::new(410, "That process is no longer identifiable in the latest table"))?;
-    if crate::sources::apps::me(&pid.to_string()) { return Err(ApiErr::bad("That's DevDock itself")); }
+    if crate::sources::apps::me(&pid.to_string()) { return Err(ApiErr::bad("That's Hunt itself")); }
     let (uid, current_start) = current().ok_or_else(|| ApiErr::gone("That process is gone"))?;
     if uid != unsafe { libc::getuid() } { return Err(ApiErr::bad("That process belongs to macOS or another user")); }
     if current_start != Some(started) { return Err(ApiErr::gone("That process is gone")); }
@@ -478,7 +478,7 @@ fn signal_protects_devdocks_parent() {
     let parent = unsafe { libc::getppid() };
     let current = Some((unsafe { libc::getuid() }, Some(1000)));
     let err = check_identity(parent, Some(1000), || current).unwrap_err();
-    assert_eq!(err.msg, "That's DevDock itself");
+    assert_eq!(err.msg, "That's Hunt itself");
 }
 
 #[cfg(test)]
@@ -503,6 +503,6 @@ fn rejected_selection_never_invokes_the_sender() {
     let pid = std::process::id() as i32;
     let started = start_time(pid).map(|t| t as i64 * 1000);
     let err = check_selected(pid, started).unwrap_err();
-    let send_err = with_selected(pid, started, || panic!("signaled DevDock")).unwrap_err();
+    let send_err = with_selected(pid, started, || panic!("signaled Hunt")).unwrap_err();
     assert_eq!((err.status, err.msg), (send_err.status, send_err.msg));
 }

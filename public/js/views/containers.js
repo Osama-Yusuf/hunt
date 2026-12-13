@@ -264,7 +264,7 @@
     try { r = await sourceAction('k8s', 'fetch', want, () => {}); } finally { pending--; }
     // no context resolved (the kubeconfig failed), or no structured answer at all: still a card
     cfgFail = r?.kind ? (!r.context && r.fail) || null
-      : r?.fail || { kind: /not found/i.test(r?.error || '') ? 'kubectl_missing' : 'other', title: /not found/i.test(r?.error || '') ? "kubectl isn't installed" : 'kubectl failed', detail: r?.error || 'No answer from DevDock', hint: '', raw: r?.error || '' };
+      : r?.fail || { kind: /not found/i.test(r?.error || '') ? 'kubectl_missing' : 'other', title: /not found/i.test(r?.error || '') ? "kubectl isn't installed" : 'kubectl failed', detail: r?.error || 'No answer from Hunt', hint: '', raw: r?.error || '' };
     if (r?.kind && r.context) {
       remember(r);
       // still this page's pick (an empty one takes the kubeconfig's default)
@@ -679,7 +679,7 @@
     if (res) showToast(`Freed ${bytes(res.reclaimed)}`, 'success', 'prune');
   }
 
-  // Stack-wide actions. Update runs in DevDock's terminal so you see the pull happen.
+  // Stack-wide actions. Update runs in Hunt's terminal so you see the pull happen.
   async function stack(op, name) {
     closeAllMenus();
     if (op === 'show') { state.tab = 'containers'; save(); searchInput.value = name; searchInput.dispatchEvent(new Event('input')); return; }
@@ -763,7 +763,7 @@
     const of = k => items.filter(i => i.kind === k).map(i => i.raw);
     const running = of('container').filter(c => !stopped(c) && !c.k8s);
     const idle = of('container').filter(c => stopped(c) && !c.k8s);
-    // Kubernetes owns its pods: DevDock hands over the kubectl commands instead of changing them
+    // Kubernetes owns its pods: Hunt hands over the kubectl commands instead of changing them
     const pods = of('container').filter(c => c.k8s), ctx = DevDock.sourceData.containers?.k8sContext;
     const removable = [
       ...of('container').filter(REMOVABLE.containers).map(REMOVE.containers),
@@ -926,7 +926,7 @@
     closeDetail(); e.stopImmediatePropagation();
   });
 
-  // `kubectl logs -f` in DevDock's terminal, in the context and namespace on screen
+  // `kubectl logs -f` in Hunt's terminal, in the context and namespace on screen
   function k8sLogs(pod) {
     // every container, each line prefixed (sources/k8s.rs logs_args)
     if (page.context) openSession({ kind: 'logs', context: page.context, namespace: page.namespace, pod }, `${pod} · logs`, 'k8s');

@@ -13,7 +13,7 @@
 //! The coalition is what groups an app's processes, and only lsappinfo shows it, so it stays
 //! (one 40ms spawn per scan while the page is open). Info.plist is read with uninstall::plist_json,
 //! once per bundle. Quit is the Apple Event an app gets from the Dock, so it can ask to save;
-//! macOS asks once per app whether DevDock may send it. Force quit is SIGKILL.
+//! macOS asks once per app whether Hunt may send it. Force quit is SIGKILL.
 use super::action_body::{decode, ProcessSelection};
 use crate::state::Ctx;
 use crate::util::{basename, home, pid_of, round1, run, secs, ApiErr, ApiResult};
@@ -122,7 +122,7 @@ unsafe extern "C" { fn responsibility_get_pid_responsible_for_pid(pid: libc::pid
 /// The process macOS holds responsible for this one (what TCC asks about): the app an XPC service works for
 fn responsible(pid: i32) -> i32 { unsafe { responsibility_get_pid_responsible_for_pid(pid) } }
 
-/// DevDock itself: never quit or killed from its own list
+/// Hunt itself: never quit or killed from its own list
 pub(crate) fn me(pid: &str) -> bool {
     let mine = std::process::id() as i32;
     let Ok(pid) = pid.parse::<i32>() else { return false };
@@ -133,9 +133,7 @@ pub(crate) fn me(pid: &str) -> bool {
 
 fn own_helper(exe: &Path, devdock: Option<&Path>, responsible: bool) -> bool {
     if !responsible { return false; }
-    if let Some(bundle) = devdock.and_then(|p| p.ancestors().find(|a| a.extension().is_some_and(|e| e == "app"))) {
-        if exe.starts_with(bundle.join("Contents")) { return true; }
-    }
+    if crate::detect::in_own_bundle(exe, devdock) { return true; }
     let Some(name) = exe.file_name().and_then(|n| n.to_str()) else { return false };
     name.starts_with("com.apple.WebKit.") && exe.starts_with("/System") &&
         exe.ends_with(format!("XPCServices/{name}.xpc/Contents/MacOS/{name}"))
@@ -144,16 +142,19 @@ fn own_helper(exe: &Path, devdock: Option<&Path>, responsible: bool) -> bool {
 #[cfg(test)]
 #[test]
 fn round3_only_protects_application_helpers() {
-    let app = Path::new("/Applications/DevDock.app/Contents/MacOS/DevDock");
-    let protected = |path: &str, responsible| own_helper(Path::new(path), Some(app), responsible);
-    for path in ["/bin/zsh", "/usr/local/bin/node", "/usr/local/bin/claude",
-                 "/tmp/com.apple.WebKit.WebContent", "/tmp/DevDock.app/Contents/helper"] {
-        assert!(!protected(path, true), "{path}");
-    }
     let webkit = "/System/Library/Frameworks/WebKit.framework/Versions/A/XPCServices/com.apple.WebKit.WebContent.xpc/Contents/MacOS/com.apple.WebKit.WebContent";
-    assert!(protected(webkit, true));
-    assert!(!protected(webkit, false));
-    assert!(protected("/Applications/DevDock.app/Contents/Frameworks/helper", true));
+    for bundle in ["DevDock.app", "Hunt.app"] {
+        let root = Path::new("/Applications").join(bundle);
+        let app = root.join("Contents/MacOS/DevDock");
+        let protected = |path: &Path, responsible| own_helper(path, Some(&app), responsible);
+        for path in ["/bin/zsh", "/usr/local/bin/node", "/usr/local/bin/claude", "/tmp/com.apple.WebKit.WebContent"] {
+            assert!(!protected(Path::new(path), true), "{path}");
+        }
+        assert!(!protected(&Path::new("/tmp").join(bundle).join("Contents/helper"), true));
+        assert!(protected(Path::new(webkit), true));
+        assert!(!protected(Path::new(webkit), false));
+        assert!(protected(&root.join("Contents/Frameworks/helper"), true));
+    }
 }
 
 fn bad(msg: impl Into<String>) -> ApiErr { ApiErr::bad(msg) }
@@ -167,7 +168,7 @@ pub(super) fn signal(pid: i32, sig: i32) -> ApiResult<()> {
 fn signal_error(e: std::io::Error) -> ApiResult<()> {
     match e.raw_os_error() {
         Some(libc::ESRCH) => Ok(()),
-        Some(libc::EPERM) => Err(bad("macOS won't let DevDock stop that process")),
+        Some(libc::EPERM) => Err(bad("macOS won't let Hunt stop that process")),
         _ => Err(bad(e.to_string())),
     }
 }
@@ -291,15 +292,15 @@ impl Apps {
 
     async fn quit(a: &Value, n: i32, selected: Option<i64>,
                   event: impl AsyncFnOnce(&str) -> crate::util::Out) -> ApiResult<()> {
-        if me(&n.to_string()) { return Err(bad("That's DevDock itself")); }
+        if me(&n.to_string()) { return Err(bad("That's Hunt itself")); }
         let started = selected.or(a["startedAt"].as_i64());
         let Some(bundle) = a["bundleId"].as_str() else { return signal_selected(n, started, libc::SIGTERM) };
         if selected.is_some() { crate::procs::check_selected(n, selected)?; }
         let r = event(bundle).await;
         if r.code == 0 { return Ok(()); }
         let name = a["name"].as_str().unwrap_or("");
-        // -1743: the user said no to DevDock controlling it; -128: it asked to save and was cancelled
-        if r.stderr.contains("-1743") { return Err(ApiErr::new(403, format!("DevDock isn't allowed to control {name}. Allow it in System Settings > Privacy & Security > Automation, or force quit."))); }
+        // -1743: the user said no to Hunt controlling it; -128: it asked to save and was cancelled
+        if r.stderr.contains("-1743") { return Err(ApiErr::new(403, format!("Hunt isn't allowed to control {name}. Allow it in System Settings > Privacy & Security > Automation, or force quit."))); }
         if r.stderr.contains("-128") { return Err(ApiErr::new(409, format!("{name} didn't quit"))); }
         signal_selected(n, started, libc::SIGTERM) // no scripting support: the same as `kill`
     }
@@ -361,7 +362,7 @@ impl Apps {
     async fn kill(&self, c: &Ctx, selection: ProcessSelection) -> ApiResult<Value> {
         let pid = selection.pid()?;
         let key = pid.to_string();
-        if me(&key) { return Err(bad("That's DevDock itself")); }
+        if me(&key) { return Err(bad("That's Hunt itself")); }
         let row = self.fresh(c, |apps| apps.iter().flat_map(|a| a["processes"].as_array().into_iter().flatten())
             .find(|row| row["pid"] == key).cloned()).await.ok_or_else(|| ApiErr::gone("That process is gone"))?;
         let sig = if selection.force.unwrap_or(false) { libc::SIGKILL } else { libc::SIGTERM };
@@ -505,5 +506,5 @@ async fn uninstall_can_quit_a_listed_bundle_without_start_time() {
 fn permission_denied_has_the_app_signal_message() {
     let err = signal_error(std::io::Error::from_raw_os_error(libc::EPERM)).unwrap_err();
     assert_eq!(err.status, 400);
-    assert_eq!(err.msg, "macOS won't let DevDock stop that process");
+    assert_eq!(err.msg, "macOS won't let Hunt stop that process");
 }
