@@ -1,4 +1,6 @@
-//! The app around the page: one window, the menu bar icon, the menus, and the lock.
+        // a demo with its own data folder holds nothing real, so recording takes need no Touch ID
+        let isolated = crate::state::ctx().demo && std::env::var_os("DEVDOCK_DATA").is_some();
+        let ok = isolated || //! The app around the page: one window, the menu bar icon, the menus, and the lock.
 //! The window is destroyed when closed, so a hidden Hunt holds no web view at all; the
 //! server and the menu bar keep running and a new window opens in a blink.
 //!
