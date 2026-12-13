@@ -1,74 +1,65 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024" role="img" aria-labelledby="title description">
+  <title id="title">Strayboss · The listening dog</title>
+  <desc id="description">An ivory sheepdog lifts one ear and turns its dark nose to the right.</desc>
   <defs>
-    <path id="squircle" d="M462.0,248.0 L462.0,296.0 L461.9,311.3 L461.7,322.4 L461.5,331.5 L461.3,339.2 L461.0,346.1 L460.6,352.3 L460.2,357.9 L459.7,363.1 L459.2,368.0 L458.6,372.5 L457.9,376.8 L457.2,380.8 L456.4,384.6 L455.6,388.3 L454.7,391.7 L453.7,395.0 L452.7,398.2 L451.6,401.2 L450.5,404.1 L449.3,406.9 L448.0,409.6 L446.7,412.1 L445.3,414.6 L443.8,416.9 L442.2,419.2 L440.6,421.3 L438.9,423.4 L437.2,425.4 L435.3,427.3 L433.4,429.2 L431.4,430.9 L429.3,432.6 L427.2,434.2 L424.9,435.8 L422.6,437.3 L420.1,438.7 L417.6,440.0 L414.9,441.3 L412.1,442.5 L409.2,443.6 L406.2,444.7 L403.0,445.7 L399.7,446.7 L396.3,447.6 L392.6,448.4 L388.8,449.2 L384.8,449.9 L380.5,450.6 L376.0,451.2 L371.1,451.7 L365.9,452.2 L360.3,452.6 L354.1,453.0 L347.2,453.3 L339.5,453.5 L330.4,453.7 L319.3,453.9 L304.0,454.0 L256.0,454.0 L208.0,454.0 L192.7,453.9 L181.6,453.7 L172.5,453.5 L164.8,453.3 L157.9,453.0 L151.7,452.6 L146.1,452.2 L140.9,451.7 L136.0,451.2 L131.5,450.6 L127.2,449.9 L123.2,449.2 L119.4,448.4 L115.7,447.6 L112.3,446.7 L109.0,445.7 L105.8,444.7 L102.8,443.6 L99.9,442.5 L97.1,441.3 L94.4,440.0 L91.9,438.7 L89.4,437.3 L87.1,435.8 L84.8,434.2 L82.7,432.6 L80.6,430.9 L78.6,429.2 L76.7,427.3 L74.8,425.4 L73.1,423.4 L71.4,421.3 L69.8,419.2 L68.2,416.9 L66.7,414.6 L65.3,412.1 L64.0,409.6 L62.7,406.9 L61.5,404.1 L60.4,401.2 L59.3,398.2 L58.3,395.0 L57.3,391.7 L56.4,388.3 L55.6,384.6 L54.8,380.8 L54.1,376.8 L53.4,372.5 L52.8,368.0 L52.3,363.1 L51.8,357.9 L51.4,352.3 L51.0,346.1 L50.7,339.2 L50.5,331.5 L50.3,322.4 L50.1,311.3 L50.0,296.0 L50.0,248.0 L50.0,200.0 L50.1,184.7 L50.3,173.6 L50.5,164.5 L50.7,156.8 L51.0,149.9 L51.4,143.7 L51.8,138.1 L52.3,132.9 L52.8,128.0 L53.4,123.5 L54.1,119.2 L54.8,115.2 L55.6,111.4 L56.4,107.7 L57.3,104.3 L58.3,101.0 L59.3,97.8 L60.4,94.8 L61.5,91.9 L62.7,89.1 L64.0,86.4 L65.3,83.9 L66.7,81.4 L68.2,79.1 L69.8,76.8 L71.4,74.7 L73.1,72.6 L74.8,70.6 L76.7,68.7 L78.6,66.8 L80.6,65.1 L82.7,63.4 L84.8,61.8 L87.1,60.2 L89.4,58.7 L91.9,57.3 L94.4,56.0 L97.1,54.7 L99.9,53.5 L102.8,52.4 L105.8,51.3 L109.0,50.3 L112.3,49.3 L115.7,48.4 L119.4,47.6 L123.2,46.8 L127.2,46.1 L131.5,45.4 L136.0,44.8 L140.9,44.3 L146.1,43.8 L151.7,43.4 L157.9,43.0 L164.8,42.7 L172.5,42.5 L181.6,42.3 L192.7,42.1 L208.0,42.0 L256.0,42.0 L304.0,42.0 L319.3,42.1 L330.4,42.3 L339.5,42.5 L347.2,42.7 L354.1,43.0 L360.3,43.4 L365.9,43.8 L371.1,44.3 L376.0,44.8 L380.5,45.4 L384.8,46.1 L388.8,46.8 L392.6,47.6 L396.3,48.4 L399.7,49.3 L403.0,50.3 L406.2,51.3 L409.2,52.4 L412.1,53.5 L414.9,54.7 L417.6,56.0 L420.1,57.3 L422.6,58.7 L424.9,60.2 L427.2,61.8 L429.3,63.4 L431.4,65.1 L433.4,66.8 L435.3,68.7 L437.2,70.6 L438.9,72.6 L440.6,74.7 L442.2,76.8 L443.8,79.1 L445.3,81.4 L446.7,83.9 L448.0,86.4 L449.3,89.1 L450.5,91.9 L451.6,94.8 L452.7,97.8 L453.7,101.0 L454.7,104.3 L455.6,107.7 L456.4,111.4 L457.2,115.2 L457.9,119.2 L458.6,123.5 L459.2,128.0 L459.7,132.9 L460.2,138.1 L460.6,143.7 L461.0,149.9 L461.3,156.8 L461.5,164.5 L461.7,173.6 L461.9,184.7 L462.0,200.0Z"/>
-    <clipPath id="clip"><use href="#squircle"/></clipPath>
-    <linearGradient id="body" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#26324a"/>
-      <stop offset="0.55" stop-color="#121a2c"/>
-      <stop offset="1" stop-color="#080c16"/>
+    <linearGradient id="tile" x1="11%" y1="0%" x2="83%" y2="100%">
+      <stop offset="0.00%" stop-color="#ee7952"/>
+      <stop offset="50.00%" stop-color="#d45c50"/>
+      <stop offset="100.00%" stop-color="#943e53"/>
     </linearGradient>
-    <!-- light from above: bright top rim fading out, a darker bottom edge -->
-    <linearGradient id="rim" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#ffffff" stop-opacity="0.45"/>
-      <stop offset="0.18" stop-color="#ffffff" stop-opacity="0.10"/>
-      <stop offset="0.75" stop-color="#ffffff" stop-opacity="0.03"/>
-      <stop offset="1" stop-color="#000000" stop-opacity="0.5"/>
-    </linearGradient>
-    <linearGradient id="sheen" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#ffffff" stop-opacity="0.10"/>
-      <stop offset="1" stop-color="#ffffff" stop-opacity="0"/>
-    </linearGradient>
-    <linearGradient id="green" x1="0" y1="0" x2="1" y2="0">
-      <stop offset="0" stop-color="#5eea8f"/>
-      <stop offset="1" stop-color="#1fb956"/>
-    </linearGradient>
-    <linearGradient id="pillShine" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#ffffff" stop-opacity="0.55"/>
-      <stop offset="0.5" stop-color="#ffffff" stop-opacity="0"/>
-      <stop offset="1" stop-color="#000000" stop-opacity="0.18"/>
-    </linearGradient>
-    <linearGradient id="pillEdge" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#ffffff" stop-opacity="0.5"/>
-      <stop offset="0.5" stop-color="#ffffff" stop-opacity="0"/>
-    </linearGradient>
-    <radialGradient id="glow" cx="0.5" cy="0.5" r="0.5">
-      <stop offset="0" stop-color="#22c55e" stop-opacity="0.45"/>
-      <stop offset="1" stop-color="#22c55e" stop-opacity="0"/>
+    <radialGradient id="wash" cx="23%" cy="0%" r="89%">
+      <stop stop-color="#fff" stop-opacity=".16"/>
+      <stop offset=".78" stop-color="#fff" stop-opacity="0"/>
     </radialGradient>
-    <filter id="shadow" x="-25%" y="-20%" width="150%" height="155%">
-      <feDropShadow dx="0" dy="3" stdDeviation="3" flood-color="#000" flood-opacity="0.35"/>
-      <feDropShadow dx="0" dy="14" stdDeviation="16" flood-color="#000" flood-opacity="0.45"/>
+    <linearGradient id="rim" x2="0" y2="1">
+      <stop stop-color="#fff" stop-opacity=".42"/>
+      <stop offset=".46" stop-color="#fff" stop-opacity=".07"/>
+      <stop offset="1" stop-color="#0a102b" stop-opacity=".30"/>
+    </linearGradient>
+    <filter id="tile-shadow" x="-20%" y="-20%" width="140%" height="150%">
+      <feGaussianBlur stdDeviation="13"/>
     </filter>
-    <filter id="lift" x="-10%" y="-60%" width="120%" height="260%">
-      <feDropShadow dx="0" dy="5" stdDeviation="5" flood-color="#000" flood-opacity="0.55"/>
+    <filter id="cast" x="-35%" y="-35%" width="180%" height="190%" color-interpolation-filters="sRGB">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.15"/>
+      <feOffset dx=".55" dy="1.85" result="shade"/>
+      <feFlood flood-color="#141126" flood-opacity=".35"/>
+      <feComposite in2="shade" operator="in"/>
+      <feMerge>
+        <feMergeNode/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
     </filter>
+    <linearGradient id="cream" x1="0%" y1="0%" x2="32%" y2="100%">
+      <stop offset="0.00%" stop-color="#fffef7"/>
+      <stop offset="50.00%" stop-color="#fff7df"/>
+      <stop offset="100.00%" stop-color="#f4dfbb"/>
+    </linearGradient>
+    <linearGradient id="ink" x1="0%" y1="0%" x2="32%" y2="100%">
+      <stop offset="0.00%" stop-color="#51435c"/>
+      <stop offset="100.00%" stop-color="#282741"/>
+    </linearGradient>
+    <linearGradient id="ruff" x1="0%" y1="0%" x2="32%" y2="100%">
+      <stop offset="0.00%" stop-color="#faf0d8"/>
+      <stop offset="100.00%" stop-color="#e7ccad"/>
+    </linearGradient>
   </defs>
-
-  <use href="#squircle" fill="url(#body)" filter="url(#shadow)"/>
-  <g clip-path="url(#clip)">
-    <ellipse cx="256" cy="60" rx="300" ry="200" fill="url(#sheen)"/>
-    <ellipse cx="248" cy="236" rx="200" ry="74" fill="url(#glow)"/>
-  </g>
-  <use href="#squircle" fill="none" stroke="url(#rim)" stroke-width="3" clip-path="url(#clip)"/>
-
-  <g filter="url(#lift)">
-    <rect x="132" y="142" width="148" height="32" rx="16" fill="#eef2f7"/>
-    <rect x="132" y="142" width="148" height="32" rx="16" fill="url(#pillShine)" opacity="0.9"/>
-    <rect x="132.75" y="142.75" width="146.5" height="30.5" rx="15.25" fill="none" stroke="url(#pillEdge)" stroke-width="1.5"/>
-  </g>
-  <g filter="url(#lift)">
-    <rect x="132" y="202" width="252" height="32" rx="16" fill="url(#green)"/>
-    <rect x="132" y="202" width="252" height="32" rx="16" fill="url(#pillShine)" opacity="1"/>
-    <rect x="132.75" y="202.75" width="250.5" height="30.5" rx="15.25" fill="none" stroke="url(#pillEdge)" stroke-width="1.5"/>
-  </g>
-  <g filter="url(#lift)">
-    <rect x="132" y="262" width="100" height="32" rx="16" fill="#7b8496"/>
-    <rect x="132" y="262" width="100" height="32" rx="16" fill="url(#pillShine)" opacity="0.7"/>
-    <rect x="132.75" y="262.75" width="98.5" height="30.5" rx="15.25" fill="none" stroke="url(#pillEdge)" stroke-width="1.5"/>
-  </g>
-  <g filter="url(#lift)">
-    <rect x="132" y="322" width="184" height="32" rx="16" fill="#3a4356"/>
-    <rect x="132" y="322" width="184" height="32" rx="16" fill="url(#pillShine)" opacity="0.6"/>
-    <rect x="132.75" y="322.75" width="182.5" height="30.5" rx="15.25" fill="none" stroke="url(#pillEdge)" stroke-width="1.5"/>
+  <rect x="105" y="116" width="814" height="819" rx="183" fill="#111529" opacity=".26" filter="url(#tile-shadow)"/>
+  <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#tile)"/>
+  <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#wash)"/>
+  <rect x="101.5" y="101.5" width="821" height="821" rx="183.5" fill="none" stroke="url(#rim)" stroke-width="3"/>
+  <g transform="translate(42 42) scale(9.4)">
+    <g filter="url(#cast)">
+      <path d="M20.8 69.4 C23.2 65.1 25.9 59.8 26.2 55.7 Q24.3 57.1 21.8 57.8 Q26.6 51.5 28.1 44.9 Q29.1 41.3 29.5 40.9 Q30.2 29 35.4 19 Q36.4 17.1 37.8 19.1 Q45 27.2 48.2 35 Q54.6 35.1 59.5 39.4 Q61 40.8 61.7 43.4 Q68.1 46.4 77.2 48.1 Q80.4 48.7 79.3 52.3 Q78.1 58.6 72.4 60.5 Q69 61.8 63.8 61.4 Q57.7 64.4 55.6 70.3 Q55.3 75.4 57 79.6 Q47.4 79.4 40.4 74.1 L41.1 78 Q31.9 76.1 26.9 67.9 L20.8 69.4Z" fill="url(#cream)"/>
+      <path d="M33.2 42.7 Q33.2 32.7 36.6 24.5 Q42.4 31.7 44.8 37.4 Q38.2 38.7 33.2 42.7Z" fill="url(#ink)"/>
+      <path d="M36.4 28 Q35 35 35.5 39.6 L33.2 42.7 Q33.2 33.1 36.6 24.5Z" fill="#bfa3a5"/>
+      <path d="M38.4 43.4 Q43.6 38.3 48.2 37.9 Q51.3 37.8 54 39.9 Q49.3 40.3 45.7 44.5 Q41.5 49 37 49.7 Q40.1 47 41.4 44.4Z" fill="#fffdf0" opacity=".78"/>
+      <path d="M50.9 45.2 Q54 43.4 57.1 45.2 Q55.5 48.7 52.6 47.2 Q51.3 46.8 50.9 45.2Z" fill="#38314b"/>
+      <circle cx="54.8" cy="45.2" r="0.59" fill="#fffae9"/>
+      <path d="M72.1 47 Q75.3 47.5 78.4 48.4 Q80.3 49.3 79.2 52.3 Q78.6 54.2 77.3 55.2 Q73 53.8 72.1 50.3 Q71.8 48.7 72.1 47Z" fill="url(#ink)"/>
+      <path d="M73.2 48.1 Q75.1 48.3 77.4 49 Q75.7 49.1 73.9 49.5Z" fill="#817184" opacity=".65"/>
+      <path d="M62.9 57.5 Q69.5 58.7 75.8 55.7 Q72.3 58.6 66.6 58.9Z" fill="#c4a18e"/>
+      <path d="M29.4 58.2 Q31.3 67.5 42.4 71.7 L41.6 68.7 Q47.6 73.5 55.9 74.4 Q55.9 77.3 57 79.6 Q47.6 79.5 40.4 74.1 L41.1 78 Q31.5 75.5 27 67.9Z" fill="url(#ruff)"/>
+      <path d="M47.8 36 Q54.2 36.1 58.2 40.1" fill="none" stroke="#fffdf2" stroke-width="0.9" stroke-linecap="round" stroke-linejoin="round"/>
+    </g>
   </g>
 </svg>
