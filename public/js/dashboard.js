@@ -44,15 +44,17 @@
     };
 
     // ── Theme ────────────────────────────────────────────────────────
-    function setTheme(theme, palette = document.documentElement.getAttribute('data-palette') || 'hunt') {
-      applyAppearance(theme, palette);
-      updateThemeIcon();
-    }
+    const nextTheme = { dark: 'light', light: 'system', system: 'dark' };
 
     function updateThemeIcon() {
-      const theme = document.documentElement.getAttribute('data-theme');
+      const next = nextTheme[preferredTheme];
+      const label = `Theme: ${preferredTheme}. Switch to ${next}`;
+      $('themeToggle').title = label;
+      $('themeToggle').setAttribute('aria-label', label);
       const icon = $('themeIcon');
-      if (theme === 'light') {
+      if (next === 'system') {
+        icon.innerHTML = viewIcon('<rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8m-4-4v4"/>');
+      } else if (next === 'dark') {
         icon.innerHTML = viewIcon('<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9z"/>');
       } else {
         icon.innerHTML = viewIcon('<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>');
@@ -60,11 +62,8 @@
     }
 
     document.addEventListener('devdock:theme', updateThemeIcon);
-    $('themeToggle').addEventListener('click', async () => {
-      const current = document.documentElement.getAttribute('data-theme') || 'dark';
-      const next = current === 'dark' ? 'light' : 'dark';
-      await saveAppearance('theme', next);
-    });
+    updateThemeIcon();
+    $('themeToggle').addEventListener('click', () => saveAppearance('theme', nextTheme[preferredTheme]));
 
     // A Rex jump that could not pick the tab (agents' Jump, Sessions' Show in Rex)
     window.rexHint = result => {
@@ -432,7 +431,6 @@
       runtimeDefs = runtimes;
       fetch('/api/editors').then(r => r.json()).then(list => { editors = list; }).catch(() => {});
 
-      updateThemeIcon();
       groupingDepth = currentSettings.groupingDepth ?? 1;
       if (currentSettings.notifications) requestNotificationPermission();
       updateExportVisibility(currentSettings.showExport);

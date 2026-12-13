@@ -256,10 +256,10 @@ test('chip and theme icons retain their exact SVG markup', () => {
     '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="5" r="2"/><circle cx="6" cy="19" r="2"/><circle cx="18" cy="8" r="2"/><path d="M6 7v10M18 10a6 6 0 0 1-6 6H8"/></svg>');
   const icon = document.getElementById('themeIcon');
   Object.defineProperty(icon, 'innerHTML', { writable: true });
-  context.setTheme('light');
+  context.applyAppearance('system', 'hunt');
   assert.equal(icon.innerHTML,
     '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9z"/></svg>');
-  context.setTheme('dark');
+  context.applyAppearance('dark', document.documentElement.dataset.palette);
   assert.equal(icon.innerHTML,
     '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>');
 });
@@ -2182,7 +2182,7 @@ test('palette changes apply live and save independently of theme', async () => {
   const radios = document.querySelectorAll('input[name="palette"]');
   assert.deepEqual(radios.map(input => input.value), ['hunt', 'clay']);
   assert.equal(radios.find(input => input.checked).value, 'hunt');
-  context.setTheme('light', 'unknown');
+  context.applyAppearance('light', 'unknown');
   assert.equal(document.documentElement.getAttribute('data-palette'), 'hunt');
   const writes = [];
   context.fetch = async (path, opts) => {
@@ -2201,7 +2201,7 @@ test('palette changes apply live and save independently of theme', async () => {
   assert.equal(document.documentElement.getAttribute('data-theme'), 'light');
   await settle();
   assert.deepEqual(writes, [{ palette: 'clay' }]);
-  context.setTheme('dark');
+  context.applyAppearance('dark', document.documentElement.dataset.palette);
   assert.equal(document.documentElement.getAttribute('data-palette'), 'clay');
 });
 
@@ -2257,4 +2257,21 @@ test('opening Settings keeps newer appearance across overlapping GET and PUT req
     assert.equal(run('currentSettings.groupingDepth'), 3);
     if (order === 'put-still-pending') { finishPut(); await save; }
   }
+});
+
+test('header cycles all saved preferences and keeps the Settings select in sync', async () => {
+  const { context, document, run } = dashboard();
+  context.displayAppearance({ theme: 'system', palette: 'clay' });
+  const toggle = document.getElementById('themeToggle');
+  const writes = [];
+  context.fetch = async (_, options) => { writes.push(JSON.parse(options.body)); return { ok: true }; };
+  for (const [theme, next] of [['dark', 'light'], ['light', 'system'], ['system', 'dark']]) {
+    toggle.dispatchEvent({ type: 'click' });
+    assert.equal(document.getElementById('appearanceTheme').value, theme);
+    assert.equal(run('currentSettings.theme'), theme);
+    assert.equal(toggle.getAttribute('aria-label'), `Theme: ${theme}. Switch to ${next}`);
+    await settle();
+  }
+  assert.deepEqual(writes, [{ theme: 'dark' }, { theme: 'light' }, { theme: 'system' }]);
+  assert.equal(document.documentElement.dataset.palette, 'clay');
 });

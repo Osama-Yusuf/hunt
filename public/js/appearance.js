@@ -4,10 +4,14 @@ let preferredTheme = document.documentElement.getAttribute('data-theme') || 'dar
 
 function applyAppearance(theme, palette) {
   palette = palette === 'clay' ? 'clay' : 'hunt';
+  const preferenceChanged = preferredTheme !== theme;
   preferredTheme = theme;
   const root = document.documentElement;
   const effective = theme === 'system' ? (systemLight.matches ? 'light' : 'dark') : theme;
-  if (root.getAttribute('data-theme') === effective && root.getAttribute('data-palette') === palette) return;
+  if (root.getAttribute('data-theme') === effective && root.getAttribute('data-palette') === palette) {
+    if (preferenceChanged) document.dispatchEvent(new Event('devdock:theme'));
+    return;
+  }
   root.classList.add('theme-switching');
   root.setAttribute('data-theme', effective);
   root.setAttribute('data-palette', palette);
