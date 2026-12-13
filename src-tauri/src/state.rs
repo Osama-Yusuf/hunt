@@ -30,6 +30,7 @@ impl Hub {
 
 pub struct Ctx {
     pub demo: bool,
+    pub demo_data: crate::demo::DemoData,
     /// public/, views/, native/, agent/: next to the binary when bundled, the repo in development
     pub res: PathBuf,
     /// ~/Library/Application Support/DevDock: settings, machines, keys; outside the bundle so updates keep it
@@ -94,7 +95,7 @@ fn build_ctx(res: PathBuf, data: PathBuf, settings_file: PathBuf, demo: bool) ->
     let _ = rustls::crypto::ring::default_provider().install_default();
     let (version, build) = build_info(&res);
     Ctx {
-        demo, res, data, version, build,
+        demo, demo_data: Default::default(), res, data, version, build,
         settings: Settings::load(settings_file),
         table: RwLock::new(Arc::new(Table::new())),
         sampler: Mutex::new(Sampler::default()),
@@ -132,13 +133,13 @@ impl Ctx {
         let table = if self.demo { crate::demo::table() } else { tokio::task::block_in_place(|| self.sampler.lock().unwrap().sample()) };
         *self.table.write().unwrap() = table.clone();
         let snap = if self.demo {
-            let (snap, health) = crate::demo::ports();
+            let (snap, health) = crate::demo::ports(self.demo_data.get("ports"));
             self.scanner.seed(health, crate::demo::get("transient").as_array().cloned().unwrap_or_default());
             snap
         } else { self.scanner.scan(&table, &self.settings).await };
         let before = self.snapshot.read().unwrap().as_ref().map(|s| s.ports.clone());
         if let Some(before) = before {
-            if self.settings.get()["notifications"] == json!(true) {
+            if !self.demo && self.settings.get()["notifications"] == json!(true) {
                 for (title, body) in port_changes(&before, &snap.ports) { notify(&title, &body); }
             }
         }

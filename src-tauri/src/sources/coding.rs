@@ -99,7 +99,7 @@ impl Coding {
     pub fn last(&self) -> Vec<Value> { self.last.lock().unwrap().clone() }
 
     pub async fn scan(&self, c: &Ctx) -> ApiResult<Value> {
-        if c.demo { return Ok(crate::demo::get("coding")); }
+        if c.demo { return Ok(c.demo_data.get("coding")); }
         let t = c.table();
         let kids = children(&t);
         // shell pid of each multiplexer pane Hunt lists -> the session (and tmux pane)

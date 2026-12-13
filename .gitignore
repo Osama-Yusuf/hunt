@@ -72,3 +72,8 @@ public/vendor/emoji.json*
 
 # Local pre-PR performance builds and base cache
 /.perfcheck/
+
+# Local trailer inputs and render intermediates
+/scripts/trailer/remotion/public/live/
+/scripts/trailer/remotion/out/
+/docs/.trailer-*/

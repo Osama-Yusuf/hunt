@@ -308,7 +308,7 @@ impl Containers {
 
     pub async fn scan(&self, c: &Ctx) -> ApiResult<Value> {
         if c.demo {
-            let mut d = crate::demo::get("containers");
+            let mut d = c.demo_data.get("containers");
             d["stacks"] = json!(stacks_of(d["containers"].as_array().map_or(&[][..], |v| v), |_| true, &located(c)));
             *self.last.lock().unwrap() = Some(d.clone());
             return Ok(d);

@@ -320,7 +320,7 @@ pub(crate) async fn default_iface() -> Option<String> {
 
 impl Home {
     pub async fn scan(&self, c: &Ctx) -> ApiResult<Value> {
-        if c.demo { return Ok(crate::demo::get("home")); }
+        if c.demo { return Ok(c.demo_data.get("home")); }
         let now = now_ms();
         let (procs, ports) = (c.table(), c.ports());
         let agents = c.sources.coding.last();

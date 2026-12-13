@@ -95,7 +95,7 @@ impl Sessions {
     pub fn last(&self) -> Vec<Session> { self.last.lock().unwrap().clone() }
 
     pub async fn scan(&self, c: &Ctx) -> ApiResult<Value> {
-        if c.demo { return Ok(crate::demo::sessions()); }
+        if c.demo { return Ok(c.demo_data.get("sessions")); }
         let results = futures_util::future::join_all(MUXES.map(|m| async move {
             let Some(bin) = m.bin() else { return (m, false, None, vec![]) };
             match self.list(m, &bin).await {

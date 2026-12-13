@@ -76,7 +76,9 @@ fn unlock(app: &AppHandle) {
     if !LOCKED.load(Ordering::SeqCst) || ASKING.swap(true, Ordering::SeqCst) { return; }
     let app = app.clone();
     std::thread::spawn(move || {
-        let ok = crate::mac::authenticate("unlock");
+        // a demo with its own data folder holds nothing real, so recording takes need no Touch ID
+        let isolated = crate::state::ctx().demo && std::env::var_os("DEVDOCK_DATA").is_some();
+        let ok = isolated || crate::mac::authenticate("unlock");
         ASKING.store(false, Ordering::SeqCst);
         let Some(w) = app.get_webview_window("main") else { return };
         if ok {

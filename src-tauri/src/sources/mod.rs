@@ -93,6 +93,16 @@ impl Sources {
 
     pub async fn action(&self, c: &Ctx, id: &str, name: &str, p: &Value) -> ApiResult<Value> {
         let p = p.is_object().then_some(p).ok_or_else(|| ApiErr::bad("Invalid action body"));
+        // Only explicitly supported reads may reach a source handler in demo mode.
+        if c.demo && !crate::demo::read_action(id, name) {
+            let result = c.demo_data.action(id, name, p?);
+            if result.is_ok() {
+                self.poke(id);
+                self.poke("home");
+                if id == "home" { c.poke_ports(); }
+            }
+            return result;
+        }
         let r = match id {
             "sessions" => self.sessions.action(c, name, p?).await,
             "containers" => self.containers.action(c, name, p?).await,
