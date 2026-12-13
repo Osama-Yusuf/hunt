@@ -2192,7 +2192,11 @@ test('palette changes apply live and save independently of theme', async () => {
     return { ok: true };
   };
   const clay = radios.find(input => input.value === 'clay');
-  document.getElementById('settingsModal').dispatchEvent({ type: 'change', target: clay });
+  let stopped = false;
+  document.getElementById('appearancePane').dispatchEvent({
+    type: 'change', target: clay, stopPropagation() { stopped = true; },
+  });
+  assert.ok(stopped);
   assert.equal(document.documentElement.getAttribute('data-palette'), 'clay');
   assert.equal(document.documentElement.getAttribute('data-theme'), 'light');
   await settle();

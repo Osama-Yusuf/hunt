@@ -172,8 +172,6 @@ function saveAppearance(key, value) {
 }
 
 async function saveSettings(what) {
-  if (what?.target?.name === 'palette') return saveAppearance('palette', what.target.value);
-  if (what?.target?.id === 'appearanceTheme') return saveAppearance('theme', what.target.value);
   const runtimes = {};
   $('runtimeToggles').querySelectorAll('input[data-runtime]').forEach(i => {
     runtimes[i.dataset.runtime] = { enabled: i.checked };
@@ -243,6 +241,10 @@ $('modalClose').addEventListener('click', closeSettings);
 // runs before the modal's save: the model and effort shown must be the new agent's
 $('agentSelect').addEventListener('change', fillAgentModel);
 $('agentModel').addEventListener('change', fillAgentEffort);
+$('appearancePane').addEventListener('change', event => {
+  event.stopPropagation();
+  saveAppearance(event.target.name, event.target.value);
+});
 $('settingsModal').addEventListener('change', saveSettings);
 // Esc always closes settings, whatever has focus inside it
 document.addEventListener('keydown', (e) => {
