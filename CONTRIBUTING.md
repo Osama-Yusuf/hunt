@@ -1,6 +1,6 @@
-# Contributing to DevDock
+# Contributing to Hunt
 
-Search [existing issues](https://github.com/Osama-Yusuf/devdock/issues) before opening one. For a bug, include the DevDock and OS versions, the shortest steps that reproduce it, and what you expected and saw. For a feature, describe the task you want to finish and where the current workflow falls short. Report vulnerabilities privately using [the security policy](SECURITY.md).
+Search [existing issues](https://github.com/Osama-Yusuf/devdock/issues) before opening one. For a bug, include the Hunt and OS versions, the shortest steps that reproduce it, and what you expected and saw. For a feature, describe the task you want to finish and where the current workflow falls short. Report vulnerabilities privately using [the security policy](SECURITY.md).
 
 ## Your first pull request
 
@@ -21,4 +21,4 @@ Search [existing issues](https://github.com/Osama-Yusuf/devdock/issues) before o
 
 - A **remote machine agent** is the Go service in `agent/`. It runs on a paired Mac or Linux machine and supplies data for Machines.
 - A **detected coding agent** is an existing Claude Code, Codex or OpenCode process that `src-tauri/src/sources/coding.rs` identifies for the dashboard.
-- A **DevDock-started agent** is a coding agent launched for a user selection. `src-tauri/src/sources/agents.rs` manages these headless runs in tmux and reads their events.
+- A **Hunt-started agent** is a coding agent launched for a user selection. `src-tauri/src/sources/agents.rs` manages these headless runs in tmux and reads their events.

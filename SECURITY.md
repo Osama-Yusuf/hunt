@@ -11,6 +11,6 @@ Use the private report for follow-up questions and status updates. There is no f
 ## In scope
 
 - Authentication and access to the local HTTP server and WebSocket.
-- Cleanup checks that decide which files DevDock can delete or move to Trash.
+- Cleanup checks that decide which files Hunt can delete or move to Trash.
 - Remote machine pairing, identity checks and signatures on agent releases.
 - Signature verification for desktop app updates.

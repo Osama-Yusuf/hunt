@@ -1,4 +1,6 @@
-# DevDock
+# Hunt
+
+Formerly DevDock.
 
 Find which project or coding agent started a dev server on your Mac, then jump to its session or stop the server.
 
@@ -15,17 +17,17 @@ Open **Ports** (⌘2), search for `3000` and group by agent session to see who s
 
 ## Install
 
-Download the `.dmg` from the [latest release](https://github.com/Osama-Yusuf/devdock/releases/latest) and drag DevDock to Applications. Official releases are signed and notarized.
+Download the `.dmg` from the [latest release](https://github.com/Osama-Yusuf/devdock/releases/latest) and drag Hunt to Applications. Official releases are signed and notarized.
 
-Requires macOS 13 or later on Apple Silicon. DevDock checks GitHub for new releases and updates itself.
+Requires macOS 13 or later on Apple Silicon. Hunt checks GitHub for new releases and updates itself. If you update in the app from an existing installation, Hunt keeps the original bundle path (normally `/Applications/DevDock.app`). A fresh installation from the disk image uses `/Applications/Hunt.app`.
 
-<p align="center"><img src="docs/onboarding.png" width="720" alt="First run: what DevDock already sees, then pick your tabs" /></p>
+<p align="center"><img src="docs/onboarding.png" width="720" alt="First run: what Hunt already sees, then pick your tabs" /></p>
 
-On first run DevDock shows what it already found on your Mac and lets you pick which tabs to keep. You can change that later in Settings.
+On first run Hunt shows what it already found on your Mac and lets you pick which tabs to keep. You can change that later in Settings.
 
 ## What's in each tab
 
-<p align="center"><img src="docs/home.png" alt="DevDock Home tab" /></p>
+<p align="center"><img src="docs/home.png" alt="Hunt Home tab" /></p>
 
 - **Home** `⌘1`: only what needs you. Runaway CPU, memory leaks, crash loops, agents waiting on you, coding plans running low. Each card has its fix. [Screenshot](docs/home.png), [light mode](docs/hero.png)
 - **Ports** `⌘2`: every listening port with its project, git branch, runtime, CPU and memory. Group by project or by the agent session that started it. Idle, orphaned and duplicate servers get flagged. [Screenshot](docs/ports.png)
@@ -33,17 +35,17 @@ On first run DevDock shows what it already found on your Mac and lets you pick w
 - **Containers** `⌘4`: Docker containers, stacks, images, volumes and build cache, with cleanup. Switch to Kubernetes for pods, workloads, jobs and services, with Describe, YAML and Logs. [Docker](docs/containers.png), [pod logs](docs/k8s-logs.png), [jobs](docs/k8s-jobs.png), [sign-in error](docs/k8s-error.png)
 - **Apps** `⌘5`: running Mac apps, menu bar apps and background agents with every PID they own. Quit, force quit or kill one process. [Screenshot](docs/apps.png)
 - **Agents** `⌘6`: Claude Code, Codex and OpenCode. What each one is doing, its folder and branch, what it started, and how much of your plan is left. Click one to jump to its terminal. [Screenshot](docs/agents.png)
-- **Machines** `⌘7`: other Macs, Linux servers and homelab boxes running a small DevDock agent. CPU, memory, disk, network and their own problems. [Screenshot](docs/machines.png)
+- **Machines** `⌘7`: other Macs, Linux servers and homelab boxes running a small Hunt agent. CPU, memory, disk, network and their own problems. [Screenshot](docs/machines.png)
 - **Storage** `⌘8`: what fills your disk as a map you can drill into, caches you can clean, apps to uninstall and duplicate files. Clean tells you what each item really frees, not just its size. Full Disk Access is optional. [Map](docs/storage.png), [Clean](docs/storage-clean.png)
 - **Jobs** `⌘9`: launchd agents and cron entries with schedule, status and last exit. Create a job from a simple form. App and system jobs stay hidden unless you ask. [Screenshot](docs/jobs.png)
 
-Claude Code reports its own state, so DevDock shows whether a session is working, waiting on a prompt or done. Codex and OpenCode don't, so they show no state.
+Claude Code reports its own state, so Hunt shows whether a session is working, waiting on a prompt or done. Codex and OpenCode don't, so they show no state.
 
 Also: a menu bar icon with a count, launch at login, history to restart stopped servers, and a QR code that opens a dev server on your phone over your local network.
 
 ## Adding a machine
 
-In Machines, press `+` and enter its host. DevDock shows an install command to run on that machine with `sudo`. The script downloads the agent from this repo's releases, checks its signature against DevDock's release key, and refuses anything that doesn't match. Then you pair it from the app by checking the key the install printed. Linux and macOS, amd64 and arm64.
+In Machines, press `+` and enter its host. Hunt shows an install command to run on that machine with `sudo`. The script downloads the agent from this repo's releases, checks its signature against Hunt's release key, and refuses anything that doesn't match. Then you pair it from the app by checking the key the install printed. Linux and macOS, amd64 and arm64.
 
 ## Shortcuts
 
@@ -61,10 +63,10 @@ Hold `⌘`, `⌥` or `⌃` and every button shows its key. Press `?` for the ful
 
 ## Privacy
 
-DevDock runs locally. Its API listens on 127.0.0.1 only and needs a key the app holds, and the app locks behind Touch ID or your login password. There's no telemetry or analytics. It talks to:
+Hunt runs locally. Its API listens on 127.0.0.1 only and needs a key the app holds, and the app locks behind Touch ID or your login password. There's no telemetry or analytics. It talks to:
 
 - GitHub, for app and agent updates
-- GitHub, when Worktrees scans a repository with multiple worktrees, a GitHub origin and the GitHub CLI (`gh`) installed. At most once every five minutes per repository, `gh` queries GitHub with the repository from `origin` and its base branch for up to 200 merged pull requests. DevDock compares the returned head branch names and commit IDs with local worktrees to recognize squash merges.
+- GitHub, when Worktrees scans a repository with multiple worktrees, a GitHub origin and the GitHub CLI (`gh`) installed. At most once every five minutes per repository, `gh` queries GitHub with the repository from `origin` and its base branch for up to 200 merged pull requests. Hunt compares the returned head branch names and commit IDs with local worktrees to recognize squash merges.
 - Anthropic and OpenAI, only to read your Claude Code and Codex plan usage, with the logins those tools already have
 - machines and Kubernetes clusters you add yourself
 
@@ -78,12 +80,12 @@ cd devdock
 npm install          # builds the icon and emoji pickers
 npm start            # run the app
 npm test             # node and cargo tests
-npm run build:mac    # DevDock.app and the .dmg in src-tauri/target/release/bundle
+npm run build:mac    # Hunt.app and the .dmg in src-tauri/target/release/bundle
 ```
 
 ### Building locally / unsigned builds
 
-If Gatekeeper blocks an unsigned or unnotarized build you trust, use System Settings > Privacy & Security > Open Anyway. To clear quarantine for that copy in Applications, run `xattr -dr com.apple.quarantine /Applications/DevDock.app`.
+If Gatekeeper blocks an unsigned or unnotarized build you trust, use System Settings > Privacy & Security > Open Anyway. To clear quarantine for that copy in Applications, run `xattr -dr com.apple.quarantine /Applications/Hunt.app`.
 
 The screenshots come from demo mode, which runs the real UI on seeded data: `DEVDOCK_DEMO=1 DEVDOCK_PORT=4010 cargo run -- serve` in `src-tauri`, then open the link it prints. Use `serve` only for that: in a browser, every other server on 127.0.0.1 gets the key cookie too.
 

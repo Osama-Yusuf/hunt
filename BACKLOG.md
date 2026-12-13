@@ -1,7 +1,7 @@
-# DevDock backlog
+# Hunt backlog
 
 Ordered by what should happen next. Score = impact (1-5) x urgency (1-5), with a note on why.
-"Killer" marks features that could make people pick DevDock over alternatives.
+"Killer" marks features that could make people pick Hunt over alternatives.
 
 ## Now: in progress, finish first
 
@@ -15,7 +15,6 @@ Ordered by what should happen next. Score = impact (1-5) x urgency (1-5), with a
 
 | # | Item | Score | Why |
 |---|------|-------|-----|
-| 26 | Decide whether to rename DevDock | 16 | Name and logo review pending before launch |
 | 27 | Publish a Homebrew tap | 16 | Give Mac developers a repeatable install command |
 | 11 | Alerts and notifications (Mac, ntfy, Discord, Slack, webhook, Uptime Kuma push), offline machine alerts, pinned port up/down | 15 | Milestone 3 |
 | 28 | Create a 1280×640 social preview image | 12 | Show the port lookup when someone shares the repo |
@@ -23,7 +22,7 @@ Ordered by what should happen next. Score = impact (1-5) x urgency (1-5), with a
 | 30 | Submit to the r/macapps App Pile | 12 | Reach people looking for Mac utilities |
 | 7 | Kubernetes part 2: create a local cluster (kind, minikube, k3d/k3s, Rancher Desktop) with sane defaults and optional custom config | 12 | Part 1 shipped |
 | 12 | Machines parity step 3 part 2: Containers + Docker cleanup UI + Ports on remote machines; then part 3 Sessions over SSH | 12 | Agent data already shipped, UI missing |
-| 31 | Open listing PRs for awesome-mac and open-source-mac-os-apps | 9 | Help people discover DevDock after launch |
+| 31 | Open listing PRs for awesome-mac and open-source-mac-os-apps | 9 | Help people discover Hunt after launch |
 
 ## Later
 
@@ -39,12 +38,13 @@ Ordered by what should happen next. Score = impact (1-5) x urgency (1-5), with a
 | 21 | Process details: children, connections, open files, env; resume ended agent sessions | 6 | Nice to have |
 | 22 | Antivirus | ? | Needs a design talk first |
 | 23 | Windows and Linux desktop support for the app itself | ? | Large; decide after 6 and 7 |
-| 24 | **Marketplace:** one-click cron and automation recipes, storage cleanup presets, one-click self-hosted apps, one-click k8s clusters from Containers. Works out of the box; modern, distinctive design and layout with subtle animation | ? | One place to start anything DevDock can run |
+| 24 | **Marketplace:** one-click cron and automation recipes, storage cleanup presets, one-click self-hosted apps, one-click k8s clusters from Containers. Works out of the box; modern, distinctive design and layout with subtle animation | ? | One place to start anything Hunt can run |
 
 ## Done recently
 
 | Backlog # | Item | PRs |
 |---|------|-----|
+| 26 | Rename the app to Hunt and replace its icon | |
 | 25 | Demo GIF and README pitch | #154 |
 | 4 | Unit tests in CI and a UI smoke test for each tab | #136, #139 |
 | 8 | Accurate hardlink and clone sizes in Storage | #137 |

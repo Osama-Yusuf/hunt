@@ -1,6 +1,6 @@
 name: Feature request
 labels: ["enhancement"]
-description: Suggest a change to DevDock.
+description: Suggest a change to Hunt.
 body:
   - type: textarea
     id: task

@@ -1,6 +1,6 @@
 name: Bug report
 labels: ["bug"]
-description: Report something that went wrong in DevDock.
+description: Report something that went wrong in Hunt.
 body:
   - type: markdown
     attributes:
@@ -8,7 +8,7 @@ body:
   - type: input
     id: versions
     attributes:
-      label: DevDock and OS versions
+      label: Hunt and OS versions
       description: For a Machines bug, include the remote agent version and OS if known.
     validations:
       required: true
