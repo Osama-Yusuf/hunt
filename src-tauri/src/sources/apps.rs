@@ -133,9 +133,7 @@ pub(crate) fn me(pid: &str) -> bool {
 
 fn own_helper(exe: &Path, devdock: Option<&Path>, responsible: bool) -> bool {
     if !responsible { return false; }
-    if let Some(bundle) = devdock.and_then(|p| p.ancestors().find(|a| a.extension().is_some_and(|e| e == "app"))) {
-        if exe.starts_with(bundle.join("Contents")) { return true; }
-    }
+    if crate::detect::in_own_bundle(exe, devdock) { return true; }
     let Some(name) = exe.file_name().and_then(|n| n.to_str()) else { return false };
     name.starts_with("com.apple.WebKit.") && exe.starts_with("/System") &&
         exe.ends_with(format!("XPCServices/{name}.xpc/Contents/MacOS/{name}"))

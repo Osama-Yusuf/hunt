@@ -309,8 +309,8 @@ async fn show_client(c: &Ctx, pid: i32, name: &str, tty: Option<&str>) -> ApiRes
         if current == std::process::id() as i32 || matches!(p.name.as_str(), "sshd" | "sshd-session" | "sshd-auth")
             || basename(&p.comm) == "tmux: server" { return Ok(false); }
         if let Some(host) = app_from_path(&p.comm) {
+            if crate::detect::in_own_bundle(p.comm.as_ref(), std::env::current_exe().ok().as_deref()) { return Ok(false); }
             if matches!(host, "Rex" | "Rex Server") { rex_host = true; break; }
-            if host.eq_ignore_ascii_case("Hunt") || host.eq_ignore_ascii_case("DevDock") { return Ok(false); }
             let cwd = procs::cwd(pid);
             app(host, cwd.as_deref().and_then(|p| p.to_str()), name, tty).await?;
             return Ok(true);
