@@ -21,11 +21,13 @@ function openSession(params, title, source = 'sessions') {
   $('termHint').innerHTML = `${DETACH_KEYS[params.mux] ? esc(DETACH_KEYS[params.mux]) + ' to detach, or ' : 'Close with '}<kbd>&#8984;.</kbd>`;
   $('termBox').innerHTML = '';
   $('termModal').style.display = 'flex';
+  const styles = getComputedStyle(document.documentElement);
+  const color = token => styles.getPropertyValue(token).trim();
   term = new Terminal({
     fontSize: 12, cursorBlink: true, scrollback: 0, macOptionIsMeta: true,
     // Nerd Fonts first, so prompt icons (powerlevel10k, starship) render when installed
     fontFamily: "'MesloLGS NF', 'MesloLGS Nerd Font', 'JetBrainsMono Nerd Font', 'Hack Nerd Font', 'FiraCode Nerd Font', 'Symbols Nerd Font Mono', Menlo, monospace",
-    theme: { background: '#0b0f17', foreground: '#e5e7eb', cursor: '#e5e7eb', selectionBackground: '#334155' },
+    theme: { background: color('--bg-deep'), foreground: color('--text'), cursor: color('--accent'), selectionBackground: color('--accent'), selectionForeground: color('--on-accent') },
   });
   term.open($('termBox'));
   fitTerm();

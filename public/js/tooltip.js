@@ -6,12 +6,12 @@
   position: fixed; z-index: 1000; pointer-events: none; max-width: 420px;
   padding: 6px 9px; border-radius: 7px; font-size: 0.74rem; line-height: 1.45;
   white-space: pre-line; word-break: break-word;
-  background: #1f2733; color: #e6eaf0; border: 1px solid rgba(148,163,184,0.25);
+  background: var(--bg-hover); color: var(--text); border: 1px solid var(--border);
   box-shadow: 0 6px 20px rgba(0,0,0,0.35);
   opacity: 0; transform: translateY(2px); transition: opacity 0.08s, transform 0.08s;
 }
 .tip.show { opacity: 1; transform: none; }
-html[data-theme="light"] .tip { background: #1e293b; color: #f1f5f9; }
+html[data-theme="light"] .tip { background: var(--text); color: var(--bg-deep); }
 `;
   document.head.appendChild(style);
 

@@ -2099,7 +2099,12 @@ test('terminal replaces the previous session, ignores stale output and closes on
     write(data) { this.output.push(data); }
     dispose() { this.disposed = true; }
   };
+  context.getComputedStyle = () => ({ getPropertyValue: token => ' ' + token });
   context.openSession({ id: 'one' }, 'First');
+  assert.deepEqual({ ...terms[0].options.theme }, {
+    background: '--bg-deep', foreground: '--text', cursor: '--accent',
+    selectionBackground: '--accent', selectionForeground: '--on-accent',
+  });
   terms[0].input('x');
   terms[0].resized({ cols: 100, rows: 40 });
   context.openSession({ id: 'two' }, 'Second', 'machines');

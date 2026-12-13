@@ -880,7 +880,7 @@
     .term-modal { width: min(1200px, 94vw); max-width: none; height: 82vh; display: flex; flex-direction: column; padding: 18px 18px 16px; }
     .term-modal .modal-header { margin-bottom: 12px; gap: 16px; }
     .term-hint { margin-left: auto; font-size: 0.72rem; color: var(--text-dim); }
-    .term-box { flex: 1; min-height: 0; background: #0b0f17; border: 1px solid var(--border); border-radius: 10px; padding: 8px; overflow: hidden; }
+    .term-box { flex: 1; min-height: 0; background: var(--bg-deep); border: 1px solid var(--border); border-radius: 10px; padding: 8px; overflow: hidden; }
     .term-status { padding: 40px 60px; color: var(--text-dim); font-size: 0.85rem; text-align: center; }
 
     /* ── Tabs and views ─────────────────────── */
