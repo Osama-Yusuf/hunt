@@ -17,7 +17,10 @@ async function record({cdp, js, auth, tmp, signal}) {
   const input = join(tmp, 'input');
   execFileSync('swiftc', [fileURLToPath(new URL('input.swift', import.meta.url)), '-o', input]);
   await cdp('Emulation.setDeviceMetricsOverride', {width: 1400, height: 850, deviceScaleFactor: 2, mobile: false});
+  await cdp('Page.enable');
   await cdp('Page.addScriptToEvaluateOnNewDocument', {source: 'window.__DEVDOCK_APP__ = true;'});
+  // WebKit's wider system font wraps the Containers prune button onto a second row; match it here
+  await cdp('Page.addScriptToEvaluateOnNewDocument', {source: "addEventListener('DOMContentLoaded', () => document.head.append(Object.assign(document.createElement('style'), {textContent: '#containersView .subbar{padding-right:300px}'})))"});
   await cdp('Page.navigate', {url: auth});
   const pause = ms => sleep(ms, undefined, {signal});
   async function wait(expression, description) {
@@ -147,6 +150,8 @@ async function record({cdp, js, auth, tmp, signal}) {
 
     beat('containers', 'Stop a container.');
     await tab('containers', 'Containers');
+    await wait(exists('#containersView .seg[aria-label="Runtime"]') + ' !== null', 'the Kubernetes switch');
+    await pause(400);
     const db = '#containersView tr[data-key^="c:a1f3"]';
     await menu(db, 'Stop');
     await result('Stopped storefront-db-1', () => wait(exists(db + ' [title^="Exited"]') + ' !== null', 'exited container'));
@@ -182,6 +187,7 @@ async function record({cdp, js, auth, tmp, signal}) {
     await click('#stFoot [data-act="review"]', {nativeLabel: 'Review'});
     const selected = '.st-plan li[data-id="build:1"] .st-plan-t';
     await expect(await point(selected), 'storefront/node_modules');
+    await pause(600);
     await click('#stRvGo', {nativeLabel: 'Clean'});
     await wait(exists('.st-review.celebrate li.done[data-id="build:1"]') + ' !== null', 'successful cleanup');
     await expect(await point('#stRvDone'), 'Done');
