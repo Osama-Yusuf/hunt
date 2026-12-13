@@ -19,9 +19,11 @@ Open **Ports** (⌘2), search for `3000` and group by agent session to see who s
 
 ## Install
 
+**Upgrading from DevDock?** In DevDock, choose **Settings > Check for updates** to update in place and keep `DevDock.app`. If you prefer the disk image, quit DevDock and move `DevDock.app` to the Trash before installing `Hunt.app`.
+
 Download the `.dmg` from the [latest release](https://github.com/Osama-Yusuf/hunt/releases/latest) and drag Hunt to Applications. Official releases are signed and notarized.
 
-Requires macOS 13 or later on Apple Silicon. Hunt checks GitHub for new releases and updates itself. If you update in the app from an existing installation, Hunt keeps the original bundle path (normally `/Applications/DevDock.app`). A fresh installation from the disk image uses `/Applications/Hunt.app`.
+Requires macOS 13 or later on Apple Silicon. Hunt checks GitHub for new releases and updates itself.
 
 <p align="center"><img src="docs/onboarding.png" width="720" alt="First run: what Hunt already sees, then pick your tabs" /></p>
 

@@ -220,7 +220,7 @@ pub fn serve() {
 
 /// Another program has Hunt's port (an old Hunt still in the menu bar, say): say so and stop
 fn taken(e: std::io::Error) -> ! {
-    let msg = format!("Port {} is in use ({e}). Quit whatever is using it, maybe an older Hunt in the menu bar, then open Hunt again.", crate::server::port());
+    let msg = format!("Port {} is in use ({e}). If you have DevDock, use Settings > Check for updates in DevDock to keep DevDock.app in place. To install Hunt.app from the disk image, quit DevDock and move DevDock.app to the Trash first. If another app is using the port, quit it and reopen Hunt.", crate::server::port());
     let _ = std::process::Command::new("/usr/bin/osascript")
         .args(["-e", "on run argv", "-e", "display alert \"Hunt can't start\" message (item 1 of argv) as critical", "-e", "end run", &msg]).status();
     std::process::exit(1)
