@@ -44,7 +44,7 @@ Ordered by what should happen next. Score = impact (1-5) x urgency (1-5), with a
 
 | Backlog # | Item | PRs |
 |---|------|-----|
-| 26 | Rename the app to Hunt and replace its icon | |
+| 26 | Rename the app to Hunt and replace its icon | #155 |
 | 25 | Demo GIF and README pitch | #154 |
 | 4 | Unit tests in CI and a UI smoke test for each tab | #136, #139 |
 | 8 | Accurate hardlink and clone sizes in Storage | #137 |
