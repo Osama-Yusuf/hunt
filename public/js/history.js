@@ -322,7 +322,7 @@ window.devdockCommand = (cmd) => {
 (async function init() {
   try {
     settings = await fetch('/api/settings').then(r => r.json());
-    if (settings.theme) document.documentElement.setAttribute('data-theme', settings.theme);
+    applyAppearance(settings.theme || 'dark', settings.palette || 'hunt');
     if (settings.groupingDepth != null) groupingDepth = settings.groupingDepth;
   } catch {}
   loadHistory();

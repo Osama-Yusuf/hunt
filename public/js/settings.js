@@ -11,6 +11,7 @@ async function openSettings() {
   currentSettings = await sRes.json();
   runtimeDefs = await rRes.json();
 
+  syncAppearanceControls(currentSettings.theme || 'dark', currentSettings.palette || 'hunt');
   $('showOther').checked = currentSettings.showOtherProcesses || false;
   $('notificationsToggle').checked = currentSettings.notifications !== false;
   $('rexHintToggle').checked = !currentSettings.rexHintOff;
@@ -148,7 +149,35 @@ function describeChange(el) {
   return `${name}: ${el.options?.[el.selectedIndex]?.text || el.value}`;
 }
 
+function syncAppearanceControls(theme, palette) {
+  $('appearanceTheme').value = theme;
+  document.querySelectorAll('input[name="palette"]').forEach(input => {
+    input.checked = input.value === palette;
+  });
+}
+
+// Arrowing through swatches previews immediately. Write selections in order.
+let appearanceSave = Promise.resolve();
+function saveAppearance(key, value) {
+  const theme = key === 'theme' ? value : preferredTheme;
+  const palette = key === 'palette' ? value : document.documentElement.getAttribute('data-palette');
+  currentSettings[key] = value;
+  applyAppearance(theme, palette);
+  syncAppearanceControls(theme, palette);
+  appearanceSave = appearanceSave.then(async () => {
+    const ok = await fetch('/api/settings', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ [key]: value }),
+    }).then(r => r.ok).catch(() => false);
+    if (!ok) showToast('Could not save appearance', 'warn', 'settings');
+  });
+  return appearanceSave;
+}
+
 async function saveSettings(what) {
+  if (what?.target?.name === 'palette') return saveAppearance('palette', what.target.value);
+  if (what?.target?.id === 'appearanceTheme') return saveAppearance('theme', what.target.value);
   const runtimes = {};
   $('runtimeToggles').querySelectorAll('input[data-runtime]').forEach(i => {
     runtimes[i.dataset.runtime] = { enabled: i.checked };

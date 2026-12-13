@@ -1,11 +1,13 @@
 <!DOCTYPE html>
-<html lang="en" data-tabs="both">
+<html lang="en" data-theme="dark" data-palette="hunt" data-tabs="both">
 <head>
   <meta charset="UTF-8" />
   <link rel="icon" href="/lock/icon.png" type="image/png">
   <title>Hunt</title>
   <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <script src="/js/appearance.js"></script>
   <link rel="stylesheet" href="/css/dashboard.css" />
+  <link rel="stylesheet" href="/css/palettes.css" />
   <link rel="stylesheet" href="/vendor/xterm/xterm.css" />
 </head>
 <body>
@@ -224,6 +226,7 @@
         <nav class="settings-nav" id="settingsNav">
           <div class="settings-nav-title">Settings</div>
             <button data-pane="general"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg><span>General</span></button>
+            <button data-pane="appearance"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 1 0 18Z" fill="currentColor"/></svg><span>Appearance</span></button>
             <button data-pane="tabs"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M9 4v5"/></svg><span>Tabs</span></button>
             <button data-pane="detection"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg><span>Detection</span></button>
             <button data-pane="grouping"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg><span>Grouping</span></button>
@@ -271,6 +274,29 @@
                 <label class="toggle"><input type="checkbox" id="autoUpdateToggle" /><span class="toggle-slider"></span></label>
               </div>
             </div>
+          </section>
+
+          <section class="settings-pane" data-pane="appearance">
+            <h3 class="pane-title">Appearance</h3>
+            <div class="settings-list"><div class="settings-row">
+              <label for="appearanceTheme">Theme</label>
+              <select id="appearanceTheme" class="refresh-select"><option value="dark">Dark</option><option value="light">Light</option><option value="system">System</option></select>
+            </div></div>
+            <fieldset class="palette-picker">
+              <legend>Palette</legend>
+              <div class="palette-grid">
+                <label class="palette-card">
+                  <input type="radio" name="palette" value="hunt" />
+                  <strong>Hunt</strong><span class="palette-dots" aria-hidden="true"><i style="background:#16171a"></i><i style="background:#8fb4ff"></i><i style="background:#ec7a58"></i></span>
+                  <small>Graphite greys, terracotta where you act</small>
+                </label>
+                <label class="palette-card">
+                  <input type="radio" name="palette" value="clay" />
+                  <strong>Clay</strong><span class="palette-dots" aria-hidden="true"><i style="background:#1b1918"></i><i style="background:#a39b95"></i><i style="background:#d29377"></i></span>
+                  <small>Soft warm theme</small>
+                </label>
+              </div>
+            </fieldset>
           </section>
 
           <section class="settings-pane" data-pane="tabs">

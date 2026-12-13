@@ -67,6 +67,7 @@ function dashboard(through) {
       this.attrs[k] = String(v);
       if (k === 'class') this.className = v;
       if (k === 'id') this.id = v;
+      if (this.nodeName === 'INPUT' && (k === 'value' || k === 'name')) this[k] = v;
       if (k.startsWith('data-')) this.dataset[k.slice(5).replace(/-([a-z])/g, (_, c) => c.toUpperCase())] = v;
     }
     getAttribute(k) { return this.attrs[k] ?? null; }
@@ -202,7 +203,7 @@ function dashboard(through) {
     };
   }
   loadDashboardBase(context);
-  for (const file of ['runtime-icons', 'live', 'tooltip', 'tabprefs', 'connection', 'terminal', 'view-helpers', 'view-registry', 'views/servers', 'settings', 'dashboard', 'selection', 'rowmenu', ...[
+  for (const file of ['appearance', 'runtime-icons', 'live', 'tooltip', 'tabprefs', 'connection', 'terminal', 'view-helpers', 'view-registry', 'views/servers', 'settings', 'dashboard', 'selection', 'rowmenu', ...[
     'home','vitals','sessions','containers','apps','coding','machines','dupes','uninstall','bin','storage','jobs',
   ].map(v => 'views/' + v), 'agents', 'shortcuts', 'keys']) {
     vm.runInContext(read('js/' + file + '.js'), context, { filename: file + '.js' });
@@ -2167,4 +2168,30 @@ test('Jobs new-job button keeps the exact icon markup', () => {
   context.setTab('jobs');
   assert.equal(document.getElementById('viewTools').firstChild._parentHTML,
     '<button class="btn-primary madd-icon" title="New job" aria-label="New job" onclick="DevDockViews.jobs.create()"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg></button>');
+});
+
+test('palette changes apply live and save independently of theme', async () => {
+  const { context, document, replies } = dashboard();
+  replies.set('/api/settings', { theme: 'light', palette: 'hunt' });
+  await context.openSettings();
+  const radios = document.querySelectorAll('input[name="palette"]');
+  assert.deepEqual(radios.map(input => input.value), ['hunt', 'clay']);
+  assert.equal(radios.find(input => input.checked).value, 'hunt');
+  context.setTheme('light', 'unknown');
+  assert.equal(document.documentElement.getAttribute('data-palette'), 'hunt');
+  const writes = [];
+  context.fetch = async (path, opts) => {
+    assert.equal(path, '/api/settings');
+    assert.equal(opts.method, 'PUT');
+    writes.push(JSON.parse(opts.body));
+    return { ok: true };
+  };
+  const clay = radios.find(input => input.value === 'clay');
+  document.getElementById('settingsModal').dispatchEvent({ type: 'change', target: clay });
+  assert.equal(document.documentElement.getAttribute('data-palette'), 'clay');
+  assert.equal(document.documentElement.getAttribute('data-theme'), 'light');
+  await settle();
+  assert.deepEqual(writes, [{ palette: 'clay' }]);
+  context.setTheme('dark');
+  assert.equal(document.documentElement.getAttribute('data-palette'), 'clay');
 });

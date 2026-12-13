@@ -61,7 +61,8 @@ fn body(b: &Bytes) -> Value {
 pub fn router() -> Router {
     Router::new()
         .route("/", get(root))
-        .route("/history", get(|| file(ctx().res.join("views/history.html"))))
+        .route("/index.html", get(|| appearance_page("public/index.html")))
+        .route("/history", get(|| appearance_page("views/history.html")))
         .route("/lock", get(|| file(ctx().res.join("views/lock.html"))))
         .route("/lock/icon.png", get(|| async {
             ([(axum::http::header::CONTENT_TYPE, "image/png")], include_bytes!("../icons/128x128@2x.png").as_slice())
@@ -256,12 +257,29 @@ fn percent_decode(s: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
+// Render the saved appearance on the root element before the browser loads CSS.
+async fn appearance_page(path: &str) -> Response {
+    let Ok(html) = tokio::fs::read_to_string(ctx().res.join(path)).await else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let settings = ctx().settings.get();
+    let theme = match settings["theme"].as_str() {
+        Some("system") => "system",
+        Some("light") => "light",
+        _ => "dark",
+    };
+    let palette = settings["palette"].as_str().unwrap_or("hunt");
+    let html = html.replacen("data-theme=\"dark\" data-palette=\"hunt\"",
+        &format!("data-theme=\"{theme}\" data-palette=\"{palette}\""), 1);
+    ([(header::CACHE_CONTROL, "no-store")], axum::response::Html(html)).into_response()
+}
+
 /// "/" is the page, or the WebSocket the page opens on the same address
 async fn root(req: Request) -> Response {
     let (mut parts, _) = req.into_parts();
     match WebSocketUpgrade::from_request_parts(&mut parts, &()).await {
         Ok(ws) => ws.on_upgrade(socket),
-        Err(_) => file(ctx().res.join("public/index.html")).await,
+        Err(_) => appearance_page("public/index.html").await,
     }
 }
 

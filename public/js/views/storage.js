@@ -332,7 +332,7 @@
   const lit = s => !hot || hot === s || (hot.path && s.path && (s.path === hot.path || s.path.startsWith(hot.path + '/')));
   function draw(tf) {
     ctx.clearRect(0, 0, W, H);
-    const bg = css('--bg-card') || '#141a23';
+    const bg = css('--bg-card') || '#16171a';
     if (ui.mode === 'sun') {
       const cx = W / 2, cy = H / 2;
       for (const s of shapes) {

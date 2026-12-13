@@ -44,18 +44,13 @@
     };
 
     // ── Theme ────────────────────────────────────────────────────────
-    // One atomic swap: dozens of elements transition color/background over 0.15–0.3s each, so a
-    // switch used to ripple across the page at different speeds. Transitions off for the frame
-    // the tokens change, then the canvases repaint once with the new colors.
-    function setTheme(theme) {
-      const root = document.documentElement;
-      if (root.getAttribute('data-theme') !== theme) {
-        root.classList.add('theme-switching');
-        root.setAttribute('data-theme', theme);
-        void root.offsetWidth; // apply the new colors with transitions still off
-        requestAnimationFrame(() => requestAnimationFrame(() => root.classList.remove('theme-switching')));
-        document.dispatchEvent(new Event('devdock:theme'));
-      }
+    function setTheme(theme, palette = document.documentElement.getAttribute('data-palette') || 'hunt') {
+      applyAppearance(theme, palette);
+      updateThemeIcon();
+    }
+
+    function updateThemeIcon() {
+      const theme = document.documentElement.getAttribute('data-theme');
       const icon = $('themeIcon');
       if (theme === 'light') {
         icon.innerHTML = viewIcon('<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9z"/>');
@@ -64,15 +59,11 @@
       }
     }
 
+    document.addEventListener('devdock:theme', updateThemeIcon);
     $('themeToggle').addEventListener('click', async () => {
       const current = document.documentElement.getAttribute('data-theme') || 'dark';
       const next = current === 'dark' ? 'light' : 'dark';
-      setTheme(next);
-      await fetch('/api/settings', {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ theme: next }),
-      });
+      await saveAppearance('theme', next);
     });
 
     // A Rex jump that could not pick the tab (agents' Jump, Sessions' Show in Rex)
@@ -442,7 +433,7 @@
       currentSettings = await stRes.json();
       fetch('/api/editors').then(r => r.json()).then(list => { editors = list; }).catch(() => {});
 
-      setTheme(currentSettings.theme || 'dark');
+      setTheme(currentSettings.theme || 'dark', currentSettings.palette || 'hunt');
       groupingDepth = currentSettings.groupingDepth ?? 1;
       if (currentSettings.notifications) requestNotificationPermission();
       updateExportVisibility(currentSettings.showExport);
