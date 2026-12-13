@@ -158,15 +158,32 @@ function syncAppearanceControls(theme, palette) {
 
 // Arrowing through swatches previews immediately. Write selections in order.
 let appearanceSave = Promise.resolve();
-function saveAppearance(key, value) {
-  const theme = key === 'theme' ? value : preferredTheme;
-  const palette = key === 'palette' ? value : document.documentElement.getAttribute('data-palette');
-  currentSettings[key] = value;
+const pendingAppearance = [];
+let confirmedAppearance;
+
+function appliedAppearance() {
+  return { theme: preferredTheme, palette: document.documentElement.getAttribute('data-palette') };
+}
+
+function displayAppearance({ theme, palette }) {
+  Object.assign(currentSettings, { theme, palette });
   applyAppearance(theme, palette);
   syncAppearanceControls(theme, palette);
+}
+
+function saveAppearance(key, value) {
+  if (!pendingAppearance.length) confirmedAppearance = appliedAppearance();
+  const patch = { [key]: value };
+  pendingAppearance.push(patch);
+  displayAppearance({ ...appliedAppearance(), ...patch });
   appearanceSave = appearanceSave.then(async () => {
-    const ok = await putSettings({ [key]: value });
-    if (!ok) showToast('Could not save appearance', 'warn', 'settings');
+    const ok = await putSettings(patch);
+    pendingAppearance.shift();
+    if (ok) Object.assign(confirmedAppearance, patch);
+    else {
+      displayAppearance(Object.assign({}, confirmedAppearance, ...pendingAppearance));
+      showToast('Could not save appearance', 'warn', 'settings');
+    }
   });
   return appearanceSave;
 }

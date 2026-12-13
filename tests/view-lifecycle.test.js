@@ -2204,3 +2204,29 @@ test('palette changes apply live and save independently of theme', async () => {
   context.setTheme('dark');
   assert.equal(document.documentElement.getAttribute('data-palette'), 'clay');
 });
+
+test('failed appearance writes restore confirmed values and preserve later previews', async () => {
+  const { context, document, run } = dashboard();
+  const root = document.documentElement;
+  const theme = document.getElementById('appearanceTheme');
+  const palette = () => document.querySelectorAll('input[name="palette"]').find(i => i.checked).value;
+  context.applyAppearance('system', 'hunt');
+  const responses = [false, true, false];
+  context.fetch = async () => ({ ok: responses.shift() });
+  const first = context.saveAppearance('theme', 'light');
+  context.saveAppearance('palette', 'clay');
+  const last = context.saveAppearance('theme', 'dark');
+  await first;
+  assert.deepEqual([theme.value, palette()], ['dark', 'clay']);
+  await last;
+  assert.deepEqual([theme.value, palette()], ['system', 'clay']);
+  assert.deepEqual([root.dataset.theme, root.dataset.palette], ['dark', 'clay']);
+  assert.equal(run('currentSettings.theme'), 'system');
+  assert.equal(run('currentSettings.palette'), 'clay');
+  context.fetch = async () => { throw new Error('offline'); };
+  await context.saveAppearance('palette', 'hunt');
+  assert.equal(root.dataset.palette, 'clay');
+  assert.equal(palette(), 'clay');
+  assert.equal(run('currentSettings.palette'), 'clay');
+  assert.equal(document.querySelector('.toast-warn').textContent, 'Could not save appearance');
+});
