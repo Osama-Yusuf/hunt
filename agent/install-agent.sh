@@ -7,7 +7,7 @@
 set -eu
 
 RELEASE_KEY="ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIPDrBd+WV7Nk4MKmf2GK1fqj/SLCYEK0zlHOg48MKUgb"
-BASE="${DEVDOCK_AGENT_URL:-https://github.com/Osama-Yusuf/devdock/releases/latest/download}"
+BASE="${DEVDOCK_AGENT_URL:-https://github.com/Osama-Yusuf/hunt/releases/latest/download}"
 
 main() {
   [ "$(id -u)" = 0 ] || { echo "Run it with sudo" >&2; exit 1; }

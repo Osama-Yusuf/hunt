@@ -1,4 +1,6 @@
-# Hunt
+<p align="center"><img src="assets/icon.png" width="128" alt="Hunt app icon: a listening dog"></p>
+
+<h1 align="center">Hunt</h1>
 
 Formerly DevDock.
 
@@ -9,7 +11,7 @@ Find which project or coding agent started a dev server on your Mac, then jump t
   <img src="docs/demo.gif" alt="Port 3000 belongs to Claude Code in the storefront tmux session on feat/checkout. Home shows the same server using 246% CPU with a Stop button." />
 </picture>
 
-[Download for macOS](https://github.com/Osama-Yusuf/devdock/releases/latest) · [View the still image](docs/demo.png)
+[Download for macOS](https://github.com/Osama-Yusuf/hunt/releases/latest) · [View the still image](docs/demo.png)
 
 ## Port 3000 already in use?
 
@@ -17,7 +19,7 @@ Open **Ports** (⌘2), search for `3000` and group by agent session to see who s
 
 ## Install
 
-Download the `.dmg` from the [latest release](https://github.com/Osama-Yusuf/devdock/releases/latest) and drag Hunt to Applications. Official releases are signed and notarized.
+Download the `.dmg` from the [latest release](https://github.com/Osama-Yusuf/hunt/releases/latest) and drag Hunt to Applications. Official releases are signed and notarized.
 
 Requires macOS 13 or later on Apple Silicon. Hunt checks GitHub for new releases and updates itself. If you update in the app from an existing installation, Hunt keeps the original bundle path (normally `/Applications/DevDock.app`). A fresh installation from the disk image uses `/Applications/Hunt.app`.
 
@@ -75,7 +77,7 @@ Hunt runs locally. Its API listens on 127.0.0.1 only and needs a key the app hol
 Needs Rust, Node and Xcode's command line tools. Packaging with `npm run build:mac` also requires the Tauri CLI v2. Install it with `cargo install tauri-cli --version '^2' --locked`.
 
 ```bash
-git clone https://github.com/Osama-Yusuf/devdock.git
+git clone https://github.com/Osama-Yusuf/hunt.git
 cd devdock
 npm install          # builds the icon and emoji pickers
 npm start            # run the app

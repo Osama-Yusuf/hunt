@@ -65,7 +65,7 @@ fs.writeFileSync(`${out}/latest.json`, JSON.stringify({
   version: V, pub_date: new Date().toISOString(), notes: "",
   platforms: { "darwin-aarch64": {
     signature: fs.readFileSync(`${out}/${name}.sig`, "utf8").trim(),
-    url: `https://github.com/Osama-Yusuf/devdock/releases/download/v${V}/${name}`,
+    url: `https://github.com/Osama-Yusuf/hunt/releases/download/v${V}/${name}`,
   } },
 }, null, 2));
 ' "$V" "$OUT"

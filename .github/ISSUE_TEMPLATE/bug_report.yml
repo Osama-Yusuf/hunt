@@ -4,7 +4,7 @@ description: Report something that went wrong in Hunt.
 body:
   - type: markdown
     attributes:
-      value: "For vulnerabilities, follow the [security policy](https://github.com/Osama-Yusuf/devdock/security/policy). Remove personal data from logs and screenshots."
+      value: "For vulnerabilities, follow the [security policy](https://github.com/Osama-Yusuf/hunt/security/policy). Remove personal data from logs and screenshots."
   - type: input
     id: versions
     attributes:

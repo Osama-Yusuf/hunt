@@ -10,7 +10,7 @@ use std::time::Duration;
 use tauri::AppHandle;
 use tauri_plugin_updater::UpdaterExt;
 
-const RELEASES: &str = "https://github.com/Osama-Yusuf/devdock/releases";
+const RELEASES: &str = "https://github.com/Osama-Yusuf/hunt/releases";
 const EVERY: Duration = Duration::from_secs(6 * 3600);
 
 static APP: OnceLock<AppHandle> = OnceLock::new();

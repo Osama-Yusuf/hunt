@@ -278,7 +278,7 @@ fn check_manifest(body: &[u8], sig: &[u8], now: i64) -> Result<Value, ManifestEr
 }
 
 async fn fetch_agent_manifest(http: &reqwest::Client) -> Result<Value, ManifestErr> {
-    const REPO: &str = "https://github.com/Osama-Yusuf/devdock/releases";
+    const REPO: &str = "https://github.com/Osama-Yusuf/hunt/releases";
     // Resolve the tag once so the manifest and its .sig come from the same release.
     let latest = http.get(format!("{REPO}/latest")).send().await.map_err(|_| Transient("network".into()))?;
     if !latest.status().is_success() { return Err(status_err(latest.status().as_u16())); }
@@ -514,7 +514,7 @@ impl Machines {
         let mut args = format!("--master {} --scope {scope} --port {}", master.fp, m["port"]);
         if m.str_of("networks") == "any" { args.push_str(" --networks any"); }
         if m["scope"]["actions"] == json!(true) { args.push_str(&format!(" --action-key {}", master.action_key.as_deref().unwrap_or("null"))); }
-        let url = std::env::var("DEVDOCK_INSTALL_URL").unwrap_or_else(|_| format!("https://github.com/Osama-Yusuf/devdock/releases/download/v{}/install-agent.sh", c.version));
+        let url = std::env::var("DEVDOCK_INSTALL_URL").unwrap_or_else(|_| format!("https://github.com/Osama-Yusuf/hunt/releases/download/v{}/install-agent.sh", c.version));
         // the installer must hash to the copy we ship: a swapped file on GitHub, or anyone in between, fails before sudo runs anything
         let sha = std::fs::read(c.res.join("agent/install-agent.sh")).map(|b| sha256_hex(&b)).unwrap_or_default();
         Self::install_shell(&url, &sha, &args, m.str_of("token"), via_ssh)

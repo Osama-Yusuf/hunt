@@ -6,6 +6,6 @@ Treat contributors with respect. Give feedback on the work. Harassment, personal
 
 ## Reporting
 
-To reach the maintainer privately, open a [private report](https://github.com/Osama-Yusuf/devdock/security/advisories/new) and say it is a conduct report. Please don't use public issues for conduct reports.
+To reach the maintainer privately, open a [private report](https://github.com/Osama-Yusuf/hunt/security/advisories/new) and say it is a conduct report. Please don't use public issues for conduct reports.
 
 The maintainer is responsible for reviewing reports fairly and protecting the reporter’s privacy. The Covenant’s enforcement guidelines cover corrections, warnings, temporary bans and permanent bans.

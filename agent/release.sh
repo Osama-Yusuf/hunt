@@ -20,7 +20,7 @@ node -e '
 const fs = require("fs"), V = process.argv[1], assets = {};
 for (const l of fs.readFileSync("SHA256SUMS", "utf8").trim().split("\n")) {
   const [sha, name] = l.split(/\s+/);
-  assets[name.replace("devdock-agent-", "")] = { url: `https://github.com/Osama-Yusuf/devdock/releases/download/v${V}/${name}`, sha256: sha };
+  assets[name.replace("devdock-agent-", "")] = { url: `https://github.com/Osama-Yusuf/hunt/releases/download/v${V}/${name}`, sha256: sha };
 }
 fs.writeFileSync("agent-manifest.json", JSON.stringify({ version: V, expires: new Date(Date.now() + 180 * 864e5).toISOString(), assets }, null, 2));
 ' "$V"

@@ -134,7 +134,7 @@ func startService(p Paths, u svcUser) error {
 		}
 		unit := fmt.Sprintf(`[Unit]
 Description=Hunt agent
-Documentation=https://github.com/Osama-Yusuf/devdock
+Documentation=https://github.com/Osama-Yusuf/hunt
 After=network-online.target
 Wants=network-online.target
 
