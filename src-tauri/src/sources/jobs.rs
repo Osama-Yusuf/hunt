@@ -1048,7 +1048,7 @@ const XCODE_CLEAN: &str = r#"d="$HOME/Library/Developer/Xcode/DerivedData"; [ ! 
 pub fn clean_seq(cmds: &[String]) -> String {
     if cmds.len() == 1 { return cmds[0].clone(); }
     let steps: String = cmds.iter().map(|c| format!("( {c} ) || f=$((f+1)); ")).collect();
-    format!("f=0; {steps}echo \"Hunt: $(({n}-f)) of {n} cleaners ok\"; [ $f -eq 0 ]", n = cmds.len())
+    format!("f=0; {steps}echo \"devdock: $(({n}-f)) of {n} cleaners ok\"; [ $f -eq 0 ]", n = cmds.len())
 }
 
 /// The dry run's walk: the first pass of `find_cmd`, printing instead of removing. `age` is find's -ctime value
@@ -1448,7 +1448,7 @@ mod tests {
         assert!(j.clean_cmd(&json!({ "clean": { "cleaners": ["npm"], "dir": "~", "days": 3 } })).is_err());
         // the sequence itself, through a real sh with harmless steps: the failure is counted, the rest still run
         let o = real_run("/bin/sh", &["-c", &clean_seq(&["echo a".into(), "false".into(), "echo b".into()])], None);
-        assert_eq!((o.code, o.stdout.as_str()), (1, "a\nb\nHunt: 2 of 3 cleaners ok\n"));
+        assert_eq!((o.code, o.stdout.as_str()), (1, "a\nb\ndevdock: 2 of 3 cleaners ok\n"));
         // Run once now: a minute per cleaner by default, capped at 300s; a set timeout wins
         let secs = |c: Value, t: u64| j.try_script(&json!({ "clean": c, "advanced": { "timeout": t } })).unwrap().1;
         assert_eq!(secs(json!({ "cleaners": ["npm", "xcode"], "dir": "~/Downloads", "days": 3 }), 0), 180);
@@ -1574,7 +1574,7 @@ mod tests {
 
         let r = j.try_run(&job).unwrap();
         assert_eq!(r["code"], 0, "{r}");
-        assert!(r["stdout"].as_str().unwrap().contains("Hunt: 9 of 9 cleaners ok"), "{r}");
+        assert!(r["stdout"].as_str().unwrap().contains("devdock: 9 of 9 cleaners ok"), "{r}");
         let mut logged: Vec<String> = std::fs::read_to_string(&log).unwrap().lines().map(String::from).collect();
         logged.sort();
         assert_eq!(logged, ["brew cleanup -s", "docker builder prune -f", "go clean -cache", "npm cache clean --force", "pip3 cache purge", "pnpm store prune", "yarn cache clean"]);
