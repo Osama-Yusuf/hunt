@@ -722,7 +722,6 @@
 
     .chip-idle { color: var(--accent-title); border-color: color-mix(in srgb, var(--accent) 40%, transparent); background: color-mix(in srgb, var(--accent) 8%, transparent); }
     .chip-dup { color: #fca5a5; border-color: rgba(239,68,68,0.4); background: rgba(239,68,68,0.08); }
-    html[data-theme="light"] .chip-idle { color: #1d4ed8; }
     html[data-theme="light"] .chip-dup { color: #b91c1c; }
 
     .idle-btn {
@@ -730,7 +729,6 @@
       color: var(--accent-title); border: 1px solid color-mix(in srgb, var(--accent) 40%, transparent); background: color-mix(in srgb, var(--accent) 8%, transparent);
     }
     .idle-btn:hover { background: color-mix(in srgb, var(--accent) 18%, transparent); }
-    html[data-theme="light"] .idle-btn { color: #1d4ed8; }
 
     /* ── Logs ─────────────────────────────────── */
     .logs-modal { max-width: 1000px; height: 80vh; display: flex; flex-direction: column; overflow: hidden; }
@@ -1100,8 +1098,7 @@
     .cleanup-cli { font-family: var(--mono); font-size: 0.68rem; color: var(--text-dim); font-weight: 400; }
     .cleanup-size { font-family: var(--mono); font-size: 0.72rem; color: var(--text-muted); white-space: nowrap; }
     .cleanup-note { padding: 8px 12px 6px; font-size: 0.7rem; color: var(--text-dim); border-top: 1px solid var(--border); margin-top: 4px; }
-    .chip-k8s { color: var(--accent-title); border-color: rgba(50,108,229,0.45); background: rgba(50,108,229,0.12); font-family: var(--mono); }
-    html[data-theme="light"] .chip-k8s { color: #1d4ed8; }
+    .chip-k8s { color: var(--accent-title); border-color: color-mix(in srgb, var(--accent) 45%, transparent); background: color-mix(in srgb, var(--accent) 12%, transparent); font-family: var(--mono); }
 
     /* Both control groups share a recessed track. Only the active tab has a raised face. */
     .icon-group, .tabs {
