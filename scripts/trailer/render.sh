@@ -18,7 +18,7 @@ case "${1:-}" in
   *) echo 'Usage: render.sh [--screenshots]' >&2; exit 2 ;;
 esac
 
-for file in take.mp4 beats.json; do
+for file in take.mp4 beats.json travel.json; do
   if [[ ! -s "$project/public/live/$file" ]]; then
     echo "Missing live/$file. See scripts/trailer/README.md to record a take." >&2
     exit 1

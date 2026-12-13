@@ -1,48 +1,41 @@
 import React from 'react';
-import {AbsoluteFill, Img, OffthreadVideo, Series, staticFile, useCurrentFrame} from 'remotion';
+import {AbsoluteFill, Img, OffthreadVideo, Series, interpolate, spring, staticFile, useCurrentFrame} from 'remotion';
 import {loadFont} from '@remotion/google-fonts/Inter';
 import icon from '../../../../assets/icon.svg';
-import {full} from './camera.mjs';
-import {rise} from './motion.mjs';
-import {endFrames, fps, shots, sourceFrame} from './edit.mjs';
+import {endFrames, fps, sourceFrame} from './edit.mjs';
 
 const {fontFamily} = loadFont('normal', {weights: ['500', '600'], subsets: ['latin']});
-function Shot({shot, cue}) {
+const fade = (frame, start) => interpolate(frame, [start, start + 14], [0, 1],
+  {extrapolateLeft: 'clamp', extrapolateRight: 'clamp'});
+
+function Take({edit}) {
   const frame = useCurrentFrame();
-  const camera = full; // whole window, no camera moves
-  const sourceIn = Math.max(0, Math.round((cue.t + shot.offset) * fps));
-  // Apply the integrated speed ramp as a source trim; every render worker
-  // can seek directly to the same input frame, regardless of render order.
-  const trim = sourceIn + sourceFrame(frame, shot.frames) - frame;
-  const captionIn = rise(frame + (shot.name === 'search' ? 8 : 1), 23);
   return <>
-    <h1 className="caption" style={{opacity: captionIn, transform: `translateY(${18 * (1 - captionIn)}px)`}}>
-      {shot.caption.split(/(3000)/).map((part, i) => part === '3000' ? <em key={i}>{part}</em> : part)}
-    </h1>
-    <div className="aperture" style={{width: camera.w * camera.scale, height: camera.h * camera.scale}}>
-      <div className="window" style={{width: full.w, height: full.h,
-        transform: `scale(${camera.scale}) translate(${-camera.x}px, ${-camera.y}px)`}}>
-        <OffthreadVideo className="footage" muted src={staticFile('live/take.mp4')}
-          trimBefore={trim} trimAfter={sourceIn + sourceFrame(shot.frames, shot.frames)}/>
-      </div>
+    {edit.beats.map((beat, i) => {
+      const next = edit.beats[i + 1];
+      const opacity = (i ? fade(frame, beat.frame) : 1) * (1 - fade(frame, next?.frame ?? edit.frames - 14));
+      return opacity > 0 && <h1 key={beat.name} className="caption" style={{opacity}}>{beat.caption}</h1>;
+    })}
+    <div className="aperture" style={{opacity: 1 - fade(frame, edit.frames - 14)}}>
+      <OffthreadVideo className="footage" muted src={staticFile('live/take.mp4')}
+        trimBefore={sourceFrame(frame, edit) - frame}/>
     </div>
   </>;
 }
 
 function End() {
   const frame = useCurrentFrame();
-  const appear = rise(frame, 30);
+  const appear = spring({frame, fps, durationInFrames: 30,
+    config: {mass: 0.9, damping: 23, stiffness: 145, overshootClamping: true}});
   return <AbsoluteFill className="end" style={{opacity: appear, transform: `translateY(${18 * (1 - appear)}px)`}}>
     <Img className="icon" src={icon}/><h1>Hunt</h1><p>Find what started your dev server.</p>
   </AbsoluteFill>;
 }
 
-export function Film({cues}) {
+export function Film({edit}) {
   return <AbsoluteFill className="stage" style={{fontFamily}}>
     <Series>
-      {shots.map(shot => <Series.Sequence key={shot.name} name={shot.name} durationInFrames={shot.frames}>
-        <Shot shot={shot} cue={cues[shot.name]}/>
-      </Series.Sequence>)}
+      <Series.Sequence name="Hunt desktop" durationInFrames={edit.frames}><Take edit={edit}/></Series.Sequence>
       <Series.Sequence name="Hunt" durationInFrames={endFrames}><End/></Series.Sequence>
     </Series>
   </AbsoluteFill>;

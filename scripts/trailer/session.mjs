@@ -1,7 +1,7 @@
 // Run with Node 22+ after building Hunt. See README.md in this directory.
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { randomInt } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
@@ -160,9 +160,10 @@ async function cleanup() {
   return errors;
 }
 
-export async function runCapture(render) {
+export async function runCapture(render, settings) {
   try {
     await mkdir(home);
+    if (settings) await writeFile(join(tmp, 'settings.json'), JSON.stringify(settings));
     const auth = await startDevDock();
     const browser = await start('/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
       ['--headless=new', '--use-mock-keychain', '--password-store=basic', '--remote-debugging-port=0', '--disable-background-networking', '--no-first-run',
