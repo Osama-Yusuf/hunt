@@ -63,7 +63,9 @@ pub fn router() -> Router {
         .route("/", get(root))
         .route("/history", get(|| file(ctx().res.join("views/history.html"))))
         .route("/lock", get(|| file(ctx().res.join("views/lock.html"))))
-        .route("/lock/icon.png", get(|| file(ctx().res.join("assets/icon.png"))))
+        .route("/lock/icon.png", get(|| async {
+            ([(axum::http::header::CONTENT_TYPE, "image/png")], include_bytes!("../icons/128x128@2x.png").as_slice())
+        }))
         .route("/__auth/{key}", get(enter))
         .route("/api/ping", get(|| async { Json(json!({ "ok": true })) }))
         .route("/api/ports", get(ports))
