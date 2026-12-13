@@ -173,7 +173,7 @@ function dashboard(through) {
     if (tag === 'template') node.content = new Node('fragment');
     return node;
   };
-  document.innerHTML = read('index.html').replace(/<script\b[^>]*>[\s\S]*?<\/script>/g, '');
+  document.innerHTML = read('index.html').replace('{{appearance}}', 'data-theme="dark" data-palette="hunt"').replace(/<script\b[^>]*>[\s\S]*?<\/script>/g, '');
   document.body = document.querySelector('body');
   document.head = document.querySelector('head');
   document.documentElement = document.querySelector('html');

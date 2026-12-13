@@ -263,15 +263,15 @@ async fn appearance_page(path: &str) -> Response {
         return StatusCode::NOT_FOUND.into_response();
     };
     let settings = ctx().settings.get();
-    let theme = match settings["theme"].as_str() {
-        Some("system") => "system",
-        Some("light") => "light",
-        _ => "dark",
-    };
-    let palette = settings["palette"].as_str().unwrap_or("hunt");
-    let html = html.replacen("data-theme=\"dark\" data-palette=\"hunt\"",
-        &format!("data-theme=\"{theme}\" data-palette=\"{palette}\""), 1);
+    let html = render_appearance(&html, &settings);
     ([(header::CACHE_CONTROL, "no-store")], axum::response::Html(html)).into_response()
+}
+
+fn render_appearance(template: &str, settings: &serde_json::Value) -> String {
+    // Settings validates both values on load and update.
+    let theme = settings["theme"].as_str().unwrap_or("dark");
+    let palette = settings["palette"].as_str().unwrap_or("hunt");
+    template.replacen("{{appearance}}", &format!(r#"data-theme="{theme}" data-palette="{palette}""#), 1)
 }
 
 /// "/" is the page, or the WebSocket the page opens on the same address
@@ -585,6 +585,22 @@ async fn socket(ws: WebSocket) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn both_pages_render_each_saved_appearance_on_html() {
+        for template in [include_str!("../../public/index.html"), include_str!("../../views/history.html")] {
+            for theme in ["dark", "light", "system"] {
+                for palette in ["hunt", "clay"] {
+                    let html = super::render_appearance(template, &serde_json::json!({ "theme": theme, "palette": palette }));
+                    let (_, root) = html.split_once("<html ").unwrap();
+                    let (attrs, _) = root.split_once('>').unwrap();
+                    assert!(attrs.contains(&format!(r#"data-theme="{theme}""#)));
+                    assert!(attrs.contains(&format!(r#"data-palette="{palette}""#)));
+                    assert!(!html.contains("{{appearance}}"));
+                }
+            }
+        }
+    }
+
     use super::*;
     #[test]
     fn only_this_page() {
