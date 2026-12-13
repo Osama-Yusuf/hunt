@@ -44,7 +44,7 @@ fn show(app: &AppHandle) {
         // y is the height of the area the buttons sit in, not their top (as Electron had it):
         // 21 centres the 16pt buttons in the page's 38px title bar
         .traffic_light_position(tauri::LogicalPosition::new(16.0, 21.0))
-        .background_color(tauri::window::Color(11, 14, 19, 255))
+        .background_color(tauri::window::Color(12, 13, 15, 255))
         .initialization_script("window.__DEVDOCK_APP__ = true;")
         // nothing but the lock page while locked; the lock page's button asks again
         .on_navigation(move |u| {

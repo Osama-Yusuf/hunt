@@ -1,0 +1,69 @@
+html[data-palette="clay"] {
+  --bg-deep: #121110;
+  --chrome: #181615;
+  --bg-card: #1b1918;
+  --bg-surface: #1b1918;
+  --bg-group: #211f1d;
+  --bg-hover: #262321;
+  --bg-input: #1e1c1a;
+  --bg-modal: #1e1c1a;
+  --text: #e2ddd9;
+  --text-muted: #a39b95;
+  --text-dim: #736c67;
+  --accent: #d29377;
+  --accent-title: #f1d6c9;
+  --border: rgba(226,214,205,.11);
+  --border-row: rgba(226,214,205,.055);
+  --glow: rgba(210,147,119,.05);
+  --brand: var(--accent);
+  --header-tint: 0%;
+  --usage-color: var(--text-muted);
+}
+
+html[data-palette="clay"][data-theme="light"] {
+  --bg-deep: #f6f4f2;
+  --chrome: #edeae7;
+  --bg-card: #fff;
+  --bg-surface: #fff;
+  --bg-group: #f4f1ee;
+  --bg-hover: #f0ece8;
+  --bg-input: #f1ede9;
+  --text: #2a2522;
+  --text-muted: #6f6660;
+  --text-dim: #a39a94;
+  --accent: #a8603f;
+  --accent-title: #7a4126;
+  --border: rgba(90,70,55,.13);
+  --border-row: #eee9e5;
+  --glow: rgba(168,96,63,.04);
+  --bg-modal: var(--bg-card);
+}
+
+html[data-palette="clay"] .hvital .hmeter i {
+  background: var(--usage-color);
+}
+
+.palette-picker { min-width: 0; padding: 0; border: 0; }
+.palette-picker legend { margin-bottom: 8px; font-weight: 600; }
+.palette-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(156px, 100%), 1fr)); gap: 8px; }
+.palette-card {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+  gap: 5px;
+  padding: 10px;
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  cursor: pointer;
+}
+.palette-card input { margin: 0; accent-color: var(--accent); }
+.palette-card strong { font-size: .82rem; }
+.palette-card small { grid-column: 1 / -1; color: var(--text-muted); font-size: .73rem; }
+.palette-card:has(:checked) {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 9%, var(--bg-card));
+}
+.palette-card:has(:focus-visible) { outline: 2px solid var(--brand); outline-offset: 2px; }
+.palette-dots { display: flex; gap: 2px; }
+.palette-dots i { width: 9px; height: 9px; border-radius: 50%; border: 1px solid var(--border); }

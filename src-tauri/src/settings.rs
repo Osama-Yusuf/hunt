@@ -59,6 +59,7 @@ pub fn defaults() -> Value {
         "tabLabels": "both",
         "favorites": [],
         "theme": "dark",
+        "palette": "hunt",
         "notifications": true,
         "groupByProject": false,
         "groupingDepth": 1,
@@ -86,12 +87,22 @@ pub fn defaults() -> Value {
     })
 }
 
+fn validate_appearance(settings: &mut Value) {
+    if !matches!(settings["theme"].as_str(), Some("dark" | "light" | "system")) {
+        settings["theme"] = json!("dark");
+    }
+    if !matches!(settings["palette"].as_str(), Some("hunt" | "clay")) {
+        settings["palette"] = json!("hunt");
+    }
+}
+
 /// Defaults under what was saved; runtimes missing from the file get their default
 fn merged(saved: Value) -> Value {
     let mut out = defaults();
     let Value::Object(saved) = saved else { return out };
     let default_rts = out["runtimes"].clone();
     for (k, v) in saved { out[k] = v; }
+    validate_appearance(&mut out);
     if !out["runtimes"].is_object() { out["runtimes"] = json!({}); }
     for (k, v) in default_rts.as_object().unwrap() {
         if !out["runtimes"].get(k).is_some_and(|x| x.is_object()) { out["runtimes"][k] = v.clone(); }
@@ -116,6 +127,7 @@ impl Settings {
     pub fn update(&self, f: impl FnOnce(&mut Value)) -> Value {
         let mut cur = self.cur.lock().unwrap();
         f(&mut cur);
+        validate_appearance(&mut cur);
         let tmp = self.file.with_extension("json.tmp");
         if let Some(dir) = self.file.parent() { let _ = std::fs::create_dir_all(dir); }
         if std::fs::write(&tmp, serde_json::to_string_pretty(&*cur).unwrap_or_default()).is_ok() { let _ = std::fs::rename(&tmp, &self.file); }
@@ -185,6 +197,43 @@ mod tests {
         let fresh = Settings::load("/nonexistent/x.json".into()).get();
         assert_eq!(fresh["onboarded"], false);
         assert_eq!(fresh["idleAfterHours"], 24);
+    }
+
+    #[test]
+    fn theme_is_validated_on_patch_and_load() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("settings.json");
+        let settings = Settings::load(file.clone());
+        for (theme, expected) in [(json!("dark"), "dark"), (json!("light"), "light"),
+            (json!("system"), "system"), (json!("blue"), "dark"), (json!(5), "dark"), (Value::Null, "dark")] {
+            let patch = json!({ "theme": theme, "palette": "clay" });
+            let saved = settings.patch(&patch);
+            assert_eq!(saved["theme"], expected);
+            assert_eq!(saved["palette"], "clay");
+            std::fs::write(&file, patch.to_string()).unwrap();
+            assert_eq!(Settings::load(file.clone()).get()["theme"], expected);
+        }
+    }
+
+    #[test]
+    fn palette_defaults_validates_and_persists_independently() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("settings.json");
+        let s = Settings::load(file.clone());
+        assert_eq!(s.get()["palette"], "hunt");
+        s.patch(&json!({ "theme": "light" }));
+        for palette in ["clay", "hunt"] {
+            s.patch(&json!({ "palette": palette }));
+            let saved = Settings::load(file.clone()).get();
+            assert_eq!(saved["palette"], palette);
+            assert_eq!(saved["theme"], "light");
+        }
+        for invalid in [json!("unknown"), json!(false), Value::Null] {
+            let patch = json!({ "palette": invalid });
+            assert_eq!(s.patch(&patch)["palette"], "hunt");
+            std::fs::write(&file, patch.to_string()).unwrap();
+            assert_eq!(Settings::load(file.clone()).get()["palette"], "hunt");
+        }
     }
 
     #[test]

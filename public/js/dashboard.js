@@ -44,36 +44,26 @@
     };
 
     // ── Theme ────────────────────────────────────────────────────────
-    // One atomic swap: dozens of elements transition color/background over 0.15–0.3s each, so a
-    // switch used to ripple across the page at different speeds. Transitions off for the frame
-    // the tokens change, then the canvases repaint once with the new colors.
-    function setTheme(theme) {
-      const root = document.documentElement;
-      if (root.getAttribute('data-theme') !== theme) {
-        root.classList.add('theme-switching');
-        root.setAttribute('data-theme', theme);
-        void root.offsetWidth; // apply the new colors with transitions still off
-        requestAnimationFrame(() => requestAnimationFrame(() => root.classList.remove('theme-switching')));
-        document.dispatchEvent(new Event('devdock:theme'));
-      }
+    const nextTheme = { dark: 'light', light: 'system', system: 'dark' };
+
+    function updateThemeIcon() {
+      const next = nextTheme[preferredTheme];
+      const label = `Theme: ${preferredTheme}. Switch to ${next}`;
+      $('themeToggle').title = label;
+      $('themeToggle').setAttribute('aria-label', label);
       const icon = $('themeIcon');
-      if (theme === 'light') {
+      if (next === 'system') {
+        icon.innerHTML = viewIcon('<rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8m-4-4v4"/>');
+      } else if (next === 'dark') {
         icon.innerHTML = viewIcon('<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9z"/>');
       } else {
         icon.innerHTML = viewIcon('<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>');
       }
     }
 
-    $('themeToggle').addEventListener('click', async () => {
-      const current = document.documentElement.getAttribute('data-theme') || 'dark';
-      const next = current === 'dark' ? 'light' : 'dark';
-      setTheme(next);
-      await fetch('/api/settings', {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ theme: next }),
-      });
-    });
+    document.addEventListener('devdock:theme', updateThemeIcon);
+    updateThemeIcon();
+    $('themeToggle').addEventListener('click', () => saveAppearance('theme', nextTheme[preferredTheme]));
 
     // A Rex jump that could not pick the tab (agents' Jump, Sessions' Show in Rex)
     window.rexHint = result => {
@@ -81,8 +71,8 @@
       RexHint.show(() => {
         currentSettings.rexHintOff = true;
         if ($('rexHintToggle')) $('rexHintToggle').checked = false; // Settings may be open
-        fetch('/api/settings', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ rexHintOff: true }) })
-          .then(r => { if (!r.ok) throw 0; }).catch(() => showToast('Could not save that', 'warn'));
+        putSettings({ rexHintOff: true })
+          .then(ok => { if (!ok) showToast('Could not save that', 'warn'); });
       });
     };
 
@@ -437,12 +427,10 @@
     // Starts once every script has run: views and selection.js load after this file, and a
     // fast fetch used to reach them first, throw, and leave the window without a connection
     document.addEventListener('DOMContentLoaded', async function init() {
-      const [rtRes, stRes] = await Promise.all([fetch('/api/runtimes'), fetch('/api/settings')]);
-      runtimeDefs = await rtRes.json();
-      currentSettings = await stRes.json();
+      const [runtimes] = await Promise.all([fetch('/api/runtimes').then(r => r.json()), loadSettings()]);
+      runtimeDefs = runtimes;
       fetch('/api/editors').then(r => r.json()).then(list => { editors = list; }).catch(() => {});
 
-      setTheme(currentSettings.theme || 'dark');
       groupingDepth = currentSettings.groupingDepth ?? 1;
       if (currentSettings.notifications) requestNotificationPermission();
       updateExportVisibility(currentSettings.showExport);

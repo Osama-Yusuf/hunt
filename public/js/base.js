@@ -28,6 +28,19 @@ function showToast(msg, type = 'success', key) {
   t._timer = setTimeout(() => t.remove(), 2500);
 }
 
+async function putSettings(patch) {
+  try {
+    const response = await fetch('/api/settings', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(patch),
+    });
+    return response.ok;
+  } catch {
+    return false;
+  }
+}
+
 let currentSettings = {};
 let editors = [];
 function editorName() {

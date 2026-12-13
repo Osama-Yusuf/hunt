@@ -6,11 +6,22 @@ let runtimeDefs = {};
 let groupingDepth = 1;
 
 // ── Settings modal ───────────────────────────────────────────────
-async function openSettings() {
-  const [sRes, rRes] = await Promise.all([fetch('/api/settings'), fetch('/api/runtimes')]);
-  currentSettings = await sRes.json();
-  runtimeDefs = await rRes.json();
+async function loadSettings() {
+  const saveAtStart = appearanceSave;
+  const wasSaving = pendingAppearance.length > 0;
+  const response = await fetch('/api/settings');
+  const settings = await response.json();
+  // A PUT may have started or finished while the GET or its body was in flight.
+  const appearance = wasSaving || saveAtStart !== appearanceSave
+    ? appliedAppearance()
+    : { theme: settings.theme || 'dark', palette: settings.palette || 'hunt' };
+  currentSettings = settings;
+  displayAppearance(appearance);
+}
 
+async function openSettings() {
+  const [, runtimes] = await Promise.all([loadSettings(), fetch('/api/runtimes').then(r => r.json())]);
+  runtimeDefs = runtimes;
   $('showOther').checked = currentSettings.showOtherProcesses || false;
   $('notificationsToggle').checked = currentSettings.notifications !== false;
   $('rexHintToggle').checked = !currentSettings.rexHintOff;
@@ -148,6 +159,45 @@ function describeChange(el) {
   return `${name}: ${el.options?.[el.selectedIndex]?.text || el.value}`;
 }
 
+function syncAppearanceControls(theme, palette) {
+  $('appearanceTheme').value = theme;
+  document.querySelectorAll('input[name="palette"]').forEach(input => {
+    input.checked = input.value === palette;
+  });
+}
+
+// Arrowing through swatches previews immediately. Write selections in order.
+let appearanceSave = Promise.resolve();
+const pendingAppearance = [];
+let confirmedAppearance;
+
+function appliedAppearance() {
+  return { theme: preferredTheme, palette: document.documentElement.getAttribute('data-palette') };
+}
+
+function displayAppearance({ theme, palette }) {
+  Object.assign(currentSettings, { theme, palette });
+  applyAppearance(theme, palette);
+  syncAppearanceControls(theme, palette);
+}
+
+function saveAppearance(key, value) {
+  if (!pendingAppearance.length) confirmedAppearance = appliedAppearance();
+  const patch = { [key]: value };
+  pendingAppearance.push(patch);
+  displayAppearance({ ...appliedAppearance(), ...patch });
+  appearanceSave = appearanceSave.then(async () => {
+    const ok = await putSettings(patch);
+    pendingAppearance.shift();
+    if (ok) Object.assign(confirmedAppearance, patch);
+    else {
+      displayAppearance(Object.assign({}, confirmedAppearance, ...pendingAppearance));
+      showToast('Could not save appearance', 'warn', 'settings');
+    }
+  });
+  return appearanceSave;
+}
+
 async function saveSettings(what) {
   const runtimes = {};
   $('runtimeToggles').querySelectorAll('input[data-runtime]').forEach(i => {
@@ -195,11 +245,7 @@ async function saveSettings(what) {
   Object.assign(currentSettings, { agentModels: body.agentModels, agentEffort: body.agentEffort });
 
   const hintBefore = currentSettings.rexHintOff;
-  const ok = await fetch('/api/settings', {
-    method: 'PUT',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-  }).then(r => r.ok).catch(() => false);
+  const ok = await putSettings(body);
   if (!ok) return showToast('Could not save settings', 'warn', 'settings');
   // "Don't show again" during the save wins over what this save sent
   if (currentSettings.rexHintOff !== hintBefore) body.rexHintOff = currentSettings.rexHintOff;
@@ -222,6 +268,10 @@ $('modalClose').addEventListener('click', closeSettings);
 // runs before the modal's save: the model and effort shown must be the new agent's
 $('agentSelect').addEventListener('change', fillAgentModel);
 $('agentModel').addEventListener('change', fillAgentEffort);
+$('appearancePane').addEventListener('change', event => {
+  event.stopPropagation();
+  saveAppearance(event.target.name, event.target.value);
+});
 $('settingsModal').addEventListener('change', saveSettings);
 // Esc always closes settings, whatever has focus inside it
 document.addEventListener('keydown', (e) => {

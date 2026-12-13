@@ -301,10 +301,10 @@
     };
     const chart = (tile, values, color) => updateSpark(tile.querySelector('.hspark-slot'), values, { color, w: 120, h: 26 });
     value(cpu, mc.cpu == null ? '—' : Math.round(mc.cpu), mc.cpu == null ? '' : `% of ${v.cores || '?'} cores`);
-    width(cpu, mc.cpu || 0); chart(cpu, mc.cpuSpark, 'var(--accent)');
+    width(cpu, mc.cpu || 0); chart(cpu, mc.cpuSpark, 'var(--usage-color, var(--accent))');
     Live.text(cpu.querySelector('.hvital-foot'), `servers + agents: ${((v.cpu || 0) / 100).toFixed(1)} cores`);
     value(mem, mc.mem == null ? '—' : formatMem(mc.mem), mc.mem == null ? '' : ' / ' + formatMem(v.totalMem || 0));
-    width(mem, memPct); chart(mem, mc.memSpark, 'var(--accent)');
+    width(mem, memPct); chart(mem, mc.memSpark, 'var(--usage-color, var(--accent))');
     Live.text(mem.querySelector('.hvital-foot'), 'servers + agents: ' + formatMem(v.mem || 0));
     const d = mc.disk;
     enableTile(disk, 'disk', !!d);

@@ -13,8 +13,8 @@ function vitalsPanel(source) {
   const live = () => period === 'live';
   const rate = n => { const u = ['B', 'KB', 'MB', 'GB']; let i = 0; while (n >= 1000 && i < 3) { n /= 1000; i++; } return `${n < 10 && i ? n.toFixed(1) : Math.round(n)} ${u[i]}/s`; };
   const METRIC = {
-    cpu: { label: 'CPU', of: g => g.cpu, show: v => `${v >= 10 ? Math.round(v) : v.toFixed(1)}%`, color: 'var(--accent)' },
-    mem: { label: 'Memory', of: g => g.mem, show: v => formatMem(v), color: 'var(--accent)' },
+    cpu: { label: 'CPU', of: g => g.cpu, show: v => `${v >= 10 ? Math.round(v) : v.toFixed(1)}%`, color: 'var(--usage-color, var(--accent))' },
+    mem: { label: 'Memory', of: g => g.mem, show: v => formatMem(v), color: 'var(--usage-color, var(--accent))' },
     disk: { label: 'Disk', of: g => g.diskR + g.diskW, show: v => rate(v), color: 'var(--yellow)', io: ['diskR', 'diskW', 'read', 'written'] },
     net: { label: 'Network', of: g => g.rx + g.tx, show: v => rate(v), color: 'var(--green)', io: ['rx', 'tx', 'received', 'sent'] },
   };

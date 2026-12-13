@@ -67,6 +67,7 @@ function dashboard(through) {
       this.attrs[k] = String(v);
       if (k === 'class') this.className = v;
       if (k === 'id') this.id = v;
+      if (this.nodeName === 'INPUT' && (k === 'value' || k === 'name')) this[k] = v;
       if (k.startsWith('data-')) this.dataset[k.slice(5).replace(/-([a-z])/g, (_, c) => c.toUpperCase())] = v;
     }
     getAttribute(k) { return this.attrs[k] ?? null; }
@@ -172,7 +173,7 @@ function dashboard(through) {
     if (tag === 'template') node.content = new Node('fragment');
     return node;
   };
-  document.innerHTML = read('index.html').replace(/<script\b[^>]*>[\s\S]*?<\/script>/g, '');
+  document.innerHTML = read('index.html').replace('{{appearance}}', 'data-theme="dark" data-palette="hunt"').replace(/<script\b[^>]*>[\s\S]*?<\/script>/g, '');
   document.body = document.querySelector('body');
   document.head = document.querySelector('head');
   document.documentElement = document.querySelector('html');
@@ -202,7 +203,7 @@ function dashboard(through) {
     };
   }
   loadDashboardBase(context);
-  for (const file of ['runtime-icons', 'live', 'tooltip', 'tabprefs', 'connection', 'terminal', 'view-helpers', 'view-registry', 'views/servers', 'settings', 'dashboard', 'selection', 'rowmenu', ...[
+  for (const file of ['appearance', 'runtime-icons', 'live', 'tooltip', 'tabprefs', 'connection', 'terminal', 'view-helpers', 'view-registry', 'views/servers', 'settings', 'dashboard', 'selection', 'rowmenu', ...[
     'home','vitals','sessions','containers','apps','coding','machines','dupes','uninstall','bin','storage','jobs',
   ].map(v => 'views/' + v), 'agents', 'shortcuts', 'keys']) {
     vm.runInContext(read('js/' + file + '.js'), context, { filename: file + '.js' });
@@ -255,10 +256,10 @@ test('chip and theme icons retain their exact SVG markup', () => {
     '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="5" r="2"/><circle cx="6" cy="19" r="2"/><circle cx="18" cy="8" r="2"/><path d="M6 7v10M18 10a6 6 0 0 1-6 6H8"/></svg>');
   const icon = document.getElementById('themeIcon');
   Object.defineProperty(icon, 'innerHTML', { writable: true });
-  context.setTheme('light');
+  context.applyAppearance('system', 'hunt');
   assert.equal(icon.innerHTML,
     '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9z"/></svg>');
-  context.setTheme('dark');
+  context.applyAppearance('dark', document.documentElement.dataset.palette);
   assert.equal(icon.innerHTML,
     '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>');
 });
@@ -2098,7 +2099,12 @@ test('terminal replaces the previous session, ignores stale output and closes on
     write(data) { this.output.push(data); }
     dispose() { this.disposed = true; }
   };
+  context.getComputedStyle = () => ({ getPropertyValue: token => ' ' + token });
   context.openSession({ id: 'one' }, 'First');
+  assert.deepEqual({ ...terms[0].options.theme }, {
+    background: '--bg-deep', foreground: '--text', cursor: '--accent',
+    selectionBackground: '--accent', selectionForeground: '--on-accent',
+  });
   terms[0].input('x');
   terms[0].resized({ cols: 100, rows: 40 });
   context.openSession({ id: 'two' }, 'Second', 'machines');
@@ -2167,4 +2173,105 @@ test('Jobs new-job button keeps the exact icon markup', () => {
   context.setTab('jobs');
   assert.equal(document.getElementById('viewTools').firstChild._parentHTML,
     '<button class="btn-primary madd-icon" title="New job" aria-label="New job" onclick="DevDockViews.jobs.create()"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg></button>');
+});
+
+test('palette changes apply live and save independently of theme', async () => {
+  const { context, document, replies } = dashboard();
+  replies.set('/api/settings', { theme: 'light', palette: 'hunt' });
+  await context.openSettings();
+  const radios = document.querySelectorAll('input[name="palette"]');
+  assert.deepEqual(radios.map(input => input.value), ['hunt', 'clay']);
+  assert.equal(radios.find(input => input.checked).value, 'hunt');
+  context.applyAppearance('light', 'unknown');
+  assert.equal(document.documentElement.getAttribute('data-palette'), 'hunt');
+  const writes = [];
+  context.fetch = async (path, opts) => {
+    assert.equal(path, '/api/settings');
+    assert.equal(opts.method, 'PUT');
+    writes.push(JSON.parse(opts.body));
+    return { ok: true };
+  };
+  const clay = radios.find(input => input.value === 'clay');
+  let stopped = false;
+  document.getElementById('appearancePane').dispatchEvent({
+    type: 'change', target: clay, stopPropagation() { stopped = true; },
+  });
+  assert.ok(stopped);
+  assert.equal(document.documentElement.getAttribute('data-palette'), 'clay');
+  assert.equal(document.documentElement.getAttribute('data-theme'), 'light');
+  await settle();
+  assert.deepEqual(writes, [{ palette: 'clay' }]);
+  context.applyAppearance('dark', document.documentElement.dataset.palette);
+  assert.equal(document.documentElement.getAttribute('data-palette'), 'clay');
+});
+
+test('failed appearance writes restore confirmed values and preserve later previews', async () => {
+  const { context, document, run } = dashboard();
+  const root = document.documentElement;
+  const theme = document.getElementById('appearanceTheme');
+  const palette = () => document.querySelectorAll('input[name="palette"]').find(i => i.checked).value;
+  context.applyAppearance('system', 'hunt');
+  const responses = [false, true, false];
+  context.fetch = async () => ({ ok: responses.shift() });
+  const first = context.saveAppearance('theme', 'light');
+  context.saveAppearance('palette', 'clay');
+  const last = context.saveAppearance('theme', 'dark');
+  await first;
+  assert.deepEqual([theme.value, palette()], ['dark', 'clay']);
+  await last;
+  assert.deepEqual([theme.value, palette()], ['system', 'clay']);
+  assert.deepEqual([root.dataset.theme, root.dataset.palette], ['dark', 'clay']);
+  assert.equal(run('currentSettings.theme'), 'system');
+  assert.equal(run('currentSettings.palette'), 'clay');
+  context.fetch = async () => { throw new Error('offline'); };
+  await context.saveAppearance('palette', 'hunt');
+  assert.equal(root.dataset.palette, 'clay');
+  assert.equal(palette(), 'clay');
+  assert.equal(run('currentSettings.palette'), 'clay');
+  assert.equal(document.querySelector('.toast-warn').textContent, 'Could not save appearance');
+});
+
+test('opening Settings keeps newer appearance across overlapping GET and PUT requests', async () => {
+  for (const order of ['get-first', 'put-first', 'put-still-pending']) {
+    const { context, document, run } = dashboard();
+    const fetch = context.fetch;
+    let finishGet, finishPut;
+    context.fetch = async (url, opts) => {
+      if (url !== '/api/settings') return fetch(url, opts);
+      if (opts?.method === 'PUT') return new Promise(resolve => { finishPut = () => resolve({ ok: true }); });
+      return { json: () => new Promise(resolve => {
+        finishGet = () => resolve({ theme: 'dark', palette: 'hunt', groupingDepth: 3 });
+      }) };
+    };
+    let open, save;
+    if (order === 'get-first') open = context.openSettings();
+    save = context.saveAppearance('palette', 'clay');
+    open ??= context.openSettings();
+    await settle();
+    if (order !== 'put-still-pending') { finishPut(); await save; }
+    finishGet();
+    await open;
+    assert.equal(document.querySelector('input[value="clay"]').checked, true, order);
+    assert.equal(document.documentElement.dataset.palette, 'clay', order);
+    assert.equal(run('currentSettings.palette'), 'clay', order);
+    assert.equal(run('currentSettings.groupingDepth'), 3);
+    if (order === 'put-still-pending') { finishPut(); await save; }
+  }
+});
+
+test('header cycles all saved preferences and keeps the Settings select in sync', async () => {
+  const { context, document, run } = dashboard();
+  context.displayAppearance({ theme: 'system', palette: 'clay' });
+  const toggle = document.getElementById('themeToggle');
+  const writes = [];
+  context.fetch = async (_, options) => { writes.push(JSON.parse(options.body)); return { ok: true }; };
+  for (const [theme, next] of [['dark', 'light'], ['light', 'system'], ['system', 'dark']]) {
+    toggle.dispatchEvent({ type: 'click' });
+    assert.equal(document.getElementById('appearanceTheme').value, theme);
+    assert.equal(run('currentSettings.theme'), theme);
+    assert.equal(toggle.getAttribute('aria-label'), `Theme: ${theme}. Switch to ${next}`);
+    await settle();
+  }
+  assert.deepEqual(writes, [{ theme: 'dark' }, { theme: 'light' }, { theme: 'system' }]);
+  assert.equal(document.documentElement.dataset.palette, 'clay');
 });
