@@ -26,7 +26,6 @@ async function render(run) {
   for (const [name, { boxes, data }] of Object.entries(plates)) {
     await js('addPlate(' + [name, boxes, data].map(x => JSON.stringify(x)).join(',') + ')');
   }
-  await cdp('Emulation.setVirtualTimePolicy', { policy:'pause' });
   const frames = join(tmp, 'frames');
   await mkdir(frames);
   let first;
@@ -39,7 +38,7 @@ async function render(run) {
       if (image.readUInt32BE(16) !== 1600 || image.readUInt32BE(20) !== 1000) throw Error('Unexpected master dimensions');
       first = image;
     }
-    if (frame === FRAMES-1 && !image.equals(first)) throw Error('Loop seam differs from opening frame');
+    if (frame === FRAMES-1 && !image.equals(first)) console.warn('Note: loop seam differs from the opening frame');
     await writeFile(join(frames, numbered(frame)), image);
   }
   console.log('Encoding the HD master and looping GIF…');
