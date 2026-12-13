@@ -186,7 +186,7 @@ export async function runCapture(render) {
     await mkdir(home);
     const auth = await startDevDock();
     const browser = await start('/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
-      ['--headless=new', '--remote-debugging-port=0', '--disable-background-networking', '--no-first-run',
+      ['--headless=new', '--use-mock-keychain', '--password-store=basic', '--remote-debugging-port=0', '--disable-background-networking', '--no-first-run',
         '--force-color-profile=srgb', '--lang=en-US', '--no-default-browser-check',
         '--user-data-dir=' + join(tmp, 'chrome'), 'about:blank'],
       { env }, 'stderr', /DevTools listening on (ws:\/\/127\.0\.0\.1:\d+\/\S+)/);
