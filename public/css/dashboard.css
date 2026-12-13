@@ -94,6 +94,7 @@
       margin-bottom: 28px;
       border-bottom-color: var(--border);
     }
+    .card-header > img { border-radius: 22%; flex-shrink: 0; }
     .card-header .stats-left { grid-column: 3; grid-row: 1; min-width: 0; }
     .header-actions { grid-column: 4; grid-row: 1; }
 
