@@ -72,8 +72,8 @@
       RexHint.show(() => {
         currentSettings.rexHintOff = true;
         if ($('rexHintToggle')) $('rexHintToggle').checked = false; // Settings may be open
-        fetch('/api/settings', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ rexHintOff: true }) })
-          .then(r => { if (!r.ok) throw 0; }).catch(() => showToast('Could not save that', 'warn'));
+        putSettings({ rexHintOff: true })
+          .then(ok => { if (!ok) showToast('Could not save that', 'warn'); });
       });
     };
 

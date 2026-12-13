@@ -218,8 +218,8 @@
     const changed = String(hidden.sort()) !== String([...DevDock.hiddenTabs()].sort());
     if (hidden.includes('storage')) stopOurScan();
     scanOurs = false; // a scan Storage keeps is the Storage tab's now
-    fetch('/api/settings', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ onboarded: true, hiddenTabs: hidden }) })
-      .then(r => { if (!r.ok) throw 0; }).catch(() => window.showToast?.('Could not save your tabs', 'warn'));
+    putSettings({ onboarded: true, hiddenTabs: hidden })
+      .then(ok => { if (!ok) window.showToast?.('Could not save your tabs', 'warn'); });
     const chips = fly && !calm() ? [...root.querySelectorAll('[data-fly]')].map(el => [el.dataset.fly, el.querySelector('svg').getBoundingClientRect()]) : [];
     if (changed) DevDock.applyTabs(hidden);
     document.removeEventListener('keydown', onKey, true);

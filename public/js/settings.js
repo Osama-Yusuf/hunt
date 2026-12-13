@@ -165,11 +165,7 @@ function saveAppearance(key, value) {
   applyAppearance(theme, palette);
   syncAppearanceControls(theme, palette);
   appearanceSave = appearanceSave.then(async () => {
-    const ok = await fetch('/api/settings', {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ [key]: value }),
-    }).then(r => r.ok).catch(() => false);
+    const ok = await putSettings({ [key]: value });
     if (!ok) showToast('Could not save appearance', 'warn', 'settings');
   });
   return appearanceSave;
@@ -224,11 +220,7 @@ async function saveSettings(what) {
   Object.assign(currentSettings, { agentModels: body.agentModels, agentEffort: body.agentEffort });
 
   const hintBefore = currentSettings.rexHintOff;
-  const ok = await fetch('/api/settings', {
-    method: 'PUT',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-  }).then(r => r.ok).catch(() => false);
+  const ok = await putSettings(body);
   if (!ok) return showToast('Could not save settings', 'warn', 'settings');
   // "Don't show again" during the save wins over what this save sent
   if (currentSettings.rexHintOff !== hintBefore) body.rexHintOff = currentSettings.rexHintOff;
