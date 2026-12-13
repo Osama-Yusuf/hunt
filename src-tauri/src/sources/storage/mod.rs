@@ -40,7 +40,7 @@ impl Storage {
                 let t = crate::demo::get_frozen("storageVolTree");
                 if vol_of(p) == t.str_of("path") && matches!(p.str_of("path"), "" | "/") { Ok(t) } else { Err(ApiErr::gone("No demo scan for that disk")) }
             }
-            "clean" if c.demo => Ok(json!({ "items": crate::demo::get_frozen("storageClean") })),
+            "clean" if c.demo => Ok(json!({ "items": c.demo_data.get("storageClean") })),
             "thinSnapshots" => self.thin_snapshots(c, decode(p)?).await,
             "scan" if !vol_of(p).is_empty() => self.start_volume(p),
             "stop" if !vol_of(p).is_empty() => self.stop_volume(),

@@ -44,10 +44,9 @@ async fn guard(req: Request, next: Next) -> Response {
         let page = matches!(req.uri().path(), "/" | "/history") && !req.headers().contains_key(header::UPGRADE);
         return if page { Redirect::to("/lock").into_response() } else { (StatusCode::UNAUTHORIZED, "Hunt is locked").into_response() };
     }
-    // demo pids are made up and may match real processes: never act on them
-    let p = req.uri().path();
-    if ctx().demo && (["/api/kill", "/api/restart", "/api/logs", "/api/start-server"].iter().any(|x| p.starts_with(x))
-        || (p.starts_with("/api/sources/") && !p.starts_with("/api/sources/home/") && !matches!(p, "/api/sources/jobs/detail" | "/api/sources/jobs/probe" | "/api/sources/jobs/which" | "/api/sources/jobs/complete" | "/api/sources/jobs/dryrun" | "/api/sources/jobs/name" | "/api/sources/storage/tree" | "/api/sources/storage/clean" | "/api/sources/k8s/fetch" | "/api/sources/k8s/object" | "/api/sources/k8s/namespaces" | "/api/sources/k8s/probe" | "/api/sources/machines/act" | "/api/sources/machines/usage" | "/api/sources/machines/portPhone" | "/api/sources/machines/portHealth"))) {
+    let path = req.uri().path();
+    if ctx().demo && (path.starts_with("/api/logs/") || path.ends_with("/open-in-terminal")
+        || matches!(path, "/api/open-editor" | "/api/open-terminal")) {
         return ApiErr::new(403, "Disabled in demo mode").into_response();
     }
     next.run(req).await
@@ -302,22 +301,29 @@ fn pid_param(pid: &str) -> Result<i32, ApiErr> {
 #[derive(serde::Deserialize)]
 struct Selection { started: Option<i64> }
 
-fn signal_port(pid: &str, selection: Selection, sig: i32) -> Result<(), ApiErr> {
+fn signal_port(c: &crate::state::Ctx, pid: &str, selection: Selection, sig: i32,
+    signal: impl FnOnce(i32, Option<i64>, i32) -> Result<(), ApiErr>) -> Result<(), ApiErr> {
+    if c.demo {
+        c.demo_data.signal(pid, sig)?;
+        c.sources.poke("home");
+        c.poke_ports();
+        return Ok(());
+    }
     let pid = pid_param(pid)?;
     let started = selection.started.or_else(|| {
-        ctx().ports().iter().find(|row| pid_of(&row["pid"]) == Some(pid))?["startedAt"].as_i64()
+        c.ports().iter().find(|row| pid_of(&row["pid"]) == Some(pid))?["startedAt"].as_i64()
     });
-    crate::procs::signal_selected(pid, started, sig)
+    signal(pid, started, sig)
 }
 
 async fn kill(Path(pid): Path<String>, axum::extract::Query(selection): axum::extract::Query<Selection>) -> R {
-    signal_port(&pid, selection, libc::SIGTERM)?;
+    signal_port(ctx(), &pid, selection, libc::SIGTERM, crate::procs::signal_selected)?;
     tokio::spawn(async { tokio::time::sleep(std::time::Duration::from_millis(150)).await; ctx().poke_ports(); });
     Ok(Json(json!({ "success": true, "pid": pid, "message": format!("Process {pid} killed") })))
 }
 
 async fn restart(Path(pid): Path<String>, axum::extract::Query(selection): axum::extract::Query<Selection>) -> R {
-    signal_port(&pid, selection, libc::SIGHUP)?;
+    signal_port(ctx(), &pid, selection, libc::SIGHUP, crate::procs::signal_selected)?;
     Ok(Json(json!({ "success": true, "pid": pid, "message": format!("SIGHUP sent to {pid}") })))
 }
 
@@ -334,6 +340,11 @@ pub async fn in_terminal_app(cmd: &str) -> bool {
 }
 
 async fn start_server(b: Bytes) -> R {
+    if ctx().demo {
+        ctx().demo_data.start(body(&b).str_of("path"))?;
+        ctx().poke_ports();
+        return Ok(Json(json!({ "success": true, "command": "npm run dev" })));
+    }
     let dir = dir_param(&body(&b))?;
     let pkg: Value = std::fs::read_to_string(std::path::Path::new(&dir).join("package.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or(Value::Null);
     let cmd = if pkg["scripts"]["dev"].is_string() { "npm run dev" } else { "npm start" };
@@ -621,4 +632,21 @@ mod tests {
         assert_eq!(percent_decode("vendor/xterm/x%20y.js"), "vendor/xterm/x y.js");
         assert_eq!(percent_decode("a%2"), "a%2");
     }
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn demo_kill_removes_the_port_without_signaling() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut c = crate::state::test_ctx(dir.path());
+    c.demo = true;
+    let signal = |_, _, _| panic!("demo called the system signal path");
+    let selected = || Selection { started: None };
+    c.scan().await;
+    assert!(c.ports().iter().any(|p| p["pid"] == "41388"));
+    signal_port(&c, "41388", selected(), libc::SIGTERM, signal).unwrap();
+    c.scan().await;
+    assert!(!c.ports().iter().any(|p| p["port"] == 3000));
+    assert!(signal_port(&c, "41388", selected(), libc::SIGTERM, signal).is_err());
+    assert!(signal_port(&c, &i32::MAX.to_string(), selected(), libc::SIGTERM, signal).is_err());
 }

@@ -582,7 +582,7 @@ impl Machines {
     }
 
     pub async fn scan(&self, c: &Ctx) -> ApiResult<Value> {
-        if c.demo { let mut d = crate::demo::get("machines"); d["demo"] = json!(true); return Ok(d); }
+        if c.demo { let mut d = c.demo_data.get("machines"); d["demo"] = json!(true); return Ok(d); }
         let master = self.master(c).await?;
         let mut list = load(&c.data);
         let now = now_ms();
@@ -736,7 +736,7 @@ impl Machines {
                 let port = p["port"].as_u64().and_then(|n| u16::try_from(n).ok()).filter(|n| *n > 0).ok_or_else(|| bad("Invalid port"))?;
                 let host = if c.demo {
                     if name == "portHealth" { return Ok(json!({"up":null})); }
-                    crate::demo::get("machines")["machines"].as_array().and_then(|a| a.iter().find(|m| m["id"] == id)).map(|m| m.str_of("host").to_owned())
+                    c.demo_data.get("machines")["machines"].as_array().and_then(|a| a.iter().find(|m| m["id"] == id)).map(|m| m.str_of("host").to_owned())
                 } else {
                     let listening = self.live.lock().unwrap().get(id).filter(|s| s.error.is_none()).and_then(|s| s.snap.as_ref()).and_then(|s| s["ports"].as_array())
                         .is_some_and(|a| a.iter().any(|r| r["proto"] == "tcp" && r["port"].as_u64() == Some(port.into())));

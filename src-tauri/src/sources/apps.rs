@@ -210,7 +210,7 @@ impl Apps {
 
     pub async fn scan(&self, c: &Ctx) -> ApiResult<Value> {
         if c.demo { // real bundles, so the icons are real
-            let mut apps = crate::demo::get("apps")["apps"].as_array().cloned().unwrap_or_default();
+            let mut apps = c.demo_data.get("apps")["apps"].as_array().cloned().unwrap_or_default();
             for a in &mut apps { a["hasIcon"] = json!(self.bundle_info(a["path"].as_str()).await.icon.is_some()); }
             *self.last.lock().unwrap() = apps.clone();
             return Ok(json!({ "apps": apps }));

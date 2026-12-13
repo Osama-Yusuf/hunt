@@ -1059,7 +1059,7 @@
     ov.addEventListener('click', e => { if (e.target === ov && !ov.dataset.running) close(); });
     ov.querySelector('#stRvCancel').onclick = close;
     const ask = ov.querySelector('#stRvAsk'), go = ov.querySelector('#stRvGo');
-    if (S().demo) for (const b of [ask, go]) if (b) { b.disabled = true; b.title = DEMO_TIP; } // like Scan: nothing runs
+    if (S().demo && ask) { ask.disabled = true; ask.title = DEMO_TIP; }
     if (ask) ask.onclick = async () => {
       const a = reviewer(), top = [...sel].sort((x, y) => y.size - x.size).slice(0, 40); // the agent takes 40 items
       ask.disabled = go.disabled = true;

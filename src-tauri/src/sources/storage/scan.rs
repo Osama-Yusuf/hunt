@@ -36,7 +36,7 @@ impl Storage {
 
     pub async fn scan(&self, c: &Ctx) -> ApiResult<Value> {
         if c.demo {
-            return Ok(crate::demo::get_frozen("storage"));
+            return Ok(c.demo_data.get("storage"));
         }
         self.since.get_or_init(now_ms);
         self.restore();

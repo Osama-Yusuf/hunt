@@ -3,7 +3,7 @@
 //! Every row still goes through the real UI; only the scans are replaced.
 use crate::ports::Snapshot;
 use crate::table::Table;
-use crate::util::{home, now_ms};
+use crate::util::{home, now_ms, ApiErr, ApiResult, Get};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
@@ -48,9 +48,9 @@ pub fn get_frozen(key: &str) -> Value {
 pub fn table() -> Arc<Table> { Arc::new(Table::new()) }
 
 /// The demo servers, with their runtime's name and colour, and their health
-pub fn ports() -> (Snapshot, HashMap<u16, String>) {
+pub fn ports(rows: Value) -> (Snapshot, HashMap<u16, String>) {
     let mut health = HashMap::new();
-    let ports = get("ports").as_array().cloned().unwrap_or_default().into_iter().map(|mut p| {
+    let ports = rows.as_array().cloned().unwrap_or_default().into_iter().map(|mut p| {
         if let Some(rt) = p["runtime"].as_str().map(crate::settings::runtime) {
             p["runtimeName"] = json!(rt.name);
             p["runtimeColor"] = json!(rt.color);
@@ -63,7 +63,282 @@ pub fn ports() -> (Snapshot, HashMap<u16, String>) {
     (Snapshot { timestamp: crate::ports::iso(now_ms()), ports }, health)
 }
 
-pub fn sessions() -> Value { get("sessions") }
+
+
+/// One private copy of the fixture per demo instance, allocated on first use.
+#[derive(Default)]
+pub struct DemoData(OnceLock<std::sync::Mutex<Value>>);
+
+impl DemoData {
+    fn lock(&self) -> std::sync::MutexGuard<'_, Value> {
+        self.0.get_or_init(|| {
+            let mut seed = data().clone();
+            for k in ["storage", "storageClean"] { seed[k] = get_frozen(k); }
+            std::sync::Mutex::new(seed)
+        }).lock().unwrap()
+    }
+
+    pub fn get(&self, key: &str) -> Value {
+        let raw = self.lock()[key].clone();
+        if matches!(key, "storage" | "storageClean") { raw }
+        else { shift(&raw, now_ms() as f64, &home().to_string_lossy()) }
+    }
+
+    pub fn signal(&self, pid: &str, sig: i32) -> ApiResult<()> {
+        let mut d = self.lock();
+        let ports = rows(&mut d["ports"]);
+        let i = index(ports, "pid", &json!(pid))?;
+        if sig == libc::SIGHUP {
+            ports[i]["startedAt"] = json!(T0 as i64);
+        } else {
+            let port = ports.remove(i)["port"].clone();
+            for (source, list) in [("sessions", "sessions"), ("coding", "agents")] {
+                for row in rows(&mut d[source][list]) {
+                    if let Some(a) = row["ports"].as_array_mut() { a.retain(|v| v != &port); }
+                }
+            }
+            clear_alerts(&mut d["home"]["items"], "pid", &json!(pid));
+        }
+        Ok(())
+    }
+
+    pub fn start(&self, path: &str) -> ApiResult<()> {
+        let mut d = self.lock();
+        let ports = rows(&mut d["ports"]);
+        let home = home();
+        let seed = data()["ports"].as_array().unwrap().iter().find(|p| {
+            shift(&p["scriptPath"], 0.0, &home.to_string_lossy()) == path
+                && !ports.iter().any(|r| r["pid"] == p["pid"])
+        }).ok_or_else(|| ApiErr::gone("No stopped demo server at that path"))?;
+        let mut row = seed.clone();
+        row["startedAt"] = json!(T0 as i64);
+        ports.push(row);
+        Ok(())
+    }
+
+    pub fn action(&self, source: &str, name: &str, p: &Value) -> ApiResult {
+        if (source, name) == ("home", "kill") {
+            let pid = crate::util::pid_of(&p["pid"]).ok_or_else(|| ApiErr::bad("Invalid PID"))?;
+            self.signal(&pid.to_string(), libc::SIGTERM)?;
+            return Ok(json!({}));
+        }
+        let mut d = self.lock();
+        let id = &p["id"];
+        match (source, name) {
+            ("sessions", "kill" | "rename") => {
+                let sessions = rows(&mut d["sessions"]["sessions"]);
+                let i = sessions.iter().position(|s| s["mux"] == p["mux"] && &s["id"] == id)
+                    .ok_or_else(missing)?;
+                if name == "kill" { sessions.remove(i); }
+                else {
+                    let new = p.str_of("name").trim();
+                    if new.is_empty() { return Err(ApiErr::bad("Missing session name")); }
+                    sessions[i]["name"] = json!(new);
+                    sessions[i]["id"] = json!(new);
+                    sessions[i]["key"] = json!(format!("{}:{new}", p.str_of("mux")));
+                }
+            }
+            ("coding", "stop") => {
+                remove(&mut d["coding"]["agents"], "pid", &p["pid"])?;
+                clear_alerts(&mut d["home"]["items"], "pid", &p["pid"]);
+            }
+            ("apps", "quit" | "forceQuit" | "kill" | "restart") => {
+                let apps = rows(&mut d["apps"]["apps"]);
+                if let Ok(i) = index(apps, "pid", &p["pid"]) {
+                    if name == "restart" { apps[i]["launchedAt"] = json!(T0 as i64); }
+                    else { apps.remove(i); }
+                } else if name == "kill" {
+                    let app = apps.iter_mut().find(|a| a["processes"].as_array().is_some_and(|v| index(v, "pid", &p["pid"]).is_ok())).ok_or_else(missing)?;
+                    remove(&mut app["processes"], "pid", &p["pid"])?;
+                } else { return Err(missing()); }
+            }
+            ("containers", "start" | "stop" | "restart" | "stack") => {
+                let list = rows(&mut d["containers"]["containers"]);
+                if name == "stack" {
+                    change_stack(list, p.str_of("stack"), p.str_of("op"))?;
+                } else if let Ok(i) = index(list, "id", id) {
+                    container_state(&mut list[i], name);
+                } else if name != "stop" || !rows(&mut d["home"]["items"]).iter().any(|a| &a["subject"]["id"] == id) {
+                    return Err(missing());
+                }
+                clear_alerts(&mut d["home"]["items"], "id", id);
+            }
+            ("containers", "removeContainer") => { remove(&mut d["containers"]["containers"], "id", id)?; }
+            ("containers", "removeImage") => { remove(&mut d["containers"]["images"], "id", id)?; }
+            ("containers", "removeVolume") => { remove(&mut d["containers"]["volumes"], "name", &p["name"])?; }
+            ("containers", "prune") => {
+                let d = &mut d["containers"];
+                let kinds = p["kinds"].as_array().ok_or_else(|| ApiErr::bad("Nothing to clean"))?;
+                let mut reclaimed = 0;
+                for kind in ["containers", "dangling", "images", "volumes", "build"] {
+                    if !kinds.contains(&json!(kind)) { continue; }
+                    let table = if kind == "dangling" { "images" } else { kind };
+                    if kind == "build" {
+                        let cache = &mut d["buildCache"];
+                        reclaimed += cache["reclaimable"].as_u64().unwrap_or(0);
+                        cache["reclaimable"] = json!(0);
+                    } else {
+                        rows(&mut d[table]).retain(|r| {
+                            let unused = match kind {
+                                "containers" => r["state"] == "exited",
+                                "dangling" => r["containers"] == 0 && r["tags"].as_array().is_some_and(Vec::is_empty),
+                                _ => r["containers"] == 0,
+                            };
+                            if unused { reclaimed += r["unique"].as_u64().or(r["size"].as_u64()).unwrap_or(0); }
+                            !unused
+                        });
+                    }
+                    d["reclaimable"][kind] = json!({"count":0,"size":0});
+                }
+                return Ok(json!({ "reclaimed": reclaimed }));
+            }
+            ("machines", "act") => {
+                let machines = rows(&mut d["machines"]["machines"]);
+                let i = index(machines, "id", id)?;
+                let m = &mut machines[i];
+                if m["scope"]["actions"] != true || m["status"] != "online" { return Err(disabled()); }
+                let target = &p["target"];
+                match p.str_of("action") {
+                    "container-start" | "container-stop" | "container-restart" => {
+                        let list = rows(&mut m["snap"]["containers"]);
+                        let i = index(list, "id", target)?;
+                        container_state(&mut list[i], &p.str_of("action")[10..]);
+                        clear_alerts(&mut m["items"], "id", target);
+                    }
+                    "stack-start" | "stack-stop" | "stack-restart" => {
+                        change_stack(rows(&mut m["snap"]["containers"]), p.str_of("target"), &p.str_of("action")[6..])?;
+                    }
+                    "process-stop" | "process-kill" | "process-hup" => {
+                        let pid = json!(crate::util::pid_of(target).ok_or_else(|| ApiErr::bad("Invalid PID"))?);
+                        let list = rows(&mut m["snap"]["processes"]);
+                        let i = index(list, "pid", &pid)?;
+                        if p["action"] == "process-hup" { list[i]["cpu"] = json!(0); }
+                        else {
+                            list.remove(i);
+                            rows(&mut m["agents"]).retain(|a| a["pid"] != pid);
+                            rows(&mut m["snap"]["ports"]).retain(|a| a["pid"] != pid);
+                        }
+                        clear_alerts(&mut m["items"], "pid", &pid);
+                    }
+                    op @ ("docker-prune-images" | "docker-prune-dangling" | "docker-prune-containers" | "docker-prune-build") => {
+                        let kind = match op { "docker-prune-build" => "buildCache", "docker-prune-containers" => "containers", _ => "images" };
+                        if kind == "containers" { rows(&mut m["snap"]["containers"]).retain(|r| r["state"] != "exited"); }
+                        let disk = &mut m["snap"]["dockerDisk"][kind];
+                        let freed = disk["reclaimable"].as_u64().unwrap_or(0);
+                        disk["total"] = json!(disk["total"].as_u64().unwrap_or(0).saturating_sub(freed));
+                        disk["reclaimable"] = json!(0);
+                        return Ok(json!({ "spaceReclaimed": freed }));
+                    }
+                    "agent-update" if target.is_null() || target == "" => {
+                        m["snap"]["version"] = data()["machines"]["latestAgentVersion"].clone();
+                    }
+                    _ => return Err(disabled()),
+                }
+            }
+            ("storage", "run") => {
+                let items = rows(&mut d["storageClean"]);
+                let i = index(items, "id", id)?;
+                if !items[i]["blocked"].is_null() { return Err(ApiErr::bad("Item is in use")); }
+                let item = items.remove(i);
+                let size = item["size"].as_u64().unwrap_or_default();
+                let path = data()["storageClean"].as_array().unwrap().iter().find(|r| &r["id"] == id).and_then(|r| r["path"].as_str());
+                if let Some(path) = path { trim_tree(&mut d["storageTree"], path, size); }
+                let scanned = d["storageTree"]["s"].clone();
+                let s = &mut d["storage"];
+                s["scan"]["scanned"] = scanned;
+                for key in ["found", "clean"] {
+                    if key == "found" || item["pick"] == true { s[key] = json!(s[key].as_u64().unwrap_or(0).saturating_sub(size)); }
+                }
+                s["disk"]["free"] = json!(s["disk"]["free"].as_u64().unwrap_or(0) + size);
+                s["disk"]["data"] = json!(s["disk"]["data"].as_u64().unwrap_or(0).saturating_sub(size));
+                return Ok(json!({ "freed": size, "size": size }));
+            }
+            ("storage", "stopClean") => return Ok(json!({ "active": false })),
+            ("jobs", "bulk") => {
+                let ids = p["ids"].as_array().ok_or_else(|| ApiErr::bad("Nothing selected"))?;
+                let jobs = rows(&mut d["jobs"]["jobs"]);
+                for id in ids { index(jobs, "id", id)?; }
+                match p.str_of("op") {
+                    "delete" => jobs.retain(|j| !ids.contains(&j["id"])),
+                    op @ ("enable" | "disable") => for j in jobs.iter_mut().filter(|j| ids.contains(&j["id"])) {
+                        j["loaded"] = json!(op == "enable");
+                        j["pid"] = Value::Null;
+                    },
+                    _ => return Err(disabled()),
+                }
+                return Ok(json!({ "done": ids.len(), "failed": [] }));
+            }
+            ("jobs", "run" | "toggle" | "delete") => {
+                let jobs = rows(&mut d["jobs"]["jobs"]);
+                let i = index(jobs, "id", id)?;
+                match name {
+                    "delete" => { jobs.remove(i); }
+                    "toggle" => {
+                        jobs[i]["loaded"] = json!(p["enable"].as_bool().ok_or_else(|| ApiErr::bad("Missing enable flag"))?);
+                        jobs[i]["pid"] = Value::Null;
+                    }
+                    _ => {
+                        if jobs[i]["loaded"] != true || !jobs[i]["pid"].is_null() { return Err(ApiErr::bad("Job cannot run")); }
+                        jobs[i]["pid"] = json!(60000 + i);
+                    }
+                }
+            }
+            _ => return Err(disabled()),
+        }
+        Ok(json!({}))
+    }
+}
+
+fn rows(v: &mut Value) -> &mut Vec<Value> { v.as_array_mut().expect("demo fixture list") }
+fn missing() -> ApiErr { ApiErr::gone("Demo row is gone") }
+fn disabled() -> ApiErr { ApiErr::new(403, "Disabled in demo mode") }
+fn index(list: &[Value], key: &str, id: &Value) -> ApiResult<usize> {
+    list.iter().position(|r| !id.is_null() && &r[key] == id).ok_or_else(missing)
+}
+fn remove(v: &mut Value, key: &str, id: &Value) -> ApiResult<()> {
+    let list = rows(v);
+    let i = index(list, key, id)?;
+    list.remove(i);
+    Ok(())
+}
+// Fixture folder names can themselves contain slashes (including /HOME).
+fn trim_tree(node: &mut Value, path: &str, size: u64) -> bool {
+    let Some(kids) = node["kids"].as_array_mut() else { return false };
+    let Some(i) = kids.iter().position(|k| path == k.str_of("n") ||
+        path.strip_prefix(k.str_of("n")).is_some_and(|rest| rest.starts_with('/'))) else { return false };
+    let name = kids[i].str_of("n").to_owned();
+    if path == name { kids.remove(i); }
+    else if !trim_tree(&mut kids[i], &path[name.len() + 1..], size) { return false; }
+    node["s"] = json!(node["s"].as_u64().unwrap_or(0).saturating_sub(size));
+    true
+}
+fn clear_alerts(items: &mut Value, key: &str, id: &Value) {
+    if id.is_null() { return; }
+    rows(items).retain(|a| &a["subject"][key] != id && !a["subjects"].as_array().is_some_and(|v| v.iter().any(|s| &s[key] == id)));
+}
+fn container_state(c: &mut Value, op: &str) {
+    let stop = op == "stop";
+    c["state"] = json!(if stop { "exited" } else { "running" });
+    c["status"] = json!(if stop { "Exited (0) just now" } else { "Up just now" });
+    c["lastUsed"] = json!(T0 as i64);
+    if stop { c["stats"] = Value::Null; }
+}
+fn change_stack(list: &mut Vec<Value>, stack: &str, op: &str) -> ApiResult<()> {
+    if !matches!(op, "start" | "stop" | "restart" | "down") { return Err(disabled()); }
+    if stack.is_empty() || !list.iter().any(|c| c["project"] == stack) { return Err(missing()); }
+    if op == "down" { list.retain(|c| c["project"] != stack); }
+    else { for c in list.iter_mut().filter(|c| c["project"] == stack) { container_state(c, op); } }
+    Ok(())
+}
+
+pub fn read_action(source: &str, name: &str) -> bool {
+    matches!((source, name),
+        ("home", "top" | "usage" | "usageInfo" | "usageClear" | "usageReveal" | "netKeep")
+        | ("jobs", "detail" | "probe" | "which" | "complete" | "dryrun" | "name")
+        | ("machines", "usage" | "portPhone" | "portHealth")
+        | ("storage", "tree" | "clean")
+        | ("k8s", "fetch" | "object" | "namespaces" | "probe"))
+}
 
 #[cfg(test)]
 mod tests {
@@ -73,11 +348,41 @@ mod tests {
         let v = shift(&json!({ "at": T0 - 60_000.0, "size": 2.4e9, "cwd": "/HOME/code/x", "cmd": "cd /HOME/a && ls" }), 1_000_000.0, "/Users/me");
         assert_eq!(v, json!({ "at": 940_000, "size": 2.4e9, "cwd": "/Users/me/code/x", "cmd": "cd /Users/me/a && ls" }));
         assert_eq!(shift(&json!({"start":3999999990_i64,"finishedAt":3999999999_i64,"mem":4000000000_i64}), 100000.0, ""), json!({"start":90,"finishedAt":99,"mem":4000000000_i64}));
-        let (snap, health) = ports();
+        let (snap, health) = ports(get("ports"));
         assert_eq!(snap.ports.len(), 8);
         assert!(snap.ports.iter().all(|p| p["runtimeName"].is_string() && p.get("_health").is_none()));
         assert_eq!(health[&5432], "unreachable");
-        let s = sessions();
+        let s = get("sessions");
         assert!(s["sessions"][0]["lastActive"].as_i64().unwrap() > now_ms() - 60_000);
     }
+}
+
+#[cfg(test)]
+#[test]
+fn pretend_actions_change_only_this_demo_instance() {
+    let d = DemoData::default();
+    let act = |src, op, params| d.action(src, op, &params).unwrap();
+    let container = d.get("containers")["containers"][0]["id"].clone();
+    act("containers", "stop", json!({"id":container}));
+    assert_eq!(d.get("containers")["containers"][0]["state"], "exited");
+    act("containers", "restart", json!({"id":container}));
+    assert_eq!(d.get("containers")["containers"][0]["state"], "running");
+    for (src, op, params, key, list) in [
+        ("sessions", "kill", json!({"id":"docs","mux":"tmux"}), "sessions", "sessions"),
+        ("coding", "stop", json!({"pid":"41200"}), "coding", "agents"),
+        ("apps", "quit", json!({"pid":"1118"}), "apps", "apps"),
+    ] {
+        let before = d.get(key)[list].as_array().unwrap().len();
+        act(src, op, params.clone());
+        assert_eq!(d.get(key)[list].as_array().unwrap().len(), before - 1);
+        assert!(d.action(src, op, &params).is_err());
+    }
+    let p = json!({"id":"build:1"});
+    let size = act("storage", "run", p.clone())["freed"].as_u64().unwrap();
+    assert_eq!(d.get("storage")["scan"]["scanned"].as_u64(), Some(data()["storageTree"]["s"].as_u64().unwrap() - size));
+    assert!(d.action("storage", "run", &p).is_err());
+    assert_eq!(DemoData::default().get("storageClean"), get_frozen("storageClean"));
+    act("jobs", "run", json!({"id":"d1"}));
+    assert!(d.get("jobs")["jobs"][0]["pid"].is_number());
+    assert_eq!(d.action("newSource", "execute", &json!({})).unwrap_err().status, 403);
 }

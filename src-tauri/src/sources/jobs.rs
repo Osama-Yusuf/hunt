@@ -343,7 +343,7 @@ pub fn launchd_jobs(home: &Path, list: &HashMap<String, (Option<i64>, Option<i64
 
 impl Jobs {
     pub async fn scan(&self, c: &Ctx) -> ApiResult<Value> {
-        let jobs = if c.demo { crate::demo::get("jobs")["jobs"].as_array().cloned().unwrap_or_default() } else {
+        let jobs = if c.demo { c.demo_data.get("jobs")["jobs"].as_array().cloned().unwrap_or_default() } else {
             let (list, cron) = tokio::join!(run(LAUNCHCTL, &["list"], T), run(CRONTAB, &["-l"], T));
             let listed = list.code == 0;
             let list = parse_list(&list.stdout);
@@ -418,7 +418,10 @@ impl Jobs {
     async fn detail(&self, c: &Ctx, p: &Value) -> ApiResult<Value> {
         let j = self.job(p)?;
         if j["kind"] != "launchd" { return Ok(json!({})); }
-        if c.demo { return Ok(json!({ "print": format!("{} = {{\n\tstate = not running\n\t(demo: the real launchctl print shows here)\n}}", j["label"].as_str().unwrap_or("")), "stdout": "", "stderr": "" })); }
+        if c.demo {
+            let state = if j["pid"].is_null() { "not running" } else { "running" };
+            return Ok(json!({ "print": format!("{} = {{\n\tstate = {state}\n}}", j["label"].as_str().unwrap_or("")), "stdout": "", "stderr": "" }));
+        }
         let label = j["label"].as_str().unwrap_or("");
         let uid = unsafe { libc::getuid() };
         let mut out = run(LAUNCHCTL, &["print", &if j["scope"] == "daemon" { format!("system/{label}") } else { format!("gui/{uid}/{label}") }], T).await;

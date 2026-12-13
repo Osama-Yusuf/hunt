@@ -169,7 +169,7 @@ impl Storage {
     pub(super) async fn tree(&self, c: &Ctx) -> Option<Arc<Tree>> {
         self.used.store(now_ms(), Ordering::Relaxed);
         if let Some(t) = self.st.lock().unwrap().tree.clone() { return Some(t); }
-        if c.demo { return Some(demo_tree()); }
+        if c.demo { return Some(demo_tree(c.demo_data.get("storageTree"))); }
         if self.st.lock().unwrap().at == 0 { return None; }
         static LOADING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
         let _one = LOADING.lock().await;
@@ -211,35 +211,31 @@ impl Storage {
 
 /// The demo map as a real Tree, so view() answers it like a scan. A name with slashes
 /// ("/HOME", shifted to your home) is a chain of folders.
-pub(super) fn demo_tree() -> Arc<Tree> {
-    static T: std::sync::OnceLock<Arc<Tree>> = std::sync::OnceLock::new();
-    T.get_or_init(|| {
-        fn add(nodes: &mut Vec<crate::walk::Node>, mut parent: u32, v: &Value) {
-            let size = v["s"].as_u64().unwrap_or(0);
-            if v["d"] != 1 { nodes[parent as usize].big.push((v.str_of("n").into(), size)); return; }
-            let files = v["f"].as_u64().unwrap_or(0);
-            let names: Vec<&str> = v.str_of("n").split('/').filter(|s| !s.is_empty()).collect();
-            for (j, name) in names.iter().enumerate() {
-                let last = j + 1 == names.len();
-                // a folder on the way to your home holds just it: its sizes, never its folding;
-                // one already there (a sibling of that name) takes it in
-                if let Some(&k) = nodes[parent as usize].kids.iter().find(|&&k| &*nodes[k as usize].name == *name).filter(|_| !last) {
-                    nodes[k as usize].size += size; nodes[k as usize].files += files;
-                    parent = k;
-                    continue;
-                }
-                let i = nodes.len() as u32;
-                nodes.push(crate::walk::Node { name: (*name).into(), parent, size, files, folded: last && v["fold"] == 1, ..Default::default() });
-                nodes[parent as usize].kids.push(i);
-                parent = i;
+pub(super) fn demo_tree(v: Value) -> Arc<Tree> {
+    fn add(nodes: &mut Vec<crate::walk::Node>, mut parent: u32, v: &Value) {
+        let size = v["s"].as_u64().unwrap_or(0);
+        if v["d"] != 1 { nodes[parent as usize].big.push((v.str_of("n").into(), size)); return; }
+        let files = v["f"].as_u64().unwrap_or(0);
+        let names: Vec<&str> = v.str_of("n").split('/').filter(|s| !s.is_empty()).collect();
+        for (j, name) in names.iter().enumerate() {
+            let last = j + 1 == names.len();
+            // a folder on the way to your home holds just it: its sizes, never its folding;
+            // one already there (a sibling of that name) takes it in
+            if let Some(&k) = nodes[parent as usize].kids.iter().find(|&&k| &*nodes[k as usize].name == *name).filter(|_| !last) {
+                nodes[k as usize].size += size; nodes[k as usize].files += files;
+                parent = k;
+                continue;
             }
-            for k in v["kids"].as_array().into_iter().flatten() { add(nodes, parent, k); }
+            let i = nodes.len() as u32;
+            nodes.push(crate::walk::Node { name: (*name).into(), parent, size, files, folded: last && v["fold"] == 1, ..Default::default() });
+            nodes[parent as usize].kids.push(i);
+            parent = i;
         }
-        let v = crate::demo::get("storageTree");
-        let mut nodes = vec![crate::walk::Node { size: v["s"].as_u64().unwrap_or(0), files: v["f"].as_u64().unwrap_or(0), ..Default::default() }];
-        for k in v["kids"].as_array().into_iter().flatten() { add(&mut nodes, 0, k); }
-        Arc::new(Tree { nodes, show: String::new(), denied: None })
-    }).clone()
+        for k in v["kids"].as_array().into_iter().flatten() { add(nodes, parent, k); }
+    }
+    let mut nodes = vec![crate::walk::Node { size: v["s"].as_u64().unwrap_or(0), files: v["f"].as_u64().unwrap_or(0), ..Default::default() }];
+    for k in v["kids"].as_array().into_iter().flatten() { add(&mut nodes, 0, k); }
+    Arc::new(Tree { nodes, show: String::new(), denied: None })
 }
 
 /// A folder and `depth` levels under it, biggest first, the long tail as one "smaller items"

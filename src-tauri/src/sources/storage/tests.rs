@@ -24,7 +24,7 @@ fn demo_refuses_side_effects() {
 
 #[test]
 fn demo_storage_adds_up() {
-    let t = demo_tree();
+    let t = demo_tree(crate::demo::get("storageTree"));
     let home = crate::util::home().to_string_lossy().into_owned();
     // every folder holds at least what's listed under it
     for n in &t.nodes {
