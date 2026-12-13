@@ -2,14 +2,13 @@
 import {copyFile, mkdtemp, rename, rm, writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {setTimeout as sleep} from 'node:timers/promises';
+import { showBuild } from './storage.mjs';
 
 const ready = {
   home: '#homeView .hcard', servers: '#tableBody .port-link', sessions: '#sessionsView tr[data-key]',
   containers: '#containersView tr[data-key]', apps: '#appsView .app-twisty', coding: '#codingView tr[data-key]',
   machines: '#machinesView .mcard', storage: '#stList .st-row, #storageView .st-row[data-path]', jobs: '#jobsView tr[data-key]',
 };
-
-const build = '.st-item:has([data-pick="build:2"])';
 
 export async function gallery({cdp, js, png, root, tmp, signal}) {
   const names = [];
@@ -75,9 +74,7 @@ export async function gallery({cdp, js, png, root, tmp, signal}) {
   await still('k8s-error');
   await tab('storage');
   await still('storage');
-  await click('[data-act="pane"][data-v="clean"]');
-  await click('[data-act="group"][data-v="builds"]');
-  await visible(build);
+  await showBuild(js, visible, click);
   await still('storage-clean');
 
   await js("document.documentElement.classList.remove('app'); document.querySelector('#galleryStyle').remove()");

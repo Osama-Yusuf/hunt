@@ -7,6 +7,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { EPOCH, fixedSeed, freezeDemo } from './demo.mjs';
 import { gallery } from './gallery.mjs';
 import { runCapture } from './session.mjs';
+import { build, showBuild } from './storage.mjs';
 
 const size = { width: 1280, height: 800, deviceScaleFactor: 2 };
 const field = '#searchInput';
@@ -19,8 +20,7 @@ const cpu = '#homeView .hcard:has([data-key="41388:"])';
 const stop = cpu + ' .danger';
 const memory = '#homeView .hcard:has([data-key="41530:"])';
 const waiting = '#homeView .hcard.sev-needs-you';
-const build = '.st-item:has([data-pick="build:2"])';
-const machine = '.mcard.online[onclick*="b2c3d4e5f6a1"]';
+const machine = '#machinesView .mcard.online[onclick*="b2c3d4e5f6a1"]';
 const el = selector => 'document.querySelector(' + JSON.stringify(selector) + ')';
 
 // Chrome needs its compositor running to paint screenshots and xterm. Sample
@@ -252,12 +252,12 @@ async function capture(run) {
     await detail('memory', memory, ['Memory leak','storybook'], memory + ' .hspark');
     await detail('waiting', waiting, ['Jump to it','payments','feat/payments'], waiting + ' .hbtn.primary');
     await activate('#tabs [data-tab="storage"]');
-    await activate('[data-act="pane"][data-v="clean"]');
-    if (!await js(el(build) + '?.getBoundingClientRect().height > 0'))
-      await activate('[data-act="group"][data-v="builds"]');
-    await detail('storage', build, ['mobile-api/target','17.8 GB','cargo build'], build + ' input', 28);
+    await showBuild(js, visible, activate);
+    await detail('storage', build, ['mobile-api/target','17.8 GB','Comes back with cargo build'], build + ' input', 28);
     await activate('#tabs [data-tab="machines"]');
-    await detail('machine', machine, ['Home NAS','Online','CPU','Memory'], machine + ' .mring');
+    const cpuRing = machine + ' .mring[title^="CPU "]';
+    await visible(cpuRing);
+    await detail('machine', machine, ['Home NAS','Online','CPU','Memory'], cpuRing);
 
     await copyFile(join(root, 'assets/icon.svg'), join(take, 'icon.svg'));
     const manifestFile = join(take, 'manifest.json');
