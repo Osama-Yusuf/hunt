@@ -3,13 +3,13 @@ import {AbsoluteFill, Img, OffthreadVideo, Series, staticFile, useCurrentFrame} 
 import {loadFont} from '@remotion/google-fonts/Inter';
 import icon from '../../../../assets/icon.svg';
 import {full} from './camera.mjs';
-import {framing, rise} from './motion.mjs';
+import {rise} from './motion.mjs';
 import {endFrames, fps, shots, sourceFrame} from './edit.mjs';
 
 const {fontFamily} = loadFont('normal', {weights: ['500', '600'], subsets: ['latin']});
 function Shot({shot, cue}) {
   const frame = useCurrentFrame();
-  const camera = framing(shot.name, cue.box, frame);
+  const camera = full; // whole window, no camera moves
   const sourceIn = Math.max(0, Math.round((cue.t + shot.offset) * fps));
   // Apply the integrated speed ramp as a source trim; every render worker
   // can seek directly to the same input frame, regardless of render order.
