@@ -1,5 +1,5 @@
 //! The page's API on 127.0.0.1:4003: the same routes and messages the Node server had, so the
-//! page is unchanged. Only this Mac and only DevDock's own page: the Host check stops DNS
+//! page is unchanged. Only this Mac and only Hunt's own page: the Host check stops DNS
 //! rebinding, the Origin check stops other websites (a form POST or a WebSocket needs no CORS),
 //! and the key (auth.rs) stops other processes on this Mac.
 
@@ -42,7 +42,7 @@ async fn guard(req: Request, next: Next) -> Response {
     if !crate::auth::allows(req.uri().path(), req.headers()) {
         // a page goes to the lock screen, whose button gets the key again; the API just says no
         let page = matches!(req.uri().path(), "/" | "/history") && !req.headers().contains_key(header::UPGRADE);
-        return if page { Redirect::to("/lock").into_response() } else { (StatusCode::UNAUTHORIZED, "DevDock is locked").into_response() };
+        return if page { Redirect::to("/lock").into_response() } else { (StatusCode::UNAUTHORIZED, "Hunt is locked").into_response() };
     }
     // demo pids are made up and may match real processes: never act on them
     let p = req.uri().path();
@@ -346,7 +346,7 @@ async fn source_action(Path((id, action)): Path<(String, String)>, b: Bytes) -> 
     }
 }
 
-/// The command a source would run inside DevDock, in a new Terminal window instead
+/// The command a source would run inside Hunt, in a new Terminal window instead
 async fn open_in_terminal(Path(id): Path<String>, b: Bytes) -> R {
     let c = ctx();
     let spec = c.sources.terminal(c, &id, &body(&b)).await?.ok_or_else(|| ApiErr::gone("Nothing to open"))?;
@@ -512,7 +512,7 @@ async fn runtimes() -> Json<Value> {
     Json(Value::Object(m))
 }
 
-// ── the page's WebSocket: pushes, and terminals inside DevDock ───────
+// ── the page's WebSocket: pushes, and terminals inside Hunt ───────
 async fn socket(ws: WebSocket) {
     use futures_util::{SinkExt, StreamExt};
     let c = ctx();

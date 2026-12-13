@@ -87,13 +87,13 @@
   }
 
 
-  // Full Disk Access: macOS only applies a grant after DevDock restarts, and an ad-hoc signed build
+  // Full Disk Access: macOS only applies a grant after Hunt restarts, and an ad-hoc signed build
   // loses it on every reinstall, so once you've been to Settings this says how to finish
   function fdaNote() {
     let asked = false; try { asked = !!localStorage.getItem('devdock:storage-fda'); } catch {}
     return asked
-      ? `<div class="un-note">${I.lock}<span>Turned on Full Disk Access already? macOS applies it once DevDock restarts. Still off after that: remove DevDock from the list in Settings and add it again.</span><button class="linkish" data-act="fda">Open Settings</button><button class="hbtn un-relaunch" data-un="relaunch">Restart DevDock</button></div>`
-      : `<div class="un-note">${I.lock}<span>Sandboxed apps keep most of their data in Containers, which macOS hides from DevDock. Give it Full Disk Access to include those.</span><button class="linkish" data-act="fda">Open Settings</button></div>`;
+      ? `<div class="un-note">${I.lock}<span>Turned on Full Disk Access already? macOS applies it once Hunt restarts. Still off after that: remove Hunt from the list in Settings and add it again.</span><button class="linkish" data-act="fda">Open Settings</button><button class="hbtn un-relaunch" data-un="relaunch">Restart Hunt</button></div>`
+      : `<div class="un-note">${I.lock}<span>Sandboxed apps keep most of their data in Containers, which macOS hides from Hunt. Give it Full Disk Access to include those.</span><button class="linkish" data-act="fda">Open Settings</button></div>`;
   }
   async function fdaCheck() {
     if (!list) return;
@@ -126,7 +126,7 @@
           <ul><li class="un-lock"><span class="un-lk" title="Always included">${I.lock}</span><span class="un-lp"><span class="st-plan-p" title="${esc(a.path)}">${esc(tilde(a.path))}</span></span><b>${fmtBytes(a.size)}</b></li></ul></div>`}
         ${['cache', 'settings', 'data'].map(k => { const l = a.left.filter(x => x.sure && x.kind === k); return l.length ? `<div class="un-k-${k}"><div class="st-plan-h">${k === 'data' ? I.lock : I.trash}<b>${KIND[k][0]}</b><span>${KIND[k][1]}</span><em></em></div>${k === 'data' ? '<p class="un-warn">Not picked. Only include it if you are sure: ask Claude to look inside first.</p>' : ''}<ul>${l.map(li).join('')}</ul></div>` : ''; }).join('')}
         ${maybe.length ? `<div><div class="st-plan-h">${I.trash}<b>Might be its</b><span>Not picked: each says why it might be, check before you include it</span><em></em></div><ul>${maybe.map(li).join('')}</ul></div>` : ''}
-        ${a.left.length ? '' : '<p class="st-fine">It left nothing in your Library that DevDock can tie to it.</p>'}
+        ${a.left.length ? '' : '<p class="st-fine">It left nothing in your Library that Hunt can tie to it.</p>'}
       </div>
       <p class="st-fine">${only ? `${esc(a.name)} stays installed and starts fresh: settings and sign-ins it kept here are gone. ` : ''}Everything goes to the Trash: Put Back undoes it, and the space comes back when you empty it. Only what's listed and picked is touched.</p>
       <div class="st-review-btns">${askBtn()}<button class="hbtn" id="unCancel">Cancel</button><button class="${only ? 'st-go' : 'un-danger'}" id="unGo">${only ? 'Clean' : 'Uninstall'}</button></div>
@@ -202,7 +202,7 @@
     btn.onclick = async () => {
       const r = reviewer(), rows = apps().flatMap(a => a.left.filter(picked).map(l => ({ a, l }))).sort((x, y) => y.l.size - x.l.size);
       const top = rows.slice(0, 40), keeps = how !== 'uninstall'; // the agent takes 40 items
-      const request = `DevDock is about to move ${keeps ? 'leftovers apps keep in ~/Library' : `${apps()[0].name} and what it keeps in ~/Library`} to the Trash${keeps ? ' (the apps stay installed)' : ''}${rows.length > top.length ? `; the ${top.length} biggest of ${rows.length} are below` : ''}. Check each and tell me if any isn't safe to lose: settings, licenses, sign-ins, projects or local data that isn't synced or backed up anywhere, or something another app still uses. Say plainly which are fine.`;
+      const request = `Hunt is about to move ${keeps ? 'leftovers apps keep in ~/Library' : `${apps()[0].name} and what it keeps in ~/Library`} to the Trash${keeps ? ' (the apps stay installed)' : ''}${rows.length > top.length ? `; the ${top.length} biggest of ${rows.length} are below` : ''}. Check each and tell me if any isn't safe to lose: settings, licenses, sign-ins, projects or local data that isn't synced or backed up anywhere, or something another app still uses. Say plainly which are fine.`;
       btn.disabled = true;
       const res = await sourceAction('agents', 'start', { agent: r.id, request, readOnly: true, cwd: '',
         items: top.map(({ a, l }) => ({ kind: 'folder', name: `${a.name}: ${tilde(l.path)}`, facts: { path: l.path, size: fmtBytes(l.size), app: a.name, bundleId: a.bid, why: l.sure ? 'named after its bundle id' : l.why } })) });

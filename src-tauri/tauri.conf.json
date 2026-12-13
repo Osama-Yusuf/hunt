@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "DevDock",
+  "productName": "Hunt",
   "mainBinaryName": "DevDock",
   "version": "../package.json",
   "identifier": "com.devdock.desktop",

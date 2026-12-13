@@ -2,7 +2,7 @@
 //!
 //! Each run is a tmux session "devdock-agent-<id>" running `<DevDock> run-agent <dir>`
 //! (src/runner), which writes milestones to <tmp>/devdock-agents/<id>/events.jsonl. This source
-//! lists the runs from those files, so a run survives DevDock restarting, and anyone can attach
+//! lists the runs from those files, so a run survives Hunt restarting, and anyone can attach
 //! to watch it. Off until enabled in Settings; never in demo mode.
 use crate::runner::adapters::{agent, jstr, take16, last16, truthy, AGENTS};
 use crate::sources::TermSpec;
@@ -18,9 +18,9 @@ const PREFIX: &str = "devdock-agent-";
 const KEEP: usize = 20; // runs kept on disk
 const SNAPSHOT_CHARS: usize = 2500; // per item, so a big selection still fits a prompt
 
-// DevDock draws the answer as a verdict, findings and next steps (runner/adapters.rs
+// Hunt draws the answer as a verdict, findings and next steps (runner/adapters.rs
 // parse_reply reads it back). Anything off-shape falls back to the prose as markdown.
-pub const REPLY_FORMAT: &str = r#"Reply format: DevDock renders your final message as cards, not text. End it with exactly one fenced ```json block and nothing after it:
+pub const REPLY_FORMAT: &str = r#"Reply format: Hunt renders your final message as cards, not text. End it with exactly one fenced ```json block and nothing after it:
 {
   "status": "ok" | "warning" | "problem" | "info",
   "summary": "the answer in one sentence",
@@ -177,7 +177,7 @@ impl Agents {
         Ok(json!({ "enabled": true, "agents": agents, "runs": runs }))
     }
 
-    /// What DevDock already knows about each item, so the agent starts with facts instead of
+    /// What Hunt already knows about each item, so the agent starts with facts instead of
     /// spending turns finding them (and a read-only codex, which can't reach Docker, still sees).
     async fn snapshot(c: &Ctx, it: &Value) -> String {
         let (kind, r) = (it.str_of("kind"), it.str_of("ref"));
@@ -205,7 +205,7 @@ impl Agents {
             items.iter().any(|i| i.str_of("mux") == "tmux").then(|| "tmux: read a session's screen with `tmux capture-pane -p -J -S -200 -t =<name>:`.".to_string()),
             read_only.then(|| "This is a read-only run: inspect only. Do not stop, start, restart, delete, edit or install anything. If something needs changing, give the exact commands instead.".to_string()),
         ].into_iter().flatten().map(|n| format!("- {n}")).collect();
-        format!("{request}\n\n<devdock_context>\nSelected in DevDock, a local dev dashboard on this Mac ({} item{}):\n\n{}\n</devdock_context>\n\nNotes:\n{}\n\n{REPLY_FORMAT}",
+        format!("{request}\n\n<devdock_context>\nSelected in Hunt, a local dev dashboard on this Mac ({} item{}):\n\n{}\n</devdock_context>\n\nNotes:\n{}\n\n{REPLY_FORMAT}",
             items.len(), if items.len() > 1 { "s" } else { "" }, blocks.join("\n\n"), notes.join("\n"))
     }
 
@@ -227,7 +227,7 @@ impl Agents {
     }
 
     /// The run's tmux session runs this app as the runner; PATH lets the agent find node, git,
-    /// docker... even when DevDock was opened from Finder.
+    /// docker... even when Hunt was opened from Finder.
     async fn launch(&self, id: &str, bin: &str, cwd: &str) -> ApiResult<()> {
         let tmux = find_bin("tmux").ok_or_else(|| bad("Agents run in tmux, and tmux isn't installed"))?;
         let mut path: Vec<String> = vec![];
@@ -337,7 +337,7 @@ impl Agents {
         }
     }
 
-    /// A next step's command, run in DevDock's terminal from the run's folder. Only commands
+    /// A next step's command, run in Hunt's terminal from the run's folder. Only commands
     /// the agent actually suggested in this run; the terminal stays open until a key.
     pub fn terminal(&self, _c: &Ctx, p: &Value) -> Option<TermSpec> {
         let (id, cmd) = (p["id"].as_str()?, p["cmd"].as_str()?);

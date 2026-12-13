@@ -134,7 +134,7 @@ async fn show_rex(s: &Raw, block: Option<&str>, bin: Option<&str>, execute: impl
     // the one just selected, if session.select worked.
     let script = format!("tell application id \"{REX_APP}\" to show (first session whose id ends with (\"/\" & item 1 of argv))");
     let shown = execute("/usr/bin/osascript", &["-e", "on run argv", "-e", &script, "-e", "end run", id], secs(10)).await.code == 0;
-    // Rex raising itself from an Apple event loses to DevDock under macOS cooperative
+    // Rex raising itself from an Apple event loses to Hunt under macOS cooperative
     // activation and lands second in the window order, so activate it from here every time.
     match activate_rex(execute).await {
         Err(e) if tab == RexTab::Selected || shown => eprintln!("rex jump: session on screen, activation failed: {e:?}"),
@@ -310,7 +310,7 @@ async fn show_client(c: &Ctx, pid: i32, name: &str, tty: Option<&str>) -> ApiRes
             || basename(&p.comm) == "tmux: server" { return Ok(false); }
         if let Some(host) = app_from_path(&p.comm) {
             if matches!(host, "Rex" | "Rex Server") { rex_host = true; break; }
-            if host.eq_ignore_ascii_case("DevDock") { return Ok(false); }
+            if host.eq_ignore_ascii_case("Hunt") || host.eq_ignore_ascii_case("DevDock") { return Ok(false); }
             let cwd = procs::cwd(pid);
             app(host, cwd.as_deref().and_then(|p| p.to_str()), name, tty).await?;
             return Ok(true);

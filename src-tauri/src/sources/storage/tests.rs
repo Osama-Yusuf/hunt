@@ -237,7 +237,7 @@ fn only_plain_paths_inside_home_and_never_the_folders_macos_needs() {
     std::os::unix::fs::symlink(t.join("real"), t.join("link")).unwrap();
     assert!(safe(&t.join("real/inner").to_string_lossy(), &data).is_ok());
     assert!(safe(&t.join("link/inner").to_string_lossy(), &data).is_err(), "a symlinked folder on the way is refused");
-    assert!(safe(&t.join("real").to_string_lossy(), &t).is_err(), "DevDock's own data is refused");
+    assert!(safe(&t.join("real").to_string_lossy(), &t).is_err(), "Hunt's own data is refused");
     fs::remove_dir_all(&t).unwrap();
 }
 

@@ -101,7 +101,7 @@ fn real_run(file: &str, args: &[&str], stdin: Option<&str>) -> Out {
     Out { code, stdout: o.join().unwrap_or_default(), stderr: if late { format!("timed out after 10s {stderr}").trim().into() } else { stderr } }
 }
 
-/// Prefix DevDock puts on a cron line it disables, so the row stays listed and can come back
+/// Prefix Hunt puts on a cron line it disables, so the row stays listed and can come back
 const OFF: &str = "#devdock-off# ";
 const LAUNCHCTL: &str = "/bin/launchctl";
 const CRONTAB: &str = "/usr/bin/crontab";
@@ -148,7 +148,7 @@ pub fn launchd_job(d: &Value, path: &str, scope: &str, list: &HashMap<String, (O
 }
 
 /// `crontab -l`: one row per job line; comments, blanks and VAR=value lines are skipped.
-/// A line DevDock disabled (`OFF` prefix) is listed as not loaded
+/// A line Hunt disabled (`OFF` prefix) is listed as not loaded
 pub fn parse_crontab(text: &str) -> Vec<Value> {
     text.lines().enumerate().filter_map(|(i, l)| cron_row(i, l)).collect()
 }
@@ -179,9 +179,9 @@ fn cron_row(i: usize, l: &str) -> Option<Value> {
 
 /// A user LaunchAgent an app installed (helpers, updaters), not one of your own: it runs from
 /// under ~/Library (not LaunchAgents), /Library/Application Support or inside an .app, or its label
-/// is an installed app's bundle ID or one under it (`<id>.helper`). A shell `-c` job (what DevDock writes) never is
+/// is an installed app's bundle ID or one under it (`<id>.helper`). A shell `-c` job (what Hunt writes) never is
 pub fn is_app(d: &Value, home: &Path, ids: &HashSet<String>) -> bool {
-    // only the exact forms DevDock writes are surely yours; any other wrapper still gets the label check
+    // only the exact forms Hunt writes are surely yours; any other wrapper still gets the label check
     if d["Program"].is_null() && d["ProgramArguments"].as_array().and_then(|a| sh_cmd(a)).is_some() { return false; }
     let (prog, shell) = runs(d);
     let (prog, lib) = (expand(home, &prog), home.join("Library"));
@@ -227,7 +227,7 @@ fn cap(s: &str) -> String { let mut c = s.chars(); c.next().map(|f| f.to_upperca
 pub fn derive_name(label: &str, exe: &str, home: &Path, user: bool, app: bool, shell: bool) -> Result<(String, String), (String, String)> {
     let (words, vendor) = label_words(label);
     let vendor = vendor.unwrap_or_default();
-    if label.starts_with("dev.devdock.") { return Ok((label_name(label), "DevDock".into())); }
+    if label.starts_with("dev.devdock.") { return Ok((label_name(label), "Hunt".into())); }
     if label.starts_with("homebrew.mxcl.") { return Ok((label_name(label), "Homebrew".into())); }
     // a shell job in your LaunchAgents is yours, whatever it calls
     let mine = user && !app;
@@ -261,7 +261,7 @@ pub fn derive_name(label: &str, exe: &str, home: &Path, user: bool, app: bool, s
     if real.is_absolute() && real.exists() { Err((words, vendor)) } else { Ok((words, vendor)) }
 }
 
-/// What a plist runs, and whether it's a shell job (sh/zsh/bash -c or a script, DevDock's perl timeout
+/// What a plist runs, and whether it's a shell job (sh/zsh/bash -c or a script, Hunt's perl timeout
 /// wrapper included): then the program is the script or the command's first word
 pub fn runs(d: &Value) -> (String, bool) {
     let a = d["ProgramArguments"].as_array().cloned().unwrap_or_default();
@@ -439,7 +439,7 @@ fn io(e: std::io::Error) -> ApiErr { ApiErr::new(500, e.to_string()) }
 
 pub fn valid_label(l: &str) -> bool { !l.is_empty() && l.chars().all(|c| c.is_ascii_alphanumeric() || "._-".contains(c)) }
 
-/// A crontab line enabled (DevDock's OFF prefix removed) or disabled (prefixed); already so stays as is
+/// A crontab line enabled (Hunt's OFF prefix removed) or disabled (prefixed); already so stays as is
 fn cron_toggle_line(l: &str, on: bool) -> String {
     match l.trim_start().strip_prefix(OFF) {
         Some(rest) if on => rest.to_string(),
@@ -515,7 +515,7 @@ const NEVER: [&str; 9] = ["Documents", "Desktop", "Pictures", "Movies", "Music",
 /// folder strictly inside home that isn't in Documents, Desktop, Pictures, Movies, Music, ~/.ssh, ~/.gnupg,
 /// anything iCloud or CloudStorage, a .photoslibrary bundle, or ~/Library beyond Caches, Logs and DerivedData
 pub fn clean_dir(home: &Path, dir: &str) -> ApiResult<PathBuf> {
-    let refuse = |why: &str| ApiErr::new(403, format!("DevDock won't schedule a clean of that folder: {why}"));
+    let refuse = |why: &str| ApiErr::new(403, format!("Hunt won't schedule a clean of that folder: {why}"));
     if dir.contains(['\n', '\r']) { return Err(refuse("one line only")); }
     let dir = dir.trim();
     if dir.is_empty() { return Err(refuse("pick a folder")); }
@@ -577,7 +577,7 @@ impl Jobs {
     /// The one gate for a plist path: only a user job, only a file directly in <home>/Library/LaunchAgents
     /// once symlinks and `..` are resolved. Returns the resolved path
     fn guard(&self, scope: &str, path: &Path) -> ApiResult<PathBuf> {
-        let refuse = || ApiErr::new(403, "DevDock only changes your own LaunchAgents");
+        let refuse = || ApiErr::new(403, "Hunt only changes your own LaunchAgents");
         if scope != "user" { return Err(refuse()); }
         let root = self.home.join("Library/LaunchAgents").canonicalize().map_err(|_| refuse())?;
         let name = path.file_name().filter(|n| n.to_str().is_some_and(|n| n.ends_with(".plist"))).ok_or_else(refuse)?;
@@ -636,11 +636,11 @@ impl Jobs {
 
     fn unload(&self, label: &str) -> ApiResult<()> { self.call(LAUNCHCTL, &["bootout", &format!("{}/{label}", domain())], None).map(|_| ()) }
 
-    /// A launchd row DevDock may change: (label, plist path)
+    /// A launchd row Hunt may change: (label, plist path)
     fn user_job(&self, j: &Value) -> ApiResult<(String, PathBuf)> {
         let label = j["label"].as_str().unwrap_or("");
-        if j["kind"] != "launchd" || j["scope"] != "user" { return Err(ApiErr::new(403, "DevDock only changes your own LaunchAgents")); }
-        if !valid_label(label) { return Err(ApiErr::bad("That label has characters DevDock won't pass to launchctl")); }
+        if j["kind"] != "launchd" || j["scope"] != "user" { return Err(ApiErr::new(403, "Hunt only changes your own LaunchAgents")); }
+        if !valid_label(label) { return Err(ApiErr::bad("That label has characters Hunt won't pass to launchctl")); }
         // the file guard runs where a file is written (create, save, delete), not here
         Ok((label.to_string(), PathBuf::from(j["path"].as_str().unwrap_or(""))))
     }
@@ -715,8 +715,8 @@ impl Jobs {
         let cur = std::fs::read(&path).map_err(io)?;
         let conv = (self.runner)(PLUTIL, &["-convert", "json", "-o", "-", &path.to_string_lossy()], None);
         let mut d: serde_json::Map<String, Value> = serde_json::from_str(&conv.stdout).ok().filter(|_| conv.code == 0)
-            .ok_or_else(|| ApiErr::bad("This plist holds dates or data DevDock can't edit"))?;
-        // only a DevDock-made /bin/sh -c job takes a new command; any other argv stays as it is
+            .ok_or_else(|| ApiErr::bad("This plist holds dates or data Hunt can't edit"))?;
+        // only a Hunt-made /bin/sh -c job takes a new command; any other argv stays as it is
         let timeout = p["advanced"]["timeout"].as_u64();
         if !p["command"].is_null() || timeout.is_some() {
             let sh = if d.contains_key("Program") { None } else { d.get("ProgramArguments").and_then(|a| a.as_array()).and_then(|a| sh_cmd(a)) };
@@ -892,7 +892,7 @@ impl Jobs {
         json!({ "items": items })
     }
 
-    /// Clean template: the command DevDock builds from {cleaners: [ids], dir, days}. Only known cleaners,
+    /// Clean template: the command Hunt builds from {cleaners: [ids], dir, days}. Only known cleaners,
     /// tool paths quoted, the folder through `clean_dir`'s guard; several run as one failure-tolerant sequence
     fn clean_cmd(&self, p: &Value) -> ApiResult<Option<String>> {
         let c = &p["clean"];
@@ -1048,7 +1048,7 @@ const XCODE_CLEAN: &str = r#"d="$HOME/Library/Developer/Xcode/DerivedData"; [ ! 
 pub fn clean_seq(cmds: &[String]) -> String {
     if cmds.len() == 1 { return cmds[0].clone(); }
     let steps: String = cmds.iter().map(|c| format!("( {c} ) || f=$((f+1)); ")).collect();
-    format!("f=0; {steps}echo \"devdock: $(({n}-f)) of {n} cleaners ok\"; [ $f -eq 0 ]", n = cmds.len())
+    format!("f=0; {steps}echo \"Hunt: $(({n}-f)) of {n} cleaners ok\"; [ $f -eq 0 ]", n = cmds.len())
 }
 
 /// The dry run's walk: the first pass of `find_cmd`, printing instead of removing. `age` is find's -ctime value
@@ -1093,7 +1093,7 @@ mod tests {
         assert_eq!(d("com.x.watchman", "/usr/local/Cellar/watchman/1.0/bin/watchman"), ok("watchman", "Homebrew"));
         // a Homebrew interpreter running a script keeps the label's name
         assert_eq!(d("com.acme.report", "/usr/local/Cellar/node/22/bin/node"), ok("Acme report", "You"));
-        assert_eq!(d("dev.devdock.clean-caches", "/bin/sh"), ok("Clean caches", "DevDock"));
+        assert_eq!(d("dev.devdock.clean-caches", "/bin/sh"), ok("Clean caches", "Hunt"));
         assert_eq!(derive_name("com.acme.backup", "/usr/bin/rsync", h, true, false, true), ok("Acme backup", "You"));
         assert_eq!(derive_name("com.acme.backup", "/usr/bin/rsync", h, false, false, true), ok("Acme backup", "Acme"));
         assert_eq!(d("com.acme.report", "/usr/bin/python3"), ok("Acme report", "You"));
@@ -1395,7 +1395,7 @@ mod tests {
         *j.last.lock().unwrap() = rows.clone();
         j.toggle(&data, &json!({ "id": rows[0]["id"], "enable": false })).unwrap();
         assert_eq!(*cron.lock().unwrap(), format!("{OFF}0 1 * * * /bin/a\n0 1 * * * /bin/a\n0 2 * * * /bin/b\n"), "the twin line stays byte for byte");
-        *cron.lock().unwrap() = "0 2 * * * /bin/b\n".into(); // changed behind DevDock's back
+        *cron.lock().unwrap() = "0 2 * * * /bin/b\n".into(); // changed behind Hunt's back
         assert!(j.bulk(&data, &json!({ "op": "delete", "ids": [rows[0]["id"], rows[2]["id"]] })).is_err());
         assert_eq!(*cron.lock().unwrap(), "0 2 * * * /bin/b\n", "nothing written");
         std::fs::remove_dir_all(data.parent().unwrap()).unwrap();
@@ -1448,7 +1448,7 @@ mod tests {
         assert!(j.clean_cmd(&json!({ "clean": { "cleaners": ["npm"], "dir": "~", "days": 3 } })).is_err());
         // the sequence itself, through a real sh with harmless steps: the failure is counted, the rest still run
         let o = real_run("/bin/sh", &["-c", &clean_seq(&["echo a".into(), "false".into(), "echo b".into()])], None);
-        assert_eq!((o.code, o.stdout.as_str()), (1, "a\nb\ndevdock: 2 of 3 cleaners ok\n"));
+        assert_eq!((o.code, o.stdout.as_str()), (1, "a\nb\nHunt: 2 of 3 cleaners ok\n"));
         // Run once now: a minute per cleaner by default, capped at 300s; a set timeout wins
         let secs = |c: Value, t: u64| j.try_script(&json!({ "clean": c, "advanced": { "timeout": t } })).unwrap().1;
         assert_eq!(secs(json!({ "cleaners": ["npm", "xcode"], "dir": "~/Downloads", "days": 3 }), 0), 180);
@@ -1574,7 +1574,7 @@ mod tests {
 
         let r = j.try_run(&job).unwrap();
         assert_eq!(r["code"], 0, "{r}");
-        assert!(r["stdout"].as_str().unwrap().contains("devdock: 9 of 9 cleaners ok"), "{r}");
+        assert!(r["stdout"].as_str().unwrap().contains("Hunt: 9 of 9 cleaners ok"), "{r}");
         let mut logged: Vec<String> = std::fs::read_to_string(&log).unwrap().lines().map(String::from).collect();
         logged.sort();
         assert_eq!(logged, ["brew cleanup -s", "docker builder prune -f", "go clean -cache", "npm cache clean --force", "pip3 cache purge", "pnpm store prune", "yarn cache clean"]);

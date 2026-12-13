@@ -256,7 +256,7 @@ function showUpdate(u) {
 async function installUpdate() {
   $('updateBadge').disabled = $('updateCheck').disabled = true;
   $('updateBadge').textContent = $('updateCheck').textContent = update?.state === 'ready' ? 'Restarting…' : 'Downloading…';
-  const r = await fetch('/api/update/install', { method: 'POST' }).then(r => r.json()).catch(() => ({ error: 'DevDock stopped answering' }));
+  const r = await fetch('/api/update/install', { method: 'POST' }).then(r => r.json()).catch(() => ({ error: 'Hunt stopped answering' }));
   if (r.error) { showToast(r.error, 'warn'); $('updateBadge').disabled = false; fetch('/api/update').then(r => r.json()).then(showUpdate).catch(() => {}); }
 }
 $('updateBadge').addEventListener('click', installUpdate);

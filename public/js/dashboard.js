@@ -239,9 +239,9 @@
     }
 
     function notify(title, body) {
-      // in the app DevDock posts these natively itself, even with the window closed
+      // in the app Hunt posts these natively itself, even with the window closed
       if (!window.__DEVDOCK_APP__ && window.Notification?.permission === 'granted') {
-        new Notification(title, { body, icon: '/favicon.ico' });
+        new Notification(title, { body, icon: '/lock/icon.png' });
       }
       showToast(`${title}: ${body}`, 'info');
     }

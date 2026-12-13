@@ -1,12 +1,12 @@
 #!/bin/sh
-# Builds DevDock v<package.json version> for Apple silicon into dist/app:
+# Builds Hunt v<package.json version> for Apple silicon into dist/app:
 #   DevDock-<v>-arm64.dmg          what people download
 #   DevDock-<v>-arm64.app.tar.gz   what the in-app updater downloads, and its .sig
 #   latest.json                    what the updater checks: releases/latest/download/latest.json
 # Upload everything in dist/app (and dist/agent, see agent/release.sh) to the GitHub release v<v>.
 #
 # Needs the updater key (~/.config/devdock/updater.key, or $TAURI_SIGNING_PRIVATE_KEY): without
-# it no installed DevDock would accept the update. Keep it off GitHub and backed up.
+# it no installed Hunt would accept the update. Keep it off GitHub and backed up.
 # Signing: DEVDOCK_SIGN_IDENTITY, else this Mac's "Developer ID Application" certificate, else the
 # self-made "DevDock Local Signing" one (back it up: Keychain Access, export as .p12; losing it resets
 # every user's permissions). A stable identity keeps Automation and the login item across updates;
@@ -26,7 +26,7 @@ KEY=${TAURI_SIGNING_PRIVATE_KEY:-$(cat "$HOME/.config/devdock/updater.key")}
 export TAURI_SIGNING_PRIVATE_KEY="$KEY" TAURI_SIGNING_PRIVATE_KEY_PASSWORD="${TAURI_SIGNING_PRIVATE_KEY_PASSWORD:-}"
 ID=${DEVDOCK_SIGN_IDENTITY:-$(security find-identity -v -p codesigning | sed -n 's/.*"\(Developer ID Application: [^"]*\)".*/\1/p' | head -1)}
 if [ -z "$ID" ] && security find-identity -p codesigning | grep -q '"DevDock Local Signing"'; then ID="DevDock Local Signing"; fi
-[ -n "$ID" ] || [ "${DEVDOCK_ADHOC:-}" = 1 ] || { echo "No signing identity: users would lose DevDock's permissions on this update. Unlock the keychain, or set DEVDOCK_ADHOC=1"; exit 1; }
+[ -n "$ID" ] || [ "${DEVDOCK_ADHOC:-}" = 1 ] || { echo "No signing identity: users would lose Hunt's permissions on this update. Unlock the keychain, or set DEVDOCK_ADHOC=1"; exit 1; }
 # a Developer ID (by name or hash) must be notarized, so check the credentials before a long build
 DEVID=; [ -n "$ID" ] && security find-identity -v -p codesigning | grep -F "$ID" | grep -q '"Developer ID Application' && DEVID=1
 if [ -n "$DEVID" ] && ! { [ -n "${APPLE_API_KEY:-}" ] && [ -n "${APPLE_API_ISSUER:-}" ] && [ -n "${APPLE_API_KEY_PATH:-}" ]; } \
@@ -45,9 +45,10 @@ fi
 (cd src-tauri && cargo tauri build --bundles app,dmg)
 
 rm -rf "$OUT"; mkdir -p "$OUT"
-cp "$T/dmg/DevDock_${V}_aarch64.dmg" "$OUT/DevDock-$V-arm64.dmg"
-cp "$T/macos/DevDock.app.tar.gz" "$OUT/DevDock-$V-arm64.app.tar.gz"
-cp "$T/macos/DevDock.app.tar.gz.sig" "$OUT/DevDock-$V-arm64.app.tar.gz.sig"
+# Tauri names build outputs after productName. Keep the published download names stable.
+cp "$T/dmg/Hunt_${V}_aarch64.dmg" "$OUT/DevDock-$V-arm64.dmg"
+cp "$T/macos/Hunt.app.tar.gz" "$OUT/DevDock-$V-arm64.app.tar.gz"
+cp "$T/macos/Hunt.app.tar.gz.sig" "$OUT/DevDock-$V-arm64.app.tar.gz.sig"
 
 if [ -n "$DEVID" ]; then
   if [ -n "${APPLE_API_KEY:-}" ]; then set -- --key "$APPLE_API_KEY_PATH" --key-id "$APPLE_API_KEY" --issuer "$APPLE_API_ISSUER"

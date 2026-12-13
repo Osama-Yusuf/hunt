@@ -2,7 +2,8 @@
 <html lang="en" data-tabs="both">
 <head>
   <meta charset="UTF-8" />
-  <title>DevDock</title>
+  <link rel="icon" href="/lock/icon.png" type="image/png">
+  <title>Hunt</title>
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <link rel="stylesheet" href="/css/dashboard.css" />
   <link rel="stylesheet" href="/vendor/xterm/xterm.css" />
@@ -16,14 +17,7 @@
     <div class="inner">
       <!-- Header -->
       <header class="card-header" id="dashboardHeader">
-        <div class="logo">
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none">
-            <rect x="3" y="4" width="12" height="2.5" rx="1.2" fill="#fff" opacity="0.9"/>
-            <rect x="3" y="9" width="18" height="2.5" rx="1.2" fill="#22c55e"/>
-            <rect x="3" y="14" width="8" height="2.5" rx="1.2" fill="#fff" opacity="0.4"/>
-            <rect x="3" y="19" width="14" height="2.5" rx="1.2" fill="#fff" opacity="0.2"/>
-          </svg>
-        </div>
+        <img src="/lock/icon.png" width="36" height="36" alt="Hunt">
         <nav class="tabs" id="tabs" role="tablist" aria-label="Dashboard views">
           <span class="tab-indicator" id="tabIndicator" aria-hidden="true"></span>
           <button role="tab" data-kbd="⌘1" data-tab="home" aria-label="Home" title="Home  ⌘1"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V20a1 1 0 0 0 1 1h4v-6h4v6h4a1 1 0 0 0 1-1V9.5"/></svg><span class="tab-label">Home</span></button>
@@ -48,8 +42,8 @@
         </div>
         <div class="stats-left" id="viewStats" data-view="sessions containers apps coding machines jobs"></div>
         <div class="header-actions">
-          <button class="badge badge-update" id="updateBadge" style="display:none;" title="The update is downloaded and verified. DevDock restarts in a second."></button>
-          <div class="badge badge-offline" id="offlineBadge" style="display:none;" title="Lost connection to the DevDock server. Retrying every 2s."><span class="badge-dot"></span> Reconnecting…</div>
+          <button class="badge badge-update" id="updateBadge" style="display:none;" title="The update is downloaded and verified. Hunt restarts in a second."></button>
+          <div class="badge badge-offline" id="offlineBadge" style="display:none;" title="Lost connection to the Hunt server. Retrying every 2s."><span class="badge-dot"></span> Reconnecting…</div>
 
 
           <div class="icon-group" role="group" aria-label="Dashboard actions">
@@ -269,11 +263,11 @@
             </div>
             <div class="settings-list">
               <div class="settings-row">
-                <div><label>DevDock <span id="appVersion"></span></label><div class="sub">Build <span id="appBuild">…</span><span id="updateStatus"></span></div></div>
+                <div><label>Hunt <span id="appVersion"></span></label><div class="sub">Build <span id="appBuild">…</span><span id="updateStatus"></span></div></div>
                 <button class="hbtn" id="updateCheck">Check for updates</button>
               </div>
               <div class="settings-row" id="autoUpdateRow">
-                <div><label>Install updates automatically</label><div class="sub">Downloads and verifies new versions in the background; they apply when DevDock restarts</div></div>
+                <div><label>Install updates automatically</label><div class="sub">Downloads and verifies new versions in the background; they apply when Hunt restarts</div></div>
                 <label class="toggle"><input type="checkbox" id="autoUpdateToggle" /><span class="toggle-slider"></span></label>
               </div>
             </div>
@@ -379,7 +373,7 @@
               <div class="settings-row">
                 <div><label>Open sessions in</label><div class="sub">Where tmux, Zellij, screen and herdr sessions open</div></div>
                 <select class="refresh-select" id="tmuxOpen">
-                  <option value="devdock">DevDock</option>
+                  <option value="devdock">Hunt</option>
                   <option value="terminal">Terminal</option>
                 </select>
               </div>

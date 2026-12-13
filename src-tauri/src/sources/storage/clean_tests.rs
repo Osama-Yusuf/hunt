@@ -976,7 +976,7 @@ fn round3_legacy_leftover_is_offered_for_manual_clean() {
     let mut items = findings(&tree, h, now_ms(), &[], |_| true);
     settle(&mut items);
     let item = items.iter().find(|i| i.path.as_deref() == path.to_str()).unwrap();
-    assert_eq!(item.title, "Leftover from an interrupted DevDock clean");
+    assert_eq!(item.title, "Leftover from an interrupted Hunt clean");
     assert!(!item.pick);
     assert!(path.is_dir());
 }

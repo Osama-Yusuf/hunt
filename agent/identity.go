@@ -124,7 +124,7 @@ func writeNew(p string, b []byte, mode os.FileMode) error {
 }
 
 // keyCode is the part of the fingerprint people compare by eye: 64 bits, in groups of four.
-// DevDock shows the same groups (sources/machines.js keyCode).
+// Hunt shows the same groups (sources/machines.js keyCode).
 func keyCode(fp string) string {
 	return strings.ToUpper(fp[0:4] + " " + fp[4:8] + " " + fp[8:12] + " " + fp[12:16])
 }

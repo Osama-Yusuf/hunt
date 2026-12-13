@@ -20,7 +20,7 @@ use std::time::Duration;
 // ponytail: costs the first full scan ~+25% (only onboarding's first run asks); 2 threads keeps it ~+10% but the number crawls
 const QUICK_THREADS: usize = 12;
 
-/// Folders macOS asks the user about (or hides) unless DevDock has Full Disk Access:
+/// Folders macOS asks the user about (or hides) unless Hunt has Full Disk Access:
 /// skipped so a scan never pops a permission prompt
 pub(super) const ASKS: [&str; 11] = ["Desktop", "Documents", "Downloads", "Library/Mobile Documents", "Library/CloudStorage", "Library/Containers", "Library/Group Containers",
     "Pictures/Photos Library.photoslibrary", "Library/Calendars", "Library/Application Support/AddressBook", "Music/Music"];

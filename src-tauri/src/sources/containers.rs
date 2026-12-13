@@ -62,7 +62,7 @@ pub fn encode(s: &str) -> String {
 
 fn filters(f: Value) -> String { format!("filters={}", encode(&f.to_string())) }
 
-/// Compose files you pointed DevDock at after a stack's folder moved: stack name -> file
+/// Compose files you pointed Hunt at after a stack's folder moved: stack name -> file
 fn located_file(c: &Ctx) -> PathBuf { c.data.join("compose-files.json") }
 fn located(c: &Ctx) -> Value {
     std::fs::read_to_string(located_file(c)).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or(json!({}))
@@ -471,7 +471,7 @@ impl Containers {
         Ok(json!(if logs.is_empty() { state } else { format!("{state}\nRecent logs:\n{logs}") }))
     }
 
-    /// Commands that run inside DevDock's terminal, so you watch them happen
+    /// Commands that run inside Hunt's terminal, so you watch them happen
     pub async fn terminal(&self, c: &Ctx, p: &Value) -> ApiResult<Option<TermSpec>> {
         if c.demo { return Ok(None); }
         match p.str_of("kind") {
@@ -557,7 +557,7 @@ impl Containers {
             }
             // stops OrbStack's Kubernetes, all of its pods with it; `orbctl start k8s` or OrbStack brings it back
             "stopK8s" => {
-                if self.last().map_or(true, |l| l["k8sStop"] != true) { return Err(err(400, "No Kubernetes cluster DevDock can stop")); }
+                if self.last().map_or(true, |l| l["k8sStop"] != true) { return Err(err(400, "No Kubernetes cluster Hunt can stop")); }
                 let bin = find_bin("orbctl").ok_or_else(|| err(500, "orbctl isn't on PATH"))?;
                 let o = run(&bin, &["stop", "k8s"], secs(90)).await;
                 if o.code != 0 { return Err(err(500, format!("orbctl stop k8s failed: {}", o.stderr.trim()))); }
@@ -695,7 +695,7 @@ mod tests {
         assert_eq!((s[0]["ports"].clone(), s[0]["lastUsed"].clone(), s[0]["createdAt"].clone()), (json!([5432]), json!(500), json!(1000)));
         assert_eq!(s[1]["createdAt"], Value::Null); // no container says when
         assert_eq!((s[1]["filesFound"].clone(), s[1]["located"].clone(), s[1]["dir"].clone()), (json!([]), json!(false), Value::Null));
-        // a compose file you pointed DevDock at after the folder moved
+        // a compose file you pointed Hunt at after the folder moved
         let s = stacks_of(&list, |f| f == "/code/shop/compose.yaml" || f == "/new/idle.yml", &json!({ "idle": "/new/idle.yml" }));
         assert_eq!((s[1]["filesFound"].clone(), s[1]["located"].clone(), s[1]["dir"].clone()), (json!(["/new/idle.yml"]), json!(true), json!("/new")));
         assert_eq!(locale_cmp("a", "B"), Ordering::Less);

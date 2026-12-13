@@ -1,4 +1,4 @@
-// Prompt suggestions for what's selected, from what DevDock already knows about it:
+// Prompt suggestions for what's selected, from what Hunt already knows about it:
 // a container that died with 137, an agent sitting in an idle session, a server on 90% CPU.
 // Each rule scores how telling its signal is; the composer shows the best four.
 (function () {

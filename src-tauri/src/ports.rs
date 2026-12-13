@@ -229,7 +229,7 @@ impl Scanner {
             let k = (p["pid"].as_str().and_then(|s| s.parse().ok()).unwrap_or(0), p["port"].as_u64().unwrap_or(0) as u16);
             live.insert(k);
             if !g.tracked.contains_key(&k) { g.order.push(k); }
-            let tr = g.tracked.entry(k).or_insert(Tracked { streak: if first { 1 } else { 0 }, missing: 0, entry: Value::Null }); // already up when DevDock started
+            let tr = g.tracked.entry(k).or_insert(Tracked { streak: if first { 1 } else { 0 }, missing: 0, entry: Value::Null }); // already up when Hunt started
             tr.streak += 1; tr.missing = 0; tr.entry = p;
         }
         let gone: Vec<_> = g.tracked.iter_mut().filter(|(k, _)| !live.contains(*k)).filter_map(|(k, tr)| {

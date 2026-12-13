@@ -3,7 +3,7 @@
 //!
 //! An agent is a process whose name is a known CLI agent and whose parent isn't one
 //! (that skips Claude Code's own helpers and sub-processes). Where it lives comes from
-//! its ancestors: a multiplexer pane DevDock already lists (tmux pane, Herdr terminal),
+//! its ancestors: a multiplexer pane Hunt already lists (tmux pane, Herdr terminal),
 //! else the terminal app it runs in (Ghostty, iTerm...). Claude Code's state is its own:
 //! ~/.claude/sessions/<pid>.json (see detect::ClaudeStates).
 use crate::detect::{agent_of, app_from_path, git_branch};
@@ -102,7 +102,7 @@ impl Coding {
         if c.demo { return Ok(crate::demo::get("coding")); }
         let t = c.table();
         let kids = children(&t);
-        // shell pid of each multiplexer pane DevDock lists -> the session (and tmux pane)
+        // shell pid of each multiplexer pane Hunt lists -> the session (and tmux pane)
         let mut panes: HashMap<i32, Value> = HashMap::new();
         let sessions = c.sources.sessions.last();
         for s in &sessions {
@@ -156,7 +156,7 @@ impl Coding {
     pub async fn action(&self, c: &Ctx, name: &str, p: &Value) -> ApiResult<Value> {
         let here = || Ok(json!({ "here": true }));
         source_action! { name;
-            // Jump: the terminal tab it lives in. { here: true } when there's none to go to (DevDock opens it itself)
+            // Jump: the terminal tab it lives in. { here: true } when there's none to go to (Hunt opens it itself)
             "focus" => {
                 let a = self.find(c, p).await?;
                 let w = &a["where"];

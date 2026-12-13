@@ -62,7 +62,7 @@ impl Storage {
             let Some((t, meta)) = tokio::task::spawn_blocking(move || Tree::load(&f)).await.ok().flatten() else { return };
             let t = Arc::new(t);
             // judged as of the scan, not today: what you worked on since shows its age then, and a
-            // project that only crossed the stale line while DevDock was closed isn't picked for you
+            // project that only crossed the stale line while Hunt was closed isn't picked for you
             let items = me.list(c, &t, meta[0]).await;
             me.publish_restore(c, t, items, meta, Snapshots::read()).await;
         });

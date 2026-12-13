@@ -298,8 +298,8 @@
   }
   const cronLine = (expr, cmd) => `${expr} ${String(cmd).replace(/%/g, '\\%')}`;
 
-  // What the command box shows and whether it can change: a DevDock-made [/bin/sh, -c, X] job (or one
-  // with DevDock's timeout in front) edits X; any other argv is shown shell-quoted and left alone
+  // What the command box shows and whether it can change: a Hunt-made [/bin/sh, -c, X] job (or one
+  // with Hunt's timeout in front) edits X; any other argv is shown shell-quoted and left alone
   const { shq: quote, rowMenu, hidden } = typeof DevDockRow !== 'undefined' ? DevDockRow : require('../rowmenu.js');
   function commandOf(j) {
     if (!j || j.kind === 'cron') return { text: j?.program || '', editable: true };
@@ -452,7 +452,7 @@
           <div class="jc-envbox"><span class="jc-h2">Environment</span><div class="jc-env"></div><button type="button" class="linkish jc-addenv" data-addenv>+ Add variable</button></div>
           <div class="jc-logbox"><label class="jc-check-row"><input type="checkbox" name="logOn"${!edit || j?.stdout ? ' checked' : ''}> Write a log</label><input name="log" class="code" aria-label="Log file" autocomplete="off" spellcheck="false" value="${esc(j?.stdout || '')}"></div>
         </div></details>
-        <div class="job-hint" data-for="cron">Cron runs with a bare PATH: use full paths. % is sent literally (DevDock writes it as \\%).</div>
+        <div class="job-hint" data-for="cron">Cron runs with a bare PATH: use full paths. % is sent literally (Hunt writes it as \\%).</div>
         <div class="jc-out" hidden><div class="jc-out-h"><span class="jc-h2">Test run</span><span class="jc-out-st"></span></div><pre></pre></div>
         <div class="jc-prev" hidden><pre></pre></div>
       </section>
@@ -560,7 +560,7 @@
       let e;
       const r = await sourceAction('jobs', 'dryrun', { clean }, m => { e = m; });
       if (n !== checkN || !isClean() || !el.isConnected) return; // newer picks were asked for
-      st.buildErr = r ? '' : e || 'DevDock can’t build that clean';
+      st.buildErr = r ? '' : e || 'Hunt can’t build that clean';
       f.command.value = r?.command || '';
       if (folder) {
         box.className = `jc-dry ${r ? (r.count ? 'has' : 'none') : 'bad'}`;
@@ -575,7 +575,7 @@
       const p = tplPlan(st.tpl, tplVals(), { cmdTouched: st.cmdTouched, probe: pr });
       f.command.readOnly = p.clean;
       f.querySelector('.jc-cmd').hidden = p.clean;
-      // a clean is built and guarded by DevDock: the command follows the picks
+      // a clean is built and guarded by Hunt: the command follows the picks
       if (p.clean) { f.querySelector('.jc-folder')?.toggleAttribute('hidden', !p.folder); allLabel(); checkClean(); }
       else if (p.command !== undefined) f.command.value = p.command;
     };
@@ -879,7 +879,7 @@
   // ask first where it can't be taken back lightly; true to go ahead
   // one wording for a row's button and the selection bar
   const WORDING = {
-    delete: { verb: 'Delete', body: () => 'A backup is kept in DevDock\'s data folder.' },
+    delete: { verb: 'Delete', body: () => 'A backup is kept in Hunt\'s data folder.' },
     disable: { verb: 'Disable', body: (j, n) => n > 1 ? 'They won\'t run until you enable them.'
       : j.kind === 'cron' ? 'The line is commented out until you enable it.' : 'It stops and won\'t run until you enable it.' },
   };
@@ -920,7 +920,7 @@
     if (j.pid) return `<span class="chip chip-live" title="PID ${j.pid}">running</span>`;
     if (failed(j)) return `<span class="chip chip-dup" title="It last exited with status ${j.lastExit}">exit ${esc(String(j.lastExit))}</span>`;
     if (j.lastExit < 0) return `<span class="code" title="Last stopped by signal ${-j.lastExit}">stopped</span>`;
-    if (j.loaded === false && j.kind === 'cron') return '<span class="chip chip-idle" title="Commented out by DevDock">disabled</span>';
+    if (j.loaded === false && j.kind === 'cron') return '<span class="chip chip-idle" title="Commented out by Hunt">disabled</span>';
     if (j.loaded === false) return '<span class="chip chip-idle" title="Not in launchctl list">not loaded</span>';
     if (j.loaded == null) return '<span class="code" title="Daemons run as root: only their plist can be read">—</span>';
     return '<span class="code">loaded</span>';

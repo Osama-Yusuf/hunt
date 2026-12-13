@@ -1,5 +1,5 @@
 // Dashboard globals: $, Terminal, currentSettings, esc, showToast.
-// ── Sessions inside DevDock: xterm.js on a pty the server runs (tmux attach, ...) ──
+// ── Sessions inside Hunt: xterm.js on a pty the server runs (tmux attach, ...) ──
 const DETACH_KEYS = { tmux: 'Prefix + d', zellij: 'Ctrl+o d', screen: 'Ctrl+a d', herdr: 'Ctrl+b q' };
 let term = null, termGen = 0, termSource;
 // Size the terminal to the modal, so the attached client gets the real grid.

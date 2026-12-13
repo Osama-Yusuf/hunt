@@ -79,7 +79,7 @@
     void stage.offsetWidth; // restart the entrance
     stage.classList.add('ob-in');
     root.querySelector('.ob-back').hidden = step === 0;
-    root.querySelector('.ob-next').textContent = ['Get started', 'Continue', 'Open DevDock'][step];
+    root.querySelector('.ob-next').textContent = ['Get started', 'Continue', 'Open Hunt'][step];
     const dots = root.querySelector('.ob-dots');
     dots.setAttribute('aria-label', `Step ${step + 1} of ${STEPS}`);
     dots.innerHTML = Array.from({ length: STEPS }, (_, i) => `<i class="${i === step ? 'on' : ''}"></i>`).join('');
@@ -88,9 +88,9 @@
   }
 
   const welcome = () => `
-    <div class="ob-hero">${document.querySelector('.logo svg').outerHTML.replace('width="20" height="20"', 'width="44" height="44"')}</div>
+    <img class="ob-hero" src="/lock/icon.png" alt="">
     <h1 id="obTitle">Everything running on your Mac, in one dock.</h1>
-    <p class="ob-lead">Here's what DevDock already sees right now.</p>
+    <p class="ob-lead">Here's what Hunt already sees right now.</p>
     <div class="ob-tiles">
       <div class="ob-tile ob-free" data-free style="--i:0"><i>${icon('storage', 22)}</i><div><b>&nbsp;</b><span></span></div></div>
       ${TILES.map(([t, label], i) => `<div class="ob-tile" data-tile="${t}" style="--i:${i + 1}"><i>${icon(t, 18)}</i><b>&nbsp;</b><span>${label}</span></div>`).join('')}</div>`;

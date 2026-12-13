@@ -1,9 +1,9 @@
 package main
 
-// Actions: anything that changes the machine. Being DevDock (mutual TLS) is not enough:
-// each request also carries a signature from DevDock's Secure Enclave key, which needs
+// Actions: anything that changes the machine. Being Hunt (mutual TLS) is not enough:
+// each request also carries a signature from Hunt's Secure Enclave key, which needs
 // Touch ID for every single use. So a stolen master key file, or malware on the Mac
-// calling DevDock's API, still can't act without a finger on the sensor.
+// calling Hunt's API, still can't act without a finger on the sensor.
 //
 // Signed text: devdock-action-v1\n<agent fingerprint>\n<action>\n<target>\n<nonce>\n<expires unix>
 // Bound to this agent, one action, one target, used once, valid at most 60 seconds.

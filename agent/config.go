@@ -29,7 +29,7 @@ type Config struct {
 	MasterFP string `json:"master_fp"` // SHA-256 of the master's certificate, hex
 	Networks string `json:"networks"`  // "private" (LAN, Tailscale, link-local) or "any"
 	Scope    Scope  `json:"scope"`
-	// DevDock's Secure Enclave public key (base64 SPKI): every action must be signed by it
+	// Hunt's Secure Enclave public key (base64 SPKI): every action must be signed by it
 	ActionKey string `json:"action_key,omitempty"`
 }
 
@@ -73,7 +73,7 @@ func loadConfig(p string) (*Config, error) {
 		return nil, fmt.Errorf("%s: %w", p, err)
 	}
 	if len(c.MasterFP) != 64 {
-		return nil, errors.New("config has no master fingerprint; reinstall with the command DevDock gives you")
+		return nil, errors.New("config has no master fingerprint; reinstall with the command Hunt gives you")
 	}
 	if c.Listen == "" {
 		c.Listen = ":7337"

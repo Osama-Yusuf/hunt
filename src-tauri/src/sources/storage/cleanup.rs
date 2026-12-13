@@ -96,7 +96,7 @@ impl Storage {
         let before = available();
         let reported = match &item.how {
             How::Command(argv) => {
-                let bin = find_bin(&argv[0]).ok_or_else(|| ApiErr::gone(format!("DevDock couldn't find {} on its PATH", argv[0])))?;
+                let bin = find_bin(&argv[0]).ok_or_else(|| ApiErr::gone(format!("Hunt couldn't find {} on its PATH", argv[0])))?;
                 match self.tools.run(&bin, argv, step, tool::OVERALL_LIMIT).await? {
                     tool::Outcome::Completed { reclaimed } => reclaimed,
                     tool::Outcome::NeverStarted => return Ok(json!({ "stopped": true })),

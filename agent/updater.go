@@ -24,7 +24,7 @@ func updaterFiles(manager string, p Paths) map[string]string {
 	case "systemd":
 		return map[string]string{
 			updateUnit + ".service": fmt.Sprintf(`[Unit]
-Description=Update DevDock agent
+Description=Update Hunt agent
 StartLimitIntervalSec=1h
 StartLimitBurst=12
 

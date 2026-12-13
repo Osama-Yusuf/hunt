@@ -32,7 +32,7 @@ func doctor(fix bool) int {
 
 	cfg, err := loadConfig(p.Config)
 	if err != nil {
-		fail("config: "+err.Error(), "reinstall with the command from DevDock")
+		fail("config: "+err.Error(), "reinstall with the command from Hunt")
 		return 1
 	}
 	ok("config readable")
@@ -93,11 +93,11 @@ func doctor(fix bool) int {
 	pr := loadPairing(p.State)
 	switch {
 	case pr.Paired:
-		ok("paired with DevDock " + pr.At.Format("2006-01-02"))
+		ok("paired with Hunt " + pr.At.Format("2006-01-02"))
 	case pr.Token != "" && time.Now().Before(pr.Expires):
 		warn("not paired yet; the pairing code is valid until " + pr.Expires.Format("15:04"))
 	default:
-		fail("not paired and the pairing code expired", "run `"+p.commandHint("pair")+"` and paste the code in DevDock")
+		fail("not paired and the pairing code expired", "run `"+p.commandHint("pair")+"` and paste the code in Hunt")
 	}
 
 	if cfg.Networks == "any" {

@@ -1,4 +1,4 @@
-// Run with Node 22+ after building DevDock. See README.md in this directory.
+// Run with Node 22+ after building Hunt. See README.md in this directory.
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { constants } from 'node:fs';
@@ -49,7 +49,7 @@ async function start(exe, args, options, stream, match) {
           const found = line.match(match);
           if (found) resolve(found[1]);
         } else {
-          if (/^DevDock: port \d+ is taken .*address already in use/i.test(line)) bindError = true;
+          if (/^Hunt: port \d+ is taken .*address already in use/i.test(line)) bindError = true;
           process.stderr.write(line.replace(/\/__auth\/\S+/g, '/__auth/[redacted]') + '\n');
         }
       });
@@ -217,7 +217,7 @@ async function startDevDock() {
       return await start(join(root, 'src-tauri/target/debug/devdock'), ['serve'], {
         env: { ...env, DEVDOCK_PORT: String(randomInt(30000, 49000)), DEVDOCK_DEMO: '1', DEVDOCK_RES: root,
           DEVDOCK_DATA: tmp, DEVDOCK_SETTINGS: join(tmp, 'settings.json'), DEVDOCK_STORAGE_ROOT: home },
-      }, 'stdout', /^DevDock: open (http:\/\/127\.0\.0\.1:\d+\/__auth\/\S+)$/);
+      }, 'stdout', /^Hunt: open (http:\/\/127\.0\.0\.1:\d+\/__auth\/\S+)$/);
     } catch (err) {
       if (err.code !== 'EADDRINUSE' || attempt >= 5) throw err;
     }

@@ -57,7 +57,7 @@ Thumbs.db
 tmp/
 temp/
 
-# DevDock user settings
+# Hunt user settings
 devdock-settings.json
 
 # Built from native/*.swift

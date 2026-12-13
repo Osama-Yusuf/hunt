@@ -94,13 +94,13 @@
           <div class="ans-at"><span class="ans-n">${i + 1}</span><span class="ans-atext">${md(names(a.title), true)}</span><span class="ans-risk">${RISK_LABEL[a.risk]}</span>
             <button class="ans-more" data-do="more" title="Run it, or have ${esc(run.label)} do it">${ICON.more}</button>
             <div class="ans-menu">
-              ${a.command ? `<button data-do="act-run" data-cmd="${esc(a.command)}" data-risk="${a.risk}">${ICON.play}Run in DevDock</button>` : ''}
+              ${a.command ? `<button data-do="act-run" data-cmd="${esc(a.command)}" data-risk="${a.risk}">${ICON.play}Run in Hunt</button>` : ''}
               <button data-do="act-ask" data-n="${i + 1}" data-title="${esc(a.title)}">${ICON.spark}Ask ${esc(run.label)} to do it</button>
               ${a.command ? `<button data-copy="${esc(a.command)}">${ICON.copy}Copy command</button>` : ''}
             </div>
           </div>
           ${a.why ? `<div class="ans-why">${md(names(a.why), true)}</div>` : ''}
-          ${a.command ? `<div class="ans-cmd"><code>${esc(a.command)}</code><span class="ans-cmd-acts"><button class="aw-copy" data-do="act-run" data-cmd="${esc(a.command)}" data-risk="${a.risk}" title="Run in DevDock's terminal">${ICON.play}</button><button class="aw-copy" data-copy="${esc(a.command)}" title="Copy">${ICON.copy}</button></span></div>` : ''}
+          ${a.command ? `<div class="ans-cmd"><code>${esc(a.command)}</code><span class="ans-cmd-acts"><button class="aw-copy" data-do="act-run" data-cmd="${esc(a.command)}" data-risk="${a.risk}" title="Run in Hunt's terminal">${ICON.play}</button><button class="aw-copy" data-copy="${esc(a.command)}" title="Copy">${ICON.copy}</button></span></div>` : ''}
         </div>`).join('')}</div>` : ''}
       ${ev.prose ? `<details class="ans-raw"><summary>Full reply</summary><div class="md">${md(names(ev.prose))}</div></details>` : ''}
     </div>`;

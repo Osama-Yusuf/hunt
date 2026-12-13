@@ -47,7 +47,7 @@ func webKitProcesses() -> [Int: String] {
 }
 
 let activity = ProcessInfo.processInfo.beginActivity(options: [.userInitiated, .idleSystemSleepDisabled],
-                                                     reason: "Measure DevDock memory")
+                                                     reason: "Measure Hunt memory")
 let existing = profilePID == nil ? Set(webKitProcesses().keys) : []
 let app = NSApplication.shared
 app.setActivationPolicy(.accessory)
@@ -79,7 +79,7 @@ func signalEvent(_ event: String) {
     fflush(stdout)
 }
 
-// Read the same physical-footprint and CPU counters as DevDock's process table.
+// Read the same physical-footprint and CPU counters as Hunt's process table.
 // The page requests samples, so warm-up and tab changes share its timeline.
 final class ProfileSampler: NSObject, WKScriptMessageHandlerWithReply {
     let server: Int32

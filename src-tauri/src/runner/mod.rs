@@ -1,8 +1,8 @@
 //! Runs one agent conversation inside its tmux session: `<DevDock> run-agent <runDir>`
 //!
 //! <runDir>/spec.json      what to run (agent, first prompt, access, folder)
-//! <runDir>/events.jsonl   milestones, written here, read by DevDock; a turn per message
-//! <runDir>/inbox.jsonl    replies from DevDock, one per line: { text, prompt, readOnly }
+//! <runDir>/events.jsonl   milestones, written here, read by Hunt; a turn per message
+//! <runDir>/inbox.jsonl    replies from Hunt, one per line: { text, prompt, readOnly }
 //!
 //! The first turn runs the request; each reply resumes the same agent session headless
 //! (claude -p --resume, codex exec resume, opencode run --session). Between turns, Enter
@@ -82,7 +82,7 @@ impl Run {
             "note" => say(&format!("\n  {CYAN}›{RESET} {}\n", s("text"))),
             "answer" if m["data"].is_null() => say(&format!("\n{}\n", s("text"))),
             "answer" => {
-                // the same cards DevDock draws, as text: the raw JSON is for DevDock, not for people
+                // the same cards Hunt draws, as text: the raw JSON is for Hunt, not for people
                 let mark = |st: &Value| match st.as_str() { Some("ok") => format!("{GREEN}✓"), Some("warning") => format!("{YELLOW}!"), Some("problem") => format!("{RED}✗"), _ => format!("{CYAN}i") };
                 let d = &m["data"];
                 let g = |v: &Value, k: &str| v[k].as_str().unwrap_or("").to_string();
@@ -255,7 +255,7 @@ pub fn main(dir: &str) {
                 // keys pressed during a turn don't count (Node dropped them once it was listening)
                 if offers > 0 { unsafe { libc::tcflush(0, libc::TCIFLUSH); } }
                 offers += 1;
-                say(&format!("\n{BOLD}↵{RESET} keep talking to {} here, or reply in DevDock   {DIM}⌃C close{RESET}", agent.label));
+                say(&format!("\n{BOLD}↵{RESET} keep talking to {} here, or reply in Hunt   {DIM}⌃C close{RESET}", agent.label));
             }
             // Enter here hands the conversation to the agent's own interactive UI
             if key(400, &mut eof) && PHASE.load(Ordering::SeqCst) == WAITING {

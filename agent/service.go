@@ -133,7 +133,7 @@ func startService(p Paths, u svcUser) error {
 			groups = "SupplementaryGroups=docker\n"
 		}
 		unit := fmt.Sprintf(`[Unit]
-Description=DevDock agent
+Description=Hunt agent
 Documentation=https://github.com/Osama-Yusuf/devdock
 After=network-online.target
 Wants=network-online.target
@@ -195,7 +195,7 @@ WantedBy=multi-user.target
 		}
 		script := fmt.Sprintf(`#!/sbin/openrc-run
 name="devdock-agent"
-description="DevDock agent"
+description="Hunt agent"
 command="%s"
 command_args="run"
 command_user="%s:%s"
@@ -298,7 +298,7 @@ func uninstall() error {
 		}
 	}
 	_ = os.Remove(p.Bin)
-	fmt.Println("Removed devdock-agent, its service, config and keys. Remove the machine in DevDock too.")
+	fmt.Println("Removed devdock-agent, its service, config and keys. Remove the machine in Hunt too.")
 	return nil
 }
 

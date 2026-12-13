@@ -183,7 +183,7 @@ impl Sessions {
         let id = s.raw.id.as_str();
         let r = source_action! { name;
             "kill" => {
-                if !m.can_kill() { return Err(ApiErr::bad(format!("{} sessions can't be closed from DevDock", m.label()))); }
+                if !m.can_kill() { return Err(ApiErr::bad(format!("{} sessions can't be closed from Hunt", m.label()))); }
                 let args: Vec<String> = match m {
                     Mux::Tmux => vec!["kill-session".into(), "-t".into(), format!("={id}")],
                     Mux::Zellij => vec![if s.raw.state == "exited" { "delete-session" } else { "kill-session" }.into(), id.into()],
@@ -195,7 +195,7 @@ impl Sessions {
                 (run(&bin, &args.iter().map(String::as_str).collect::<Vec<_>>(), secs(10)).await, "Could not close the session")
             }
             "rename" => {
-                if !m.can_rename() { return Err(ApiErr::bad(format!("{} sessions can't be renamed from DevDock", m.label()))); }
+                if !m.can_rename() { return Err(ApiErr::bad(format!("{} sessions can't be renamed from Hunt", m.label()))); }
                 // tmux turns . and : into _ (they separate window and pane); say so instead
                 let new = p.str_of("name").trim();
                 if new.is_empty() || new.chars().count() > 100 || new.contains(['.', ':', '\n']) { return Err(ApiErr::bad("Names need 1 to 100 characters, without . or :")); }
@@ -469,7 +469,7 @@ pub fn hc_session(t: &Value, pid: Option<i32>, created: Option<i64>) -> Raw {
 
 // ── Rex ──────────────────────────────────────────────────────────────
 // No attach: Rex is its own terminal app, so sessions open there. --autostart=false
-// keeps DevDock from starting Rex's server just by looking.
+// keeps Hunt from starting Rex's server just by looking.
 async fn rex_list(bin: &str) -> Result<Vec<Raw>, String> {
     let Some(d) = json_of(&run(bin, &["ls", "--json", "--short=false", "--autostart=false"], secs(10)).await) else { return Ok(vec![]) }; // Rex isn't running
     let mut out = vec![];
