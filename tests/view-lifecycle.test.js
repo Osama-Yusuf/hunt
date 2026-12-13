@@ -2230,3 +2230,31 @@ test('failed appearance writes restore confirmed values and preserve later previ
   assert.equal(run('currentSettings.palette'), 'clay');
   assert.equal(document.querySelector('.toast-warn').textContent, 'Could not save appearance');
 });
+
+test('opening Settings keeps newer appearance across overlapping GET and PUT requests', async () => {
+  for (const order of ['get-first', 'put-first', 'put-still-pending']) {
+    const { context, document, run } = dashboard();
+    const fetch = context.fetch;
+    let finishGet, finishPut;
+    context.fetch = async (url, opts) => {
+      if (url !== '/api/settings') return fetch(url, opts);
+      if (opts?.method === 'PUT') return new Promise(resolve => { finishPut = () => resolve({ ok: true }); });
+      return { json: () => new Promise(resolve => {
+        finishGet = () => resolve({ theme: 'dark', palette: 'hunt', groupingDepth: 3 });
+      }) };
+    };
+    let open, save;
+    if (order === 'get-first') open = context.openSettings();
+    save = context.saveAppearance('palette', 'clay');
+    open ??= context.openSettings();
+    await settle();
+    if (order !== 'put-still-pending') { finishPut(); await save; }
+    finishGet();
+    await open;
+    assert.equal(document.querySelector('input[value="clay"]').checked, true, order);
+    assert.equal(document.documentElement.dataset.palette, 'clay', order);
+    assert.equal(run('currentSettings.palette'), 'clay', order);
+    assert.equal(run('currentSettings.groupingDepth'), 3);
+    if (order === 'put-still-pending') { finishPut(); await save; }
+  }
+});

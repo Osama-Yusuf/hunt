@@ -428,12 +428,11 @@
     // Starts once every script has run: views and selection.js load after this file, and a
     // fast fetch used to reach them first, throw, and leave the window without a connection
     document.addEventListener('DOMContentLoaded', async function init() {
-      const [rtRes, stRes] = await Promise.all([fetch('/api/runtimes'), fetch('/api/settings')]);
-      runtimeDefs = await rtRes.json();
-      currentSettings = await stRes.json();
+      const [runtimes] = await Promise.all([fetch('/api/runtimes').then(r => r.json()), loadSettings()]);
+      runtimeDefs = runtimes;
       fetch('/api/editors').then(r => r.json()).then(list => { editors = list; }).catch(() => {});
 
-      setTheme(currentSettings.theme || 'dark', currentSettings.palette || 'hunt');
+      updateThemeIcon();
       groupingDepth = currentSettings.groupingDepth ?? 1;
       if (currentSettings.notifications) requestNotificationPermission();
       updateExportVisibility(currentSettings.showExport);

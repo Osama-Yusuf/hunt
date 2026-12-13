@@ -6,12 +6,22 @@ let runtimeDefs = {};
 let groupingDepth = 1;
 
 // ── Settings modal ───────────────────────────────────────────────
-async function openSettings() {
-  const [sRes, rRes] = await Promise.all([fetch('/api/settings'), fetch('/api/runtimes')]);
-  currentSettings = await sRes.json();
-  runtimeDefs = await rRes.json();
+async function loadSettings() {
+  const saveAtStart = appearanceSave;
+  const wasSaving = pendingAppearance.length > 0;
+  const response = await fetch('/api/settings');
+  const settings = await response.json();
+  // A PUT may have started or finished while the GET or its body was in flight.
+  const appearance = wasSaving || saveAtStart !== appearanceSave
+    ? appliedAppearance()
+    : { theme: settings.theme || 'dark', palette: settings.palette || 'hunt' };
+  currentSettings = settings;
+  displayAppearance(appearance);
+}
 
-  syncAppearanceControls(currentSettings.theme || 'dark', currentSettings.palette || 'hunt');
+async function openSettings() {
+  const [, runtimes] = await Promise.all([loadSettings(), fetch('/api/runtimes').then(r => r.json())]);
+  runtimeDefs = runtimes;
   $('showOther').checked = currentSettings.showOtherProcesses || false;
   $('notificationsToggle').checked = currentSettings.notifications !== false;
   $('rexHintToggle').checked = !currentSettings.rexHintOff;
