@@ -73,10 +73,7 @@ public/vendor/emoji.json*
 # Local pre-PR performance builds and base cache
 /.perfcheck/
 
-# Locally captured interaction clips and README trailer exports
-/scripts/trailer/remotion/public/clips/
+# Local trailer inputs and render intermediates
+/scripts/trailer/remotion/public/live/
 /scripts/trailer/remotion/out/
 /docs/.trailer-*/
-/docs/hero.gif
-/docs/hero.mp4
-/docs/hero-poster.png

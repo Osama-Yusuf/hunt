@@ -8,7 +8,7 @@ Find which project or coding agent started a dev server on your Mac, then jump t
 
 <picture>
   <source media="(prefers-reduced-motion: reduce)" srcset="docs/hero-poster.png">
-  <img src="docs/hero.gif" alt="Hunt traces port 3000 to Claude Code in storefront on feat/checkout, opens its terminal, then stops the server using 246% CPU." />
+  <img src="docs/hero.gif" alt="Hunt traces port 3000 to Claude Code in storefront on feat/checkout, then shows the runaway CPU, memory leak, waiting agent, disk map, and remote machines in the desktop app." />
 </picture>
 
 [Download for macOS](https://github.com/Osama-Yusuf/hunt/releases/latest) · [Watch in HD](docs/hero.mp4) · [View the still image](docs/hero-poster.png)

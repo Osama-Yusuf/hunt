@@ -1,25 +1,30 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {camera, mixCamera, screen, union} from './remotion/src/camera.mjs';
+import {closeup, full, mixCamera} from './remotion/src/camera.mjs';
+import {duration, shots, sourceFrame} from './remotion/src/edit.mjs';
 
-const viewport = {width:1280, height:800};
-test('complete subjects stay inside the chrome at both ends and throughout a push', () => {
-  const cases = [
-    {x:0, y:0, w:1280, h:85},          // full-width subject at a window edge
-    {x:1036, y:736, w:220, h:40},      // native toast
-    {x:25, y:450, w:600, h:175},       // Home card
-    {x:20, y:90, w:1240, h:660},       // large detail
-    union({x:36,y:348,w:330,h:22},{x:721,y:380,w:108,h:24}),
-  ];
-  for (const box of cases) {
-    const a = camera(box, viewport, 1.55);
-    const b = camera(box, viewport, 3.25);
-    for (let frame=0; frame<=60; frame++) {
-      const {x,y,scale} = mixCamera(a,b,frame/60);
-      assert.ok(x + box.x*scale >= 9);
-      assert.ok(y + box.y*scale >= 9);
-      assert.ok(x + (box.x+box.w)*scale <= screen.w-9);
-      assert.ok(y + (box.y+box.h)*scale <= screen.h-9);
+test('a push keeps the aperture on stage and the complete target card in view', () => {
+  for (const box of [
+    {x: 34, y: 428, w: 436, h: 190},
+    {x: 482, y: 428, w: 436, h: 190},
+    {x: 34, y: 668, w: 436, h: 156},
+  ]) {
+    const detail = closeup('runaway', box);
+    for (let i = 0; i <= 60; i++) {
+      const {x, y, w, h, scale} = mixCamera(full, detail, i / 60);
+      assert.ok(w * scale <= 1793 && h * scale <= 920);
+      assert.ok(x <= box.x && y <= box.y);
+      assert.ok(x + w >= box.x + box.w && y + h >= box.y + box.h);
+      assert.ok(x >= 0 && y >= 0 && x + w <= 1400.001 && y + h <= 850.001);
     }
+  }
+});
+
+test('22 seconds at 60 Hz, with a monotonic ramp through each hold', () => {
+  assert.equal(duration, 1320);
+  for (const {frames} of shots) {
+    assert.equal(sourceFrame(15, frames), 15);
+    assert.ok(sourceFrame(frames - 1, frames) > frames);
+    for (let f = 1; f < frames; f++) assert.ok(sourceFrame(f, frames) > sourceFrame(f - 1, frames));
   }
 });

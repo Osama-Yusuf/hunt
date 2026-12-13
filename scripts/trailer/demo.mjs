@@ -36,26 +36,4 @@ export function freezeDemo(seed, epoch, home) {
   }
   applyAppearance('dark', 'hunt');
   document.querySelectorAll('.toast').forEach(el => el.remove());
-  // Keep identifiers legible at native resolution and use a compact terminal.
-  const style = document.createElement('style');
-  style.textContent = `
-    .film #tableBody .br { flex-shrink: 0 }
-    .film #stClean { max-width: 730px; margin-inline: auto }
-    .film #termModal .term-modal { width: 700px; height: 290px }
-    .film #tableBody [data-key="41388:3000"] .port-link, .film #searchInput:focus { color: #e6a187; caret-color: transparent }
-  `;
-  document.head.append(style);
-  // Only the two illustrated actions get fixtures. Neither can reach a process or PTY.
-  window.signalPort = async (action, pid) => {
-    if (action !== 'kill' || String(pid) !== '41388') throw Error('Unexpected signal target');
-    return new Response('{}', { status: 200 });
-  };
-  connection.send = msg => {
-    if (msg.type === 'term-open') {
-      if (msg.params.mux !== 'tmux' || msg.params.id !== 'storefront') throw Error('Unexpected terminal');
-      term.options.cursorBlink = false;
-      term.options.disableStdin = true;
-      term.write('\x1b[38;5;79mstorefront\x1b[0m  \x1b[90mfeat/checkout\x1b[0m\r\n$ npm run dev\r\n\r\n  Local:   http://localhost:3000\r\n  Ready', () => { window.transcriptReady = true; });
-    }
-  };
 }

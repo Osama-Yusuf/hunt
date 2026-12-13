@@ -1,39 +1,56 @@
-# Hunt launch film
+# Hunt desktop trailer
 
-From the repository root on macOS, run the following command.
+## Render an existing take
+
+From the repository root on macOS, with Node 22+, Google Chrome in Applications and FFmpeg with libx264 on PATH, run:
 
 ```sh
 ./scripts/trailer/render.sh
 ```
 
-Install Node 22+, Rust, Xcode Command Line Tools, Google Chrome in Applications, and FFmpeg with libx264 on PATH. The wrapper prepares the Hunt assets if needed, builds the debug demo server, installs the isolated Remotion package with npm ci, captures the UI, and renders all three exports. Allow several GB of temporary space, loopback for Hunt and Chrome, and network access for npm and the Latin Inter font. If the project lockfile is absent, the wrapper resolves it once using the exact direct pins and a November 28, 2026 registry cutoff.
+The renderer reads `scripts/trailer/remotion/public/live/take.mp4` and `beats.json`. Both are local recording inputs and the entire `public/live/` directory is gitignored. The first render installs the trailer's npm dependencies. Remotion uses Chrome to composite the film and loads Latin Inter from Google Fonts.
 
-| Output | Format |
+| Export | Format |
 | --- | --- |
-| `docs/hero.mp4` | 1920 × 1200, 60 fps, 22.4 s, silent H.264, CRF 20, faststart |
-| `docs/hero-poster.png` | Remotion still at frame 360, during the owner hold |
-| `docs/hero.gif` | Looping 1000 × 625 palette GIF, 15 fps, ≤10,000,000 bytes. The encoder reduces the palette first, then tries 12.5 fps if needed. |
+| `docs/hero.mp4` | Silent H.264, 1920 × 1200, 60 fps, 22 seconds, faststart |
+| `docs/hero-poster.png` | 1920 × 1200, frame 326, with the storefront tooltip over the filtered port 3000 row |
+| `docs/hero.gif` | Looping GIF, up to 1000 px wide. The encoder reduces dimensions, cadence and palette as needed to fit the 5 MB commit limit. |
 
-## Capture and edit
+Each cue records seconds into the take and a target rectangle in 1400 × 850 window points. Each point spans two source pixels. The edit in `remotion/src/edit.mjs` trims relative to the cues and accelerates the tail of each shot. The source window carries its own 10-point corner mask through the camera moves. To scrub the timeline, run `npx --no-install remotion studio src/index.jsx` from `scripts/trailer/remotion`.
 
-`capture.mjs` uses the temporary home, authenticated demo server, Chrome profile, and visible-path privacy check in `session.mjs`. Chrome paints a 1280 × 800 CSS viewport at device scale factor 2, yielding 2560 × 1600 source pixels. Each numbered PNG samples the real dashboard after the scheduled mouse or keyboard event. The capture steps native CSS transitions at 60 Hz and waits for paint. The final PNG of each clip doubles as its full-resolution reading hold.
+## Record the desktop window
 
-The terminal and Stop shots use two page-local demo fixtures. Hunt opens its own xterm modal with seeded storefront output. Home runs its normal Stop confirmation and toast after a fixture acknowledges PID 41388. Storage selects the seeded build directory to preview its size. The capture checks the filtered row, group, branch, and native hover tooltip, then checks the owner PNG for contrast inside the label bounds.
+1. Prepare the app assets and build a debug app with its own bundle identifier. Run these commands from the repo root with the Tauri 2 CLI and Xcode Command Line Tools installed.
 
-`remotion/public/clips/manifest.json` points to the last successful take. It contains the CSS-pixel viewport, element boxes, and sampled pointer positions. The composition fits the complete subject inside the chrome and holds the camera on the owner from the end of the push through 7.2 seconds. The terminal and Stop payoffs each use their original on-screen position. The four montage cuts share a window and caption baseline. The final dissolve lands on the opening frame.
+   ```sh
+   npm ci
+   npm run build:prep
+   cargo tauri build --debug --bundles app --no-sign --config '{"identifier":"com.hunt.trailer","bundle":{"createUpdaterArtifacts":false}}'
+   ```
 
-To edit after capture, open Studio from the project directory.
+2. Launch that bundle with a fresh demo data directory and its own port. If the trailer instance is already running, quit that instance before launching the new one.
 
-```sh
-cd scripts/trailer/remotion
-npx --no-install remotion studio src/index.jsx
-```
+   ```sh
+   trailer_data=$(mktemp -d)
+   open -n -g --env DEVDOCK_DEMO=1 --env "DEVDOCK_DATA=$trailer_data" \
+     --env DEVDOCK_PORT=4011 src-tauri/target/debug/bundle/macos/Hunt.app
+   ```
 
-For a quick poster check, run this in the same directory.
+3. Bring the demo app forward, unlock it with Touch ID and dismiss onboarding. Use Hunt's dark appearance and the flat Ports table. Put the entire window on the primary 2× Retina display at 1400 × 850 points. To set the exact size from Terminal:
 
-```sh
-npx --no-install remotion still src/index.jsx Hunt /tmp/hunt-owner.png --frame=360 \
-  --browser-executable="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
-```
+   ```sh
+   osascript -e 'tell application "System Events" to set size of front window of (first application process whose bundle identifier is "com.hunt.trailer") to {1400, 850}'
+   ```
 
-Review the owner at 600 px playback width. Check that the group and branch read clearly, the terminal shows its prompt, and the confirmation clears before the toast appears. To refresh the separate README screenshot gallery as well, use `./scripts/trailer/render.sh --screenshots` from the repo root. Captures, trailer exports, and node_modules are gitignored.
+4. Grant the recording terminal Screen Recording and Accessibility access in macOS System Settings. List AVFoundation devices and run the recorder, passing the name or index of the primary display. FFmpeg prints the device list to stderr.
+
+   ```sh
+   ffmpeg -hide_banner -f avfoundation -list_devices true -i ""
+   node scripts/trailer/live/live-take.mjs "Capture screen 0"
+   ```
+
+   The recorder compiles `live/input.swift`, locates the trailer window and drives its real cursor and keyboard. A separate demo server and Chrome mirror provide the control coordinates. FFmpeg records the display with the cursor included and crops to the window. Leave the window visible, stationary and focused until the recorder exits.
+
+   A completed recording replaces the two files in `remotion/public/live/`. To keep the current take, pass a fresh output directory as the second argument and copy the selected pair into `public/live/` before rendering. Review the first frame, the owner tooltip and the disk-map cut if the window layout or tab timing changes.
+
+The independent README screenshot gallery still uses the demo dashboard. To refresh it alongside the film, run `./scripts/trailer/render.sh --screenshots`.

@@ -1,25 +1,29 @@
-// Camera geometry in dashboard CSS pixels. Leave an inset around the entire
-// subject, including cards against a viewport edge and the bottom-right toast.
-export const screen = { w:1680, h:690 };
-export function union(...boxes) {
-  const x = Math.min(...boxes.map(r => r.x));
-  const y = Math.min(...boxes.map(r => r.y));
-  return { x, y, w:Math.max(...boxes.map(r => r.x+r.w))-x, h:Math.max(...boxes.map(r => r.y+r.h))-y };
+// Source coordinates stay in window points. The video supplies two pixels per point.
+export const full = {x: 0, y: 0, w: 1400, h: 850, scale: 1.08};
+const clamp = (value, max) => Math.min(Math.max(value, 0), max);
+
+function crop(cx, cy, w, h) {
+  return {x: clamp(cx - w / 2, full.w - w), y: clamp(cy - h / 2, full.h - h),
+    w, h, scale: Math.min(1792 / w, 850 / h)};
 }
 
-const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
-export function camera(box, viewport, maximum = 3.2) {
-  const scale = Math.min(maximum, (screen.w-120)/box.w, (screen.h-108)/box.h);
-  const left = (screen.w - scale*box.w)/2 - scale*box.x;
-  const top = (screen.h - scale*box.h)/2 - scale*box.y;
-  // Prefer native context over blank space, preserving a rim for edge targets.
-  return {
-    scale,
-    x:clamp(left, Math.min(0, screen.w - viewport.width*scale) - 28, 28),
-    y:clamp(top, Math.min(0, screen.h - viewport.height*scale) - 28, 28),
-  };
+export function closeup(name, box) {
+  const {x, y, w, h} = box;
+  switch (name) {
+    case 'search': return crop(x + w * 0.28, y + h, 745, 346);
+    // Keep the port on the left and the native chip tooltip on the right.
+    case 'owner': return crop(x + w * 0.295, y - h * 1.6, 864, 380);
+    case 'sessions': return crop(x + w * 0.29, y + h * 0.42, 825, 386);
+    case 'storage': return crop(x + w * 0.40, y + h * 0.82, 865, 403);
+    case 'machines': return crop(x + w * 0.25, y + h / 2, 728, 345);
+    default: return crop(x + w / 2, y + h / 2, w + 54, h + 47);
+  }
 }
+
 export function mixCamera(from, to, t) {
-  const mix = key => from[key] + (to[key] - from[key])*t;
-  return { x:mix('x'), y:mix('y'), scale:mix('scale') };
+  const mix = key => from[key] + (to[key] - from[key]) * t;
+  const w = mix('w'), h = mix('h');
+  const extent = key => from[key] * from.scale * (1 - t) + to[key] * to.scale * t;
+  const scale = Math.min(extent('w') / w, extent('h') / h);
+  return {x: mix('x'), y: mix('y'), w, h, scale};
 }
