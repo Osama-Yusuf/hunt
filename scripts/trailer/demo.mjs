@@ -34,7 +34,7 @@ export function freezeDemo(seed, epoch, home) {
   for (const id of ['home', 'sessions', 'coding', 'machines', 'containers', 'apps', 'storage', 'jobs']) {
     handleSourceData({ id, data: { ...DevDock.sourceData[id], ...seed[id] } });
   }
-  setTheme('dark');
+  applyAppearance('dark', 'hunt');
   document.querySelectorAll('.toast').forEach(el => el.remove());
   // Keep identifiers legible at native resolution and use a compact terminal.
   const style = document.createElement('style');

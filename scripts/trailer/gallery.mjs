@@ -45,9 +45,9 @@ export async function gallery({cdp, js, png, root, tmp, signal}) {
   await js('(' + galleryChrome + ')()');
   await tab('home');
   await still('home');
-  await js("setTheme('light')");
+  await js("applyAppearance('light', 'hunt')");
   await still('hero');
-  await js("setTheme('dark')");
+  await js("applyAppearance('dark', 'hunt')");
   await js('Onboarding.open(currentSettings)');
   await visible('.ob-ready');
   await still('onboarding');
