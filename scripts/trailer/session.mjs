@@ -1,9 +1,8 @@
 // Run with Node 22+ after building Hunt. See README.md in this directory.
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { constants } from 'node:fs';
-import { access, mkdir, mkdtemp, rm, stat } from 'node:fs/promises';
-import { delimiter, join, resolve } from 'node:path';
+import { mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { join } from 'node:path';
 import { randomInt } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -133,25 +132,6 @@ async function startDevDock() {
   }
 }
 
-async function findFfmpeg() {
-  const candidates = (process.env.PATH || '').split(delimiter).map(dir => resolve(dir, 'ffmpeg'));
-  for (const file of [...candidates, '/opt/homebrew/bin/ffmpeg']) {
-    try {
-      await access(file, constants.X_OK);
-      if ((await stat(file)).isFile()) return file;
-    } catch { /* Try the next PATH entry. */ }
-  }
-  throw Error('ffmpeg executable missing from PATH and /opt/homebrew/bin');
-}
-
-async function encode(exe, args) {
-  signal.throwIfAborted();
-  const child = spawn(exe, ['-v', 'error', '-y', ...args], { cwd: tmp, stdio: ['ignore', 'ignore', 'inherit'] });
-  children.push(child);
-  const [code] = await once(child, 'close', { signal });
-  if (code !== 0) throw Error('ffmpeg exited: ' + code);
-}
-
 async function stopChild(child) {
   if (!child.pid || child.exitCode !== null || child.signalCode !== null) return;
   for (const sig of ['SIGTERM', 'SIGKILL']) {
@@ -182,7 +162,6 @@ async function cleanup() {
 
 export async function runCapture(render) {
   try {
-    const ffmpeg = await findFfmpeg();
     await mkdir(home);
     const auth = await startDevDock();
     const browser = await start('/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
@@ -203,7 +182,7 @@ export async function runCapture(render) {
       const { data } = await cdp('Page.captureScreenshot', { format: 'png', captureBeyondViewport: false });
       return Buffer.from(data, 'base64');
     };
-    await render({ cdp, js, png, auth, root, tmp, home, signal, encode: args => encode(ffmpeg, args) });
+    await render({ cdp, js, png, auth, root, tmp, home, signal });
   } finally {
     for (const err of await cleanup()) {
       process.exitCode ||= 1;

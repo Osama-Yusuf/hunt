@@ -1,1 +1,1 @@
-The README capture now builds the trailer, reduced-motion poster and dashboard screenshots. The original command runs the new renderer. See the [regeneration instructions](../trailer/README.md).
+Run `node scripts/demo-gif/capture.mjs` from the repository root to regenerate the README trailer and dashboard screenshot gallery. For the trailer alone, use `./scripts/trailer/render.sh`. See the [trailer instructions](../trailer/README.md).

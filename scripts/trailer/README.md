@@ -1,21 +1,39 @@
-# Hunt README trailer
+# Hunt launch film
 
-On macOS, install Node 22+, Rust, Xcode Command Line Tools, Google Chrome in Applications, and FFmpeg with libx264 on PATH. From the repository root, regenerate the trailer and all 15 dashboard screenshots with one command.
+From the repository root on macOS, run the following command.
 
 ```sh
-npm ci --ignore-scripts && npm run build:prep && cargo build --manifest-path src-tauri/Cargo.toml && node scripts/trailer/render.mjs
+./scripts/trailer/render.sh
 ```
 
-On a prepared checkout, run `node scripts/trailer/render.mjs`. The renderer starts its own authenticated loopback demo server and Chrome profile inside a temporary directory. Allow several GB of temporary space for the numbered PNGs. Ctrl-C stops the children and cleans up.
+Install Node 22+, Rust, Xcode Command Line Tools, Google Chrome in Applications, and FFmpeg with libx264 on PATH. The wrapper prepares the Hunt assets if needed, builds the debug demo server, installs the isolated Remotion package with npm ci, captures the UI, and renders all three exports. Allow several GB of temporary space, loopback for Hunt and Chrome, and network access for npm and the Latin Inter font. If the project lockfile is absent, the wrapper resolves it once using the exact direct pins and a November 28, 2026 registry cutoff.
 
-The 22.4-second silent master is `docs/hero.mp4` at 1600 × 1000, 60 fps. The GIF starts at 1120 × 700 and 12.5 fps. The encoder retries at smaller sizes if needed to meet 6 MB. Frame 360 is the full-resolution `docs/hero-poster.png`. The dashboard stills use their original 1440 × 900 framing with a Hunt title bar. A successful render replaces the media in `docs/` and removes the retired demo GIF if the README has dropped its reference.
+| Output | Format |
+| --- | --- |
+| `docs/hero.mp4` | 1920 × 1200, 60 fps, 22.4 s, silent H.264, CRF 20, faststart |
+| `docs/hero-poster.png` | Remotion still at frame 360, during the owner hold |
+| `docs/hero.gif` | Looping 1000 × 625 palette GIF, 15 fps, ≤10,000,000 bytes. The encoder reduces the palette first, then tries 12.5 fps if needed. |
 
-## How the capture works
+## Capture and edit
 
-`dashboard.mjs` reads the repository's demo seed, fixes its dates, disables live updates and captures the real UI at each interaction. Each source image passes the private-path guard before entering the compositor. The renderer types into Ports and activates the storefront session's open action. Two page-local fixtures supply the terminal transcript and the successful Stop response. Storage opens Clean to display the estimate for `mobile-api/target`.
+`capture.mjs` uses the temporary home, authenticated demo server, Chrome profile, and visible-path privacy check in `session.mjs`. Chrome paints a 1280 × 800 CSS viewport at device scale factor 2, yielding 2560 × 1600 source pixels. Each numbered PNG samples the real dashboard after the scheduled mouse or keyboard event. The capture steps native CSS transitions at 60 Hz and waits for paint. The final PNG of each clip doubles as its full-resolution reading hold.
 
-`timeline.mjs` specifies cuts and easing in integer frames. In a blank page with virtual time paused, `stage.mjs` positions the window, detail crops, pointer, spotlight and captions using each source element's measured bounds. Chrome screenshots every frame, including holds. Frame 1343 must match frame zero before encoding begins. Typography uses the local system sans and monospace fonts. The end card uses `assets/icon.svg`.
+The terminal and Stop shots use two page-local demo fixtures. Hunt opens its own xterm modal with seeded storefront output. Home runs its normal Stop confirmation and toast after a fixture acknowledges PID 41388. Storage selects the seeded build directory to preview its size. The capture checks the filtered row, group, branch, and native hover tooltip, then checks the owner PNG for contrast inside the label bounds.
 
-Run the offline checks with `node --test scripts/trailer/timeline.test.mjs`. For visual review, play the GIF at 600 px wide and pause at 6 seconds to check the port, project and branch. Play the MP4 through the terminal and Stop sequence, then watch the end card loop back to the opening question.
+`remotion/public/clips/manifest.json` points to the last successful take. It contains the CSS-pixel viewport, element boxes, and sampled pointer positions. The composition fits the complete subject inside the chrome and holds the camera on the owner from the end of the push through 7.2 seconds. The terminal and Stop payoffs each use their original on-screen position. The four montage cuts share a window and caption baseline. The final dissolve lands on the opening frame.
 
-The README embeds the GIF in a relative `<picture>`, requests the owner poster for reduced motion and links to the repository MP4 for HD playback. GitHub documents picture and relative image support, GIF motion preferences, and a separate upload flow for video attachments. [README image support](https://docs.github.com/en/get-started/writing-on-github/getting-started-with-writing-and-formatting-on-github/basic-writing-and-formatting-syntax#the-picture-element) · [Motion preferences](https://docs.github.com/en/account-and-profile/how-tos/account-settings/managing-accessibility-settings#managing-motion) · [Video attachments](https://docs.github.com/en/get-started/writing-on-github/working-with-advanced-formatting/attaching-files)
+To edit after capture, open Studio from the project directory.
+
+```sh
+cd scripts/trailer/remotion
+npx --no-install remotion studio src/index.jsx
+```
+
+For a quick poster check, run this in the same directory.
+
+```sh
+npx --no-install remotion still src/index.jsx Hunt /tmp/hunt-owner.png --frame=360 \
+  --browser-executable="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+```
+
+Review the owner at 600 px playback width. Check that the group and branch read clearly, the terminal shows its prompt, and the confirmation clears before the toast appears. To refresh the separate README screenshot gallery as well, use `./scripts/trailer/render.sh --screenshots` from the repo root. Captures, trailer exports, and node_modules are gitignored.
