@@ -13,10 +13,10 @@ import (
 	"time"
 )
 
-const updateUnit = "/etc/systemd/system/devdock-agent-update"
-const updatePlist = "/Library/LaunchDaemons/dev.devdock.agent-update.plist"
-const updateJob = "system/dev.devdock.agent-update"
-const reloadJob = "dev.devdock.agent-update-reload"
+const updateUnit = "/etc/systemd/system/hunt-agent-update"
+const updatePlist = "/Library/LaunchDaemons/dev.hunt.agent-update.plist"
+const updateJob = "system/dev.hunt.agent-update"
+const reloadJob = "dev.hunt.agent-update-reload"
 
 func updaterFiles(manager string, p Paths) map[string]string {
 	request := filepath.Join(p.State, "update-request")
@@ -50,7 +50,7 @@ WantedBy=timers.target
 	case "launchd":
 		return map[string]string{updatePlist: fmt.Sprintf(`<?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0"><dict>
-<key>Label</key><string>dev.devdock.agent-update</string>
+<key>Label</key><string>dev.hunt.agent-update</string>
 <key>ProgramArguments</key><array><string>%s</string><string>update</string></array>
 <key>WatchPaths</key><array><string>%s</string></array>
 <key>StartCalendarInterval</key><dict><key>Hour</key><integer>3</integer><key>Minute</key><integer>0</integer></dict>
@@ -103,7 +103,7 @@ func rootGroup(gid uint32) bool {
 }
 
 func installUpdater() error {
-	if os.Getenv("DEVDOCK_AGENT_HOME") != "" {
+	if agentEnv("AGENT_HOME") != "" {
 		return nil
 	}
 	if err := needRoot(); err != nil {
@@ -135,7 +135,7 @@ func installUpdater() error {
 				return err
 			}
 		}
-		return sh("systemctl", "enable", "--now", "--no-block", "devdock-agent-update.path", "devdock-agent-update.timer")
+		return sh("systemctl", "enable", "--now", "--no-block", "hunt-agent-update.path", "hunt-agent-update.timer")
 	case "launchd":
 		if sh("launchctl", "print", updateJob) != nil {
 			return sh("launchctl", "bootstrap", "system", updatePlist)

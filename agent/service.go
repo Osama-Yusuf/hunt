@@ -24,7 +24,7 @@ type svcUser struct {
 }
 
 func serviceUser(s Scope) svcUser {
-	u := svcUser{name: "devdock-agent", docker: s.Containers, kill: s.Actions}
+	u := svcUser{name: "hunt-agent", docker: s.Containers, kill: s.Actions}
 	if isDarwin() {
 		// a Mac's Docker socket lives in the user's home: run as the admin who installed it
 		u.name = os.Getenv("SUDO_USER")
@@ -90,9 +90,9 @@ func chownR(dir string, uid, gid int) {
 	})
 }
 
-const systemdUnit = "/etc/systemd/system/devdock-agent.service"
-const openrcScript = "/etc/init.d/devdock-agent"
-const launchdPlist = "/Library/LaunchDaemons/dev.devdock.agent.plist"
+const systemdUnit = "/etc/systemd/system/hunt-agent.service"
+const openrcScript = "/etc/init.d/hunt-agent"
+const launchdPlist = "/Library/LaunchDaemons/dev.hunt.agent.plist"
 
 func initSystem() string {
 	switch {
@@ -116,7 +116,7 @@ func installService(p Paths, u svcUser) error {
 	for i := 0; i < 6; i++ {
 		time.Sleep(500 * time.Millisecond)
 		if !serviceRunning() {
-			return fmt.Errorf("it started and then stopped: run `devdock-agent doctor` to see why")
+			return fmt.Errorf("it started and then stopped: run `hunt-agent doctor` to see why")
 		}
 	}
 	return nil
@@ -185,16 +185,16 @@ WantedBy=multi-user.target
 		if err := sh("systemctl", "daemon-reload"); err != nil {
 			return err
 		}
-		return sh("systemctl", "enable", "--now", "devdock-agent")
+		return sh("systemctl", "enable", "--now", "hunt-agent")
 	case "openrc":
-		log := "/var/log/devdock-agent.log"
+		log := "/var/log/hunt-agent.log"
 		f, err := os.OpenFile(log, os.O_CREATE|os.O_WRONLY, 0o640)
 		if err == nil {
 			f.Close()
 			chown(log, u.uid, u.gid)
 		}
 		script := fmt.Sprintf(`#!/sbin/openrc-run
-name="devdock-agent"
+name="hunt-agent"
 description="Hunt agent"
 command="%s"
 command_args="run"
@@ -211,13 +211,13 @@ depend() {
 		if err := os.WriteFile(openrcScript, []byte(script), 0o755); err != nil {
 			return err
 		}
-		_ = sh("rc-update", "add", "devdock-agent", "default")
-		return sh("rc-service", "devdock-agent", "restart")
+		_ = sh("rc-update", "add", "hunt-agent", "default")
+		return sh("rc-service", "hunt-agent", "restart")
 	case "launchd":
 		plist := fmt.Sprintf(`<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
-  <key>Label</key><string>dev.devdock.agent</string>
+  <key>Label</key><string>dev.hunt.agent</string>
   <key>ProgramArguments</key><array><string>%s</string><string>run</string></array>
   <key>UserName</key><string>%s</string>
   <key>RunAtLoad</key><true/>
@@ -225,26 +225,26 @@ depend() {
   <key>ThrottleInterval</key><integer>5</integer>
   <key>ProcessType</key><string>Background</string>
   <key>LowPriorityIO</key><true/>
-  <key>StandardErrorPath</key><string>/Library/Logs/devdock-agent.log</string>
+  <key>StandardErrorPath</key><string>/Library/Logs/hunt-agent.log</string>
 </dict></plist>
 `, p.Bin, u.name)
-		_ = sh("launchctl", "bootout", "system/dev.devdock.agent")
+		_ = sh("launchctl", "bootout", "system/dev.hunt.agent")
 		if err := os.WriteFile(launchdPlist, []byte(plist), 0o644); err != nil {
 			return err
 		}
 		return sh("launchctl", "bootstrap", "system", launchdPlist)
 	}
-	return fmt.Errorf("no systemd, OpenRC or launchd here: run `devdock-agent run` under your own supervisor")
+	return fmt.Errorf("no systemd, OpenRC or launchd here: run `hunt-agent run` under your own supervisor")
 }
 
 func restartService() error {
 	switch initSystem() {
 	case "systemd":
-		return sh("systemctl", "restart", "devdock-agent")
+		return sh("systemctl", "restart", "hunt-agent")
 	case "openrc":
-		return sh("rc-service", "devdock-agent", "restart")
+		return sh("rc-service", "hunt-agent", "restart")
 	case "launchd":
-		return sh("launchctl", "kickstart", "-k", "system/dev.devdock.agent")
+		return sh("launchctl", "kickstart", "-k", "system/dev.hunt.agent")
 	}
 	return fmt.Errorf("no service manager")
 }
@@ -252,11 +252,11 @@ func restartService() error {
 func serviceRunning() bool {
 	switch initSystem() {
 	case "systemd":
-		return exec.Command("systemctl", "is-active", "--quiet", "devdock-agent").Run() == nil
+		return exec.Command("systemctl", "is-active", "--quiet", "hunt-agent").Run() == nil
 	case "openrc":
-		return exec.Command("rc-service", "devdock-agent", "status").Run() == nil
+		return exec.Command("rc-service", "hunt-agent", "status").Run() == nil
 	case "launchd":
-		out, _ := exec.Command("launchctl", "print", "system/dev.devdock.agent").Output()
+		out, _ := exec.Command("launchctl", "print", "system/dev.hunt.agent").Output()
 		return strings.Contains(string(out), "state = running")
 	}
 	return false
@@ -269,36 +269,36 @@ func uninstall() error {
 	p := paths()
 	switch initSystem() {
 	case "systemd":
-		_ = sh("systemctl", "disable", "--now", "devdock-agent-update.timer", "devdock-agent-update.path")
-		_ = sh("systemctl", "stop", "devdock-agent-update.service")
+		_ = sh("systemctl", "disable", "--now", "hunt-agent-update.timer", "hunt-agent-update.path")
+		_ = sh("systemctl", "stop", "hunt-agent-update.service")
 		for path := range updaterFiles("systemd", p) {
 			_ = os.Remove(path)
 		}
-		_ = sh("systemctl", "disable", "--now", "devdock-agent")
+		_ = sh("systemctl", "disable", "--now", "hunt-agent")
 		_ = os.Remove(systemdUnit)
 		_ = sh("systemctl", "daemon-reload")
 	case "openrc":
-		_ = sh("rc-service", "devdock-agent", "stop")
-		_ = sh("rc-update", "del", "devdock-agent", "default")
+		_ = sh("rc-service", "hunt-agent", "stop")
+		_ = sh("rc-update", "del", "hunt-agent", "default")
 		_ = os.Remove(openrcScript)
 	case "launchd":
 		_ = sh("launchctl", "remove", reloadJob)
 		_ = sh("launchctl", "bootout", updateJob)
 		_ = os.Remove(updatePlist)
-		_ = sh("launchctl", "bootout", "system/dev.devdock.agent")
+		_ = sh("launchctl", "bootout", "system/dev.hunt.agent")
 		_ = os.Remove(launchdPlist)
 	}
 	_ = os.RemoveAll(p.State)
 	_ = os.RemoveAll(filepath.Dir(p.Config))
 	if !isDarwin() {
 		if has("userdel") {
-			_ = sh("userdel", "devdock-agent")
+			_ = sh("userdel", "hunt-agent")
 		} else if has("deluser") {
-			_ = sh("deluser", "devdock-agent")
+			_ = sh("deluser", "hunt-agent")
 		}
 	}
 	_ = os.Remove(p.Bin)
-	fmt.Println("Removed devdock-agent, its service, config and keys. Remove the machine in Hunt too.")
+	fmt.Println("Removed hunt-agent, its service, config and keys. Remove the machine in Hunt too.")
 	return nil
 }
 

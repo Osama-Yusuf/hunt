@@ -144,9 +144,9 @@ func update(args []string) error {
 	}
 	p := paths()
 	manager := initSystem()
-	systemInstall := os.Getenv("DEVDOCK_AGENT_HOME") == ""
+	systemInstall := agentEnv("AGENT_HOME") == ""
 	hasUpdater := systemInstall && (manager == "systemd" || manager == "launchd")
-	file, err := os.CreateTemp(filepath.Dir(p.Bin), ".devdock-agent-*")
+	file, err := os.CreateTemp(filepath.Dir(p.Bin), ".hunt-agent-*")
 	if err != nil {
 		return err
 	}

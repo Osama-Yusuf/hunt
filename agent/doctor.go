@@ -28,7 +28,7 @@ func doctor(fix bool) int {
 			fmt.Println("     →", hint)
 		}
 	}
-	fmt.Printf("devdock-agent %s doctor\n", version)
+	fmt.Printf("hunt-agent %s doctor\n", version)
 
 	cfg, err := loadConfig(p.Config)
 	if err != nil {
@@ -76,7 +76,7 @@ func doctor(fix bool) int {
 		fail(fmt.Sprintf("%s is %o, owner %d", what, st.Mode().Perm(), sys.Uid), "run `"+p.commandHint("doctor --fix")+"`")
 	}
 	root := 0
-	if os.Getenv("DEVDOCK_AGENT_HOME") != "" {
+	if agentEnv("AGENT_HOME") != "" {
 		root = -1 // trial setup in a folder: ownership isn't ours to judge
 	}
 	checkMode(p.Config, 0o640, root, u.gid, "config")
@@ -175,7 +175,7 @@ func doctor(fix bool) int {
 func agentRSS() int64 {
 	switch initSystem() {
 	case "systemd":
-		out, _ := exec.Command("systemctl", "show", "-p", "MainPID", "--value", "devdock-agent").Output()
+		out, _ := exec.Command("systemctl", "show", "-p", "MainPID", "--value", "hunt-agent").Output()
 		pid := strings.TrimSpace(string(out))
 		for _, l := range strings.Split(readText("/proc/"+pid+"/status"), "\n") {
 			if v, ok := strings.CutPrefix(l, "VmRSS:"); ok {
@@ -184,7 +184,7 @@ func agentRSS() int64 {
 			}
 		}
 	case "launchd":
-		out, _ := exec.Command("pgrep", "-f", "devdock-agent run").Output()
+		out, _ := exec.Command("pgrep", "-f", "hunt-agent run").Output()
 		if pid := strings.Fields(string(out)); len(pid) > 0 {
 			rss, _ := exec.Command("ps", "-o", "rss=", "-p", pid[0]).Output()
 			kb, _ := strconv.ParseInt(strings.TrimSpace(string(rss)), 10, 64)

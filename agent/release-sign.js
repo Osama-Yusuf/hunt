@@ -7,11 +7,13 @@
 //   node agent/release-sign.js sign <file>     writes <file>.sig (SSHSIG, for install-agent.sh)
 //   node agent/release-sign.js raw <file>      writes <file>.sig (base64 Ed25519, for the agent's self-update)
 //
-// Key: $DEVDOCK_RELEASE_KEY or ~/.config/devdock/release-key.pem
+// Key: $HUNT_RELEASE_KEY or ~/.config/hunt/release-key.pem
 const crypto = require('crypto'), fs = require('fs'), os = require('os'), path = require('path');
 
-const KEY = process.env.DEVDOCK_RELEASE_KEY || path.join(os.homedir(), '.config/devdock/release-key.pem');
-const NS = 'devdock-release';
+const keyPath = dir => path.join(os.homedir(), '.config', dir, 'release-key.pem');
+const KEY = process.env.HUNT_RELEASE_KEY ?? process.env.DEVDOCK_RELEASE_KEY ??
+  (fs.existsSync(keyPath('hunt')) || !fs.existsSync(keyPath('devdock')) ? keyPath('hunt') : keyPath('devdock'));
+const NS = process.argv[2] === 'sign-legacy' ? 'devdock-release' : 'hunt-release';
 const str = b => { b = Buffer.from(b); const n = Buffer.alloc(4); n.writeUInt32BE(b.length); return Buffer.concat([n, b]); };
 const raw = pub => pub.export({ format: 'der', type: 'spki' }).subarray(-32);
 const sshPub = pub => Buffer.concat([str('ssh-ed25519'), str(raw(pub))]);
@@ -36,8 +38,8 @@ if (cmd === 'keygen') {
   const pub = crypto.createPublicKey(load());
   console.log(`install-agent.sh:  ssh-ed25519 ${sshPub(pub).toString('base64')}`);
   console.log(`-X main.updateKey=${raw(pub).toString('base64')}`);
-} else if (cmd === 'sign' && file) {
-  fs.writeFileSync(file + '.sig', sign(load(), fs.readFileSync(file)));
+} else if ((cmd === 'sign' || cmd === 'sign-legacy') && file) {
+  fs.writeFileSync(file + (cmd === 'sign' ? '.hunt.sig' : '.sig'), sign(load(), fs.readFileSync(file)));
   console.log(`Signed ${file}.sig`);
 } else if (cmd === 'raw' && file) {
   fs.writeFileSync(file + '.sig', crypto.sign(null, fs.readFileSync(file), load()).toString('base64') + '\n');

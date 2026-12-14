@@ -1,3 +1,3 @@
-module devdock-agent
+module hunt-agent
 
 go 1.23

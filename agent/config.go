@@ -49,18 +49,33 @@ type Paths struct{ Config, State, Bin string }
 
 func defaultPaths() Paths {
 	if runtime.GOOS == "darwin" {
-		d := "/Library/Application Support/DevDock Agent"
-		return Paths{Config: filepath.Join(d, "config.json"), State: filepath.Join(d, "state"), Bin: "/usr/local/bin/devdock-agent"}
+		d := "/Library/Application Support/Hunt Agent"
+		return Paths{Config: filepath.Join(d, "config.json"), State: filepath.Join(d, "state"), Bin: "/usr/local/bin/hunt-agent"}
 	}
-	return Paths{Config: "/etc/devdock-agent/config.json", State: "/var/lib/devdock-agent", Bin: "/usr/local/bin/devdock-agent"}
+	return Paths{Config: "/etc/hunt-agent/config.json", State: "/var/lib/hunt-agent", Bin: "/usr/local/bin/hunt-agent"}
 }
 
-// DEVDOCK_AGENT_HOME runs everything from one folder, for tests and unprivileged trials
+// HUNT_AGENT_HOME runs everything from one folder, for tests and unprivileged trials
 func paths() Paths {
-	if h := os.Getenv("DEVDOCK_AGENT_HOME"); h != "" {
-		return Paths{Config: filepath.Join(h, "config.json"), State: filepath.Join(h, "state"), Bin: filepath.Join(h, "devdock-agent")}
+	if h := agentEnv("AGENT_HOME"); h != "" {
+		return Paths{Config: filepath.Join(h, "config.json"), State: filepath.Join(h, "state"), Bin: filepath.Join(h, "hunt-agent")}
 	}
-	return defaultPaths()
+	// An old unit restarts the new executable before the privileged handoff.
+	current := defaultPaths()
+	if exists, err := present(current.Config); !exists && err == nil {
+		old := legacyPaths()
+		if exists, err := present(old.Config); exists || err != nil {
+			return old
+		}
+	}
+	// A Linux interruption can leave config and state on opposite sides of the move.
+	if self, err := os.Executable(); err == nil && self == legacyPaths().Bin {
+		old := legacyPaths()
+		if exists, _ := present(old.State); exists {
+			current.State = old.State
+		}
+	}
+	return current
 }
 
 func loadConfig(p string) (*Config, error) {

@@ -6,7 +6,7 @@ package main
 // no certificate authority to trust, nothing to expire mid-flight. The agent learns the
 // master's fingerprint from the install command. The master learns the agent's at pairing:
 // the agent proves it holds the one-time token from that same command with
-//   HMAC-SHA256(token, "devdock-pair-v1|" + agentFP + "|" + masterFP)
+//   HMAC-SHA256(token, pairDomain + agentFP + "|" + masterFP)
 // so a machine in the middle can't pose as the agent (no token) or as the master (no key).
 
 import (
@@ -38,6 +38,18 @@ func loadOrCreateIdentity(state string) (tls.Certificate, error) {
 	certPath, keyPath := filepath.Join(state, "cert.pem"), filepath.Join(state, "key.pem")
 	if c, err := tls.LoadX509KeyPair(certPath, keyPath); err == nil {
 		return c, nil
+	} else {
+		// An incomplete or inaccessible regular identity must never be replaced
+		// by a freshly generated key during a service-account transition.
+		for _, path := range []string{certPath, keyPath} {
+			st, statErr := os.Lstat(path)
+			if statErr != nil && !os.IsNotExist(statErr) {
+				return tls.Certificate{}, statErr
+			}
+			if st != nil && st.Mode().IsRegular() {
+				return tls.Certificate{}, err
+			}
+		}
 	}
 	if err := os.MkdirAll(state, 0o700); err != nil {
 		return tls.Certificate{}, err
@@ -50,7 +62,7 @@ func loadOrCreateIdentity(state string) (tls.Certificate, error) {
 	host, _ := os.Hostname()
 	tmpl := &x509.Certificate{
 		SerialNumber: serial,
-		Subject:      pkix.Name{CommonName: "devdock-agent " + host},
+		Subject:      pkix.Name{CommonName: "hunt-agent " + host},
 		NotBefore:    time.Now().Add(-time.Hour),
 		NotAfter:     time.Now().AddDate(20, 0, 0), // pinned, not CA-validated: expiry would only break pairing
 		KeyUsage:     x509.KeyUsageDigitalSignature,
@@ -96,7 +108,7 @@ func serverTLS(cert tls.Certificate, masterFP string) *tls.Config {
 
 func pairProof(token, agentFP, masterFP string) string {
 	m := hmac.New(sha256.New, []byte(token))
-	m.Write([]byte("devdock-pair-v1|" + agentFP + "|" + masterFP))
+	m.Write([]byte(pairDomain + agentFP + "|" + masterFP))
 	return hex.EncodeToString(m.Sum(nil))
 }
 
@@ -111,7 +123,11 @@ func newToken() string {
 // writeNew refuses an existing path, links included: install runs as root in a folder the
 // agent user owns, and a planted key.pem -> /etc/shadow must not get written through
 func writeNew(p string, b []byte, mode os.FileMode) error {
-	_ = os.Remove(p) // removes a link itself, never its target
+	if info, err := os.Lstat(p); err == nil && info.Mode()&os.ModeSymlink != 0 {
+		if err := os.Remove(p); err != nil {
+			return err
+		}
+	}
 	f, err := os.OpenFile(p, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
 	if err != nil {
 		return err

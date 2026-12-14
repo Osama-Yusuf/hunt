@@ -93,6 +93,7 @@ type Snapshot struct {
 	DiskIO     *DiskIO     `json:"diskIO,omitempty"`
 	DockerDisk *DockerDisk `json:"dockerDisk,omitempty"`
 	Version    string      `json:"version"`
+	Binary     string      `json:"binary"`
 	At         int64       `json:"at"`
 	Uptime     int64       `json:"uptime"`
 	Scope      Scope       `json:"scope"`
@@ -254,7 +255,7 @@ func machineID(raw string) string {
 	if raw == "" {
 		raw, _ = os.Hostname()
 	}
-	h := sha256.Sum256([]byte("devdock-machine-v1|" + raw))
+	h := sha256.Sum256([]byte(machineDomain + raw))
 	return hex.EncodeToString(h[:8])
 }
 

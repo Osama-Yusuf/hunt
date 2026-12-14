@@ -1,4 +1,4 @@
-// devdock-agent: a small, read-mostly exporter for Hunt. See README.md in this folder.
+// hunt-agent: a small, read-mostly exporter for Hunt. See README.md in this folder.
 package main
 
 import (
@@ -19,7 +19,7 @@ import (
 
 var version = "dev" // set at build: -ldflags "-X main.version=1.0.0"
 
-const usage = `devdock-agent %s — Hunt's agent for your servers
+const usage = `hunt-agent %s — Hunt's agent for your servers
 
   install    set up this machine (Hunt gives you the full command)
   status     what this agent shares, whether it's paired, and how to reach it
@@ -38,6 +38,9 @@ func main() {
 		os.Exit(2)
 	}
 	cmd, args := os.Args[1], os.Args[2:]
+	if err := migrateCommand(cmd, args); err != nil {
+		log.Fatal(err)
+	}
 	var err error
 	switch cmd {
 	case "run":
@@ -64,7 +67,7 @@ func main() {
 		os.Exit(2)
 	}
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "devdock-agent:", err)
+		fmt.Fprintln(os.Stderr, "hunt-agent:", err)
 		os.Exit(1)
 	}
 }
@@ -84,7 +87,7 @@ func run() error {
 }
 
 func needRoot() error {
-	if os.Getenv("DEVDOCK_AGENT_HOME") == "" && os.Geteuid() != 0 {
+	if agentEnv("AGENT_HOME") == "" && os.Geteuid() != 0 {
 		return fmt.Errorf("run this with sudo")
 	}
 	return nil
@@ -100,8 +103,8 @@ func (p Paths) commandHint(command string) string {
 		}
 		return "'" + strings.ReplaceAll(path, "'", `'\''`) + "'"
 	}
-	if home := os.Getenv("DEVDOCK_AGENT_HOME"); home != "" {
-		return "DEVDOCK_AGENT_HOME=" + quotePath(home) + " " + quotePath(p.Bin) + " " + command
+	if home := agentEnv("AGENT_HOME"); home != "" {
+		return "HUNT_AGENT_HOME=" + quotePath(home) + " " + quotePath(p.Bin) + " " + command
 	}
 	return "sudo " + quotePath(p.Bin) + " " + command
 }
@@ -136,7 +139,7 @@ func parseScope(s string) (Scope, error) {
 func install(args []string) error {
 	fs := flag.NewFlagSet("install", flag.ContinueOnError)
 	masterFP := fs.String("master", "", "SHA-256 fingerprint of Hunt's key (from the install command)")
-	token := fs.String("token", "", "one-time pairing token; prefer $DEVDOCK_TOKEN, which other users can't read")
+	token := fs.String("token", "", "one-time pairing token; prefer $HUNT_TOKEN, which other users can't read")
 	actionKey := fs.String("action-key", "", "Hunt's Touch ID key, needed for actions")
 	scopeArg := fs.String("scope", "recommended", "what to share: system,processes,ports,containers")
 	port := fs.Int("port", 7337, "port to listen on")
@@ -149,7 +152,7 @@ func install(args []string) error {
 		return err
 	}
 	if *token == "" {
-		*token = os.Getenv("DEVDOCK_TOKEN")
+		*token = agentEnv("TOKEN")
 	}
 	if len(*masterFP) != 64 || len(*token) != 64 {
 		return fmt.Errorf("--master and --token come from Hunt: Machines → Add machine")
@@ -174,7 +177,7 @@ func install(args []string) error {
 	}
 	p := paths()
 	svcUser := serviceUser(scope)
-	fmt.Println("Setting up devdock-agent", version)
+	fmt.Println("Setting up hunt-agent", version)
 	step := func(what string, err error) error {
 		if err != nil {
 			fmt.Printf("  ✗ %s: %v\n", what, err)
@@ -265,7 +268,7 @@ func status() error {
 		}
 		return "no"
 	}
-	fmt.Printf("devdock-agent %s\n  paired:      %s\n  listening:   %s, from %s networks\n  agent key:   %s\n  master key:  %s…\n",
+	fmt.Printf("hunt-agent %s\n  paired:      %s\n  listening:   %s, from %s networks\n  agent key:   %s\n  master key:  %s…\n",
 		version, on(pr.Paired), cfg.Listen, cfg.Networks, fp, cfg.MasterFP[:16])
 	s := cfg.Scope
 	fmt.Printf("  shares:      system %s, processes %s, ports %s, containers %s\n  can act:     actions %s, terminal %s\n",
@@ -289,9 +292,14 @@ func copySelf(dst string) error {
 	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
 		return err
 	}
-	tmp := dst + ".new"
-	out, err := os.OpenFile(tmp, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o755)
+	out, err := os.CreateTemp(filepath.Dir(dst), ".hunt-install-*")
 	if err != nil {
+		return err
+	}
+	tmp := out.Name()
+	defer os.Remove(tmp)
+	if err := out.Chmod(0755); err != nil {
+		out.Close()
 		return err
 	}
 	if _, err := io.Copy(out, src); err != nil {

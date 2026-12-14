@@ -38,7 +38,10 @@ func startAgent(t *testing.T, scope Scope) (addr string, master tls.Certificate,
 	if err != nil {
 		t.Fatal(err)
 	}
-	ln, _ := net.Listen("tcp", "127.0.0.1:0")
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
 	addr = ln.Addr().String()
 	ln.Close()
 	token = newToken()
@@ -164,12 +167,12 @@ func TestUpdatesNeedAValidSignature(t *testing.T) {
 }
 
 func TestCommandHint(t *testing.T) {
-	t.Setenv("DEVDOCK_AGENT_HOME", "")
-	if got := paths().commandHint("pair"); got != "sudo '/usr/local/bin/devdock-agent' pair" {
+	t.Setenv("HUNT_AGENT_HOME", "")
+	if got := defaultPaths().commandHint("pair"); got != "sudo '/usr/local/bin/hunt-agent' pair" {
 		t.Fatalf("system pairing hint: %s", got)
 	}
 
-	home := filepath.Join(t.TempDir(), "DevDock's $trial")
+	home := filepath.Join(t.TempDir(), "Hunt's $trial")
 	cwd, err := os.Getwd()
 	if err != nil {
 		t.Fatal(err)
@@ -178,27 +181,27 @@ func TestCommandHint(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("DEVDOCK_AGENT_HOME", rel)
+	t.Setenv("HUNT_AGENT_HOME", rel)
 	if err := os.Mkdir(home, 0o700); err != nil {
 		t.Fatal(err)
 	}
 	p := paths()
-	script := "#!/bin/sh\nprintf '%s\\n' \"$DEVDOCK_AGENT_HOME\" \"$0\" \"$@\"\n"
+	script := "#!/bin/sh\nprintf '%s\\n' \"$HUNT_AGENT_HOME\" \"$0\" \"$@\"\n"
 	if err := os.WriteFile(p.Bin, []byte(script), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	hint := p.commandHint("doctor --fix")
-	t.Setenv("DEVDOCK_AGENT_HOME", "")
+	t.Setenv("HUNT_AGENT_HOME", "")
 	cmd := exec.Command("sh", "-c", hint)
 	cmd.Dir = t.TempDir()
 	out, err := cmd.CombinedOutput()
-	if err != nil || string(out) != home+"\n"+filepath.Join(home, "devdock-agent")+"\ndoctor\n--fix\n" {
+	if err != nil || string(out) != home+"\n"+filepath.Join(home, "hunt-agent")+"\ndoctor\n--fix\n" {
 		t.Fatalf("trial doctor hint: %q, %v", out, err)
 	}
 }
 
 func TestMain(m *testing.M) {
-	os.Setenv("DEVDOCK_AGENT_HOME", os.TempDir())
+	os.Setenv("HUNT_AGENT_HOME", os.TempDir())
 	os.Exit(m.Run())
 }
 

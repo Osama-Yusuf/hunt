@@ -14,6 +14,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"path/filepath"
 	"sync"
 	"time"
 )
@@ -186,7 +187,9 @@ func (a *Agent) routes() http.Handler {
 			"started": a.started.Unix()})
 	})
 	mux.HandleFunc("GET /v1/snapshot", func(w http.ResponseWriter, r *http.Request) {
-		reply(w, 200, a.collect.Snapshot(a.cfg.Scope))
+		snap := a.collect.Snapshot(a.cfg.Scope)
+		snap.Binary = filepath.Base(a.p.Bin)
+		reply(w, 200, snap)
 	})
 	mux.HandleFunc("POST /v1/pair", a.pair)
 	mux.HandleFunc("POST /v1/action", a.action)
@@ -256,7 +259,7 @@ func (a *Agent) Serve() error {
 			}
 		},
 	}
-	log.Printf("devdock-agent %s listening on %s (networks: %s)", version, a.cfg.Listen, a.cfg.Networks)
+	log.Printf("hunt-agent %s listening on %s (networks: %s)", version, a.cfg.Listen, a.cfg.Networks)
 	err = srv.ServeTLS(g, "", "")
 	if errors.Is(err, http.ErrServerClosed) {
 		return nil
