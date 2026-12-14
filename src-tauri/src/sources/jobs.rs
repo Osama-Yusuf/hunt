@@ -102,7 +102,9 @@ fn real_run(file: &str, args: &[&str], stdin: Option<&str>) -> Out {
 }
 
 /// Prefix Hunt puts on a cron line it disables, so the row stays listed and can come back
-const OFF: &str = "#devdock-off# ";
+const OLD_PREFIX: &str = "dev.devdock.";
+fn cron_off(line: &str) -> Option<&str> { line.strip_prefix(OFF).or_else(|| line.strip_prefix("#devdock-off# ")) }
+const OFF: &str = "#hunt-off# ";
 const LAUNCHCTL: &str = "/bin/launchctl";
 const CRONTAB: &str = "/usr/bin/crontab";
 const PLUTIL: &str = "/usr/bin/plutil";
@@ -155,7 +157,7 @@ pub fn parse_crontab(text: &str) -> Vec<Value> {
 
 /// A crontab line (OFF prefix allowed) as (schedule fields, command text as written). The command keeps its spacing
 fn cron_split(l: &str) -> (usize, &str) {
-    let l = l.trim(); let l = l.strip_prefix(OFF).unwrap_or(l).trim();
+    let l = l.trim(); let l = cron_off(l).unwrap_or(l).trim();
     let n = if l.starts_with('@') { 1 } else { 5 };
     let mut rest = l;
     for _ in 0..n { rest = rest.trim_start(); rest = &rest[rest.find(char::is_whitespace).unwrap_or(rest.len())..]; }
@@ -163,7 +165,7 @@ fn cron_split(l: &str) -> (usize, &str) {
 }
 
 fn cron_row(i: usize, l: &str) -> Option<Value> {
-    let (l, on) = match l.trim().strip_prefix(OFF) { Some(r) => (r.trim(), false), None => (l.trim(), true) };
+    let (l, on) = match cron_off(l.trim()) { Some(r) => (r.trim(), false), None => (l.trim(), true) };
     if l.is_empty() || l.starts_with('#') { return None; }
     let n = if l.starts_with('@') { 1 } else { 5 };
     let f: Vec<&str> = l.split_whitespace().collect();
@@ -215,7 +217,7 @@ pub fn label_words(label: &str) -> (String, Option<String>) {
 
 /// What the list will call a new job with this label (a shell job: derive_name's label-only paths)
 pub fn label_name(label: &str) -> String {
-    if let Some(r) = label.strip_prefix("dev.devdock.") { return label_words(r).0; }
+    if let Some(r) = label.strip_prefix("dev.hunt.").or_else(|| label.strip_prefix(OLD_PREFIX)) { return label_words(r).0; }
     if let Some(f) = label.strip_prefix("homebrew.mxcl.") { return f.into(); }
     label_words(label).0
 }
@@ -227,7 +229,7 @@ fn cap(s: &str) -> String { let mut c = s.chars(); c.next().map(|f| f.to_upperca
 pub fn derive_name(label: &str, exe: &str, home: &Path, user: bool, app: bool, shell: bool) -> Result<(String, String), (String, String)> {
     let (words, vendor) = label_words(label);
     let vendor = vendor.unwrap_or_default();
-    if label.starts_with("dev.devdock.") { return Ok((label_name(label), "Hunt".into())); }
+    if label.starts_with("dev.hunt.") || label.starts_with(OLD_PREFIX) { return Ok((label_name(label), "Hunt".into())); }
     if label.starts_with("homebrew.mxcl.") { return Ok((label_name(label), "Homebrew".into())); }
     // a shell job in your LaunchAgents is yours, whatever it calls
     let mine = user && !app;
@@ -444,7 +446,7 @@ pub fn valid_label(l: &str) -> bool { !l.is_empty() && l.chars().all(|c| c.is_as
 
 /// A crontab line enabled (Hunt's OFF prefix removed) or disabled (prefixed); already so stays as is
 fn cron_toggle_line(l: &str, on: bool) -> String {
-    match l.trim_start().strip_prefix(OFF) {
+    match cron_off(l.trim_start()) {
         Some(rest) if on => rest.to_string(),
         None if !on => format!("{OFF}{l}"),
         _ => l.to_string(),
@@ -629,6 +631,97 @@ fn checked(file: &str, args: &[&str], o: Out) -> ApiResult<Out> {
 }
 
 impl Jobs {
+
+    pub fn migrate(&self, data: &Path) {
+        let done = data.join(".hunt-jobs-migrated");
+        if done.is_file() { return; }
+        let mut complete = true;
+        if let Err(e) = self.migrate_cron(data) {
+            complete = false;
+            eprintln!("Could not migrate cron preferences: {}", e.msg);
+        }
+        let dir = self.home.join("Library/LaunchAgents");
+        let entries = match std::fs::read_dir(&dir) {
+            Ok(entries) => Some(entries),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+            Err(e) => { eprintln!("Could not read LaunchAgents: {e}"); return; }
+        };
+        for entry in entries.into_iter().flatten() {
+            let Ok(entry) = entry else { complete = false; continue };
+            let path = entry.path();
+            if !entry.file_type().is_ok_and(|t| t.is_file()) || path.extension().is_none_or(|x| x != "plist") { continue; }
+            let Some(label) = path.file_stem().and_then(|x| x.to_str()) else { continue };
+            if let Some(suffix) = label.strip_prefix(OLD_PREFIX) {
+                if let Err(e) = self.migrate_label(data, &path, label, &format!("dev.hunt.{suffix}")) {
+                    complete = false;
+                    eprintln!("Keeping {label} for a later migration: {}", e.msg);
+                }
+            }
+        }
+        if complete {
+            if let Err(e) = std::fs::create_dir_all(data).and_then(|_| std::fs::write(done, [])) {
+                eprintln!("Could not record job migration: {e}");
+            }
+        }
+    }
+
+    fn migrate_cron(&self, data: &Path) -> ApiResult<()> {
+        let old = self.crontab()?;
+        let new: String = old.split_inclusive('\n').map(|line| {
+            let trimmed = line.trim_start_matches([' ', '\t']);
+            match trimmed.strip_prefix("#devdock-off# ") {
+                Some(tail) => format!("{}{OFF}{tail}", &line[..line.len() - trimmed.len()]),
+                None => line.to_string(),
+            }
+        }).collect();
+        if old != new {
+            if self.crontab()? != old { return Err(ApiErr::bad("The crontab changed during migration")); }
+            backup(data, "migration.crontab", old.as_bytes())?;
+            self.call(CRONTAB, &["-"], Some(&new))?;
+        }
+        Ok(())
+    }
+
+    fn migrate_label(&self, data: &Path, path: &Path, label: &str, new: &str) -> ApiResult<()> {
+        let mut doc = plist::Value::from_file(self.guard("user", path)?).map_err(|e| ApiErr::bad(e.to_string()))?;
+        let dict = doc.as_dictionary_mut().ok_or_else(|| ApiErr::bad("Expected a plist dictionary"))?;
+        if !valid_label(label) { return Err(ApiErr::bad("Unsupported launchd label")); }
+        if dict.get("Label").and_then(plist::Value::as_string) != Some(label) { return Err(ApiErr::bad("Label differs from the filename")); }
+        let default_disabled = dict.get("Disabled").and_then(plist::Value::as_boolean).unwrap_or(false);
+        dict.insert("Label".into(), new.into());
+        let dest = path.with_file_name(format!("{new}.plist"));
+        if dest.symlink_metadata().is_ok_and(|m| m.is_symlink()) { return Err(ApiErr::bad("Destination is a symbolic link")); }
+        let dest = self.guard("user", &dest)?;
+        backup(data, &format!("migration.{label}"), &std::fs::read(path).map_err(io)?)?;
+        if dest.try_exists().map_err(io)? && plist::Value::from_file(&dest).ok().as_ref() != Some(&doc) {
+            return Err(ApiErr::bad("A different job already uses the new label"));
+        }
+        let overrides = self.call(LAUNCHCTL, &["print-disabled", &domain()], None)?;
+        let key = format!("\"{label}\"");
+        let value = overrides.stdout.lines().filter_map(|l| l.trim().split_once(" => "))
+            .find(|(k, _)| *k == key).map(|(_, v)| v.trim_end_matches([',', ';']));
+        let disabled = match value {
+            Some("disabled" | "true") => true,
+            Some("enabled" | "false") => false,
+            None => default_disabled,
+            Some(_) => return Err(ApiErr::bad("Unknown launchd override")),
+        };
+        self.call(LAUNCHCTL, &[if disabled { "disable" } else { "enable" }, &format!("{}/{new}", domain())], None)?;
+        let mut staged = tempfile::NamedTempFile::new_in(dest.parent().unwrap()).map_err(io)?;
+        doc.to_writer_xml(&mut staged).map_err(|e| ApiErr::bad(e.to_string()))?;
+        staged.as_file().sync_all().map_err(io)?;
+        match staged.persist_noclobber(&dest) {
+            Ok(_) => {}
+            Err(e) if e.error.kind() == std::io::ErrorKind::AlreadyExists &&
+                plist::Value::from_file(&dest).ok().as_ref() == Some(&doc) => {}
+            Err(e) => return Err(io(e.error)),
+        }
+        if !disabled && !self.live(new).0 {
+            self.load(&dest)?;
+        }
+        self.stop(label)?;
+        self.write("user", path, None)
+    }
 
     fn lint(&self, path: &Path) -> ApiResult<()> { self.call(PLUTIL, &["-lint", &path.to_string_lossy()], None).map(|_| ()) }
 
@@ -1051,7 +1144,7 @@ const XCODE_CLEAN: &str = r#"d="$HOME/Library/Developer/Xcode/DerivedData"; [ ! 
 pub fn clean_seq(cmds: &[String]) -> String {
     if cmds.len() == 1 { return cmds[0].clone(); }
     let steps: String = cmds.iter().map(|c| format!("( {c} ) || f=$((f+1)); ")).collect();
-    format!("f=0; {steps}echo \"devdock: $(({n}-f)) of {n} cleaners ok\"; [ $f -eq 0 ]", n = cmds.len())
+    format!("f=0; {steps}echo \"hunt: $(({n}-f)) of {n} cleaners ok\"; [ $f -eq 0 ]", n = cmds.len())
 }
 
 /// The dry run's walk: the first pass of `find_cmd`, printing instead of removing. `age` is find's -ctime value
@@ -1096,14 +1189,14 @@ mod tests {
         assert_eq!(d("com.x.watchman", "/usr/local/Cellar/watchman/1.0/bin/watchman"), ok("watchman", "Homebrew"));
         // a Homebrew interpreter running a script keeps the label's name
         assert_eq!(d("com.acme.report", "/usr/local/Cellar/node/22/bin/node"), ok("Acme report", "You"));
-        assert_eq!(d("dev.devdock.clean-caches", "/bin/sh"), ok("Clean caches", "Hunt"));
+        assert_eq!(d("dev.hunt.clean-caches", "/bin/sh"), ok("Clean caches", "Hunt"));
         assert_eq!(derive_name("com.acme.backup", "/usr/bin/rsync", h, true, false, true), ok("Acme backup", "You"));
         assert_eq!(derive_name("com.acme.backup", "/usr/bin/rsync", h, false, false, true), ok("Acme backup", "Acme"));
         assert_eq!(d("com.acme.report", "/usr/bin/python3"), ok("Acme report", "You"));
         assert_eq!(derive_name("com.acme.report", "/usr/bin/python3", h, false, false, false), ok("Acme report", "Acme"));
         assert_eq!(label_words("atuin.daemon"), ("Atuin daemon".into(), Some("Atuin".into())));
         assert_eq!(label_words("local.backup"), ("Local backup".into(), None));
-        assert_eq!(label_name("dev.devdock.pnpm-prune"), "Pnpm prune");
+        assert_eq!(label_name("dev.hunt.pnpm-prune"), "Pnpm prune");
         assert_eq!(label_name("local.nightly_backup"), "Local nightly backup");
         assert_eq!(label_name("homebrew.mxcl.postgresql@16"), "postgresql@16");
         let ids: HashSet<String> = ["com.x.app".to_string()].into();
@@ -1256,6 +1349,38 @@ mod tests {
         let c = calls.clone();
         let tryer: Tryer = std::sync::Arc::new(move |s, t| { c.lock().unwrap().push(format!("/bin/sh -c {s} ({t}s)")); Out::default() });
         (Jobs { last: Default::default(), plists: Default::default(), names: Default::default(), runner, tryer, bins: None, home, cron_lock: Default::default() }, root.join("data"), calls, cron)
+    }
+
+    #[test]
+    fn migration_preserves_schedule_and_retries_conflicts() {
+        let (j, data, calls, cron) = fake("rename", "# keep\n#devdock-off# @daily echo  old\n", "");
+        let label = format!("{OLD_PREFIX}sync");
+        let dir = j.home.join("Library/LaunchAgents");
+        let source = dir.join(format!("{label}.plist"));
+        let dest = dir.join("dev.hunt.sync.plist");
+        let mut dict = plist::Dictionary::new();
+        for (k, v) in [("Label", label.as_str()), ("Program", "/usr/bin/true"), ("StandardOutPath", "/custom/old.log")] {
+            dict.insert(k.into(), v.into());
+        }
+        dict.insert("StartInterval".into(), 300i64.into());
+        plist::to_file_binary(&source, &dict).unwrap();
+        std::fs::write(&dest, "keep").unwrap();
+        j.migrate(&data);
+        assert!(source.exists());
+        assert_eq!(std::fs::read(&dest).unwrap(), b"keep");
+        std::fs::remove_file(&dest).unwrap();
+        j.migrate(&data);
+        j.migrate(&data);
+        assert!(!source.exists());
+        dict.insert("Label".into(), "dev.hunt.sync".into());
+        assert_eq!(plist::Value::from_file(dest).unwrap(), plist::Value::Dictionary(dict));
+        let calls = calls.lock().unwrap();
+        let bootstrap = calls.iter().position(|s| s.contains(" bootstrap ")).unwrap();
+        let bootout = calls.iter().position(|s| s.contains(" bootout ")).unwrap();
+        assert!(bootstrap < bootout);
+        assert_eq!(calls.iter().filter(|s| s.contains(" bootstrap ")).count(), 1);
+        assert_eq!(*cron.lock().unwrap(), format!("# keep\n{OFF}@daily echo  old\n"));
+        std::fs::remove_dir_all(data.parent().unwrap()).unwrap();
     }
 
     fn backups(data: &Path) -> usize { std::fs::read_dir(data.join("jobs-backup")).map(|d| d.count()).unwrap_or(0) }
@@ -1422,7 +1547,7 @@ mod tests {
         }
         assert!(calls.lock().unwrap().is_empty(), "nothing ran for a refused folder");
         assert!(clean_dir(h, "~/.cache/x").is_ok() && clean_dir(h, "~/Library/Developer/Xcode/DerivedData/A").is_ok() && clean_dir(h, "~/Library/Caches/pnpm").is_ok() && clean_dir(h, "~/Downloads").is_ok() && clean_dir(h, &format!("{hs}/proj/cache")).is_ok());
-        let tmp = Path::new("/tmp").join(format!("devdock-jobs-guard-{}", std::process::id()));
+        let tmp = Path::new("/tmp").join(format!("hunt-jobs-guard-{}", std::process::id()));
         std::fs::create_dir_all(&tmp).unwrap();
         assert!(clean_dir(h, &tmp.to_string_lossy()).is_ok(), "/tmp is the one place outside home");
         std::fs::remove_dir(&tmp).unwrap();
@@ -1451,7 +1576,7 @@ mod tests {
         assert!(j.clean_cmd(&json!({ "clean": { "cleaners": ["npm"], "dir": "~", "days": 3 } })).is_err());
         // the sequence itself, through a real sh with harmless steps: the failure is counted, the rest still run
         let o = real_run("/bin/sh", &["-c", &clean_seq(&["echo a".into(), "false".into(), "echo b".into()])], None);
-        assert_eq!((o.code, o.stdout.as_str()), (1, "a\nb\ndevdock: 2 of 3 cleaners ok\n"));
+        assert_eq!((o.code, o.stdout.as_str()), (1, "a\nb\nhunt: 2 of 3 cleaners ok\n"));
         // Run once now: a minute per cleaner by default, capped at 300s; a set timeout wins
         let secs = |c: Value, t: u64| j.try_script(&json!({ "clean": c, "advanced": { "timeout": t } })).unwrap().1;
         assert_eq!(secs(json!({ "cleaners": ["npm", "xcode"], "dir": "~/Downloads", "days": 3 }), 0), 180);
@@ -1499,26 +1624,26 @@ mod tests {
     #[test]
     fn advanced_options_timeout_and_multi_day_schedules_reach_the_plist() {
         let (j, data, _, _) = fake("adv", "", "");
-        let path = j.home.join("Library/LaunchAgents/dev.devdock.t.plist");
+        let path = j.home.join("Library/LaunchAgents/dev.hunt.t.plist");
         let cal = json!([{ "Weekday": 1, "Hour": 9, "Minute": 0 }, { "Weekday": 3, "Hour": 9, "Minute": 0 }]);
-        j.create(&data, &json!({ "scheduler": "launchd", "label": "dev.devdock.t", "command": "echo hi", "schedule": { "StartCalendarInterval": cal, "RunAtLoad": true },
-            "advanced": { "cwd": "~/Library", "env": { "PATH": "/opt/homebrew/bin:/usr/bin", "A_1": "x y" }, "log": "~/Library/Logs/DevDock/dev.devdock.t.log", "timeout": 60 } })).unwrap();
+        j.create(&data, &json!({ "scheduler": "launchd", "label": "dev.hunt.t", "command": "echo hi", "schedule": { "StartCalendarInterval": cal, "RunAtLoad": true },
+            "advanced": { "cwd": "~/Library", "env": { "PATH": "/opt/homebrew/bin:/usr/bin", "A_1": "x y" }, "log": "~/Library/Logs/Hunt/dev.hunt.t.log", "timeout": 60 } })).unwrap();
         let d: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
-        let log = j.home.join("Library/Logs/DevDock/dev.devdock.t.log");
-        assert_eq!(d, json!({ "Label": "dev.devdock.t", "ProgramArguments": ["/usr/bin/perl", "-e", ALARM, "60", "/bin/sh", "-c", "echo hi"], "StartCalendarInterval": cal, "RunAtLoad": true,
+        let log = j.home.join("Library/Logs/Hunt/dev.hunt.t.log");
+        assert_eq!(d, json!({ "Label": "dev.hunt.t", "ProgramArguments": ["/usr/bin/perl", "-e", ALARM, "60", "/bin/sh", "-c", "echo hi"], "StartCalendarInterval": cal, "RunAtLoad": true,
             "WorkingDirectory": j.home.join("Library"), "EnvironmentVariables": { "PATH": "/opt/homebrew/bin:/usr/bin", "A_1": "x y" }, "StandardOutPath": log, "StandardErrorPath": log }));
         assert!(log.parent().unwrap().is_dir(), "the log folder is made");
         assert_eq!(sh_cmd(argv("echo hi", 60).as_array().unwrap()), Some(("echo hi".into(), 60)));
         assert_eq!(sh_cmd(argv("x", 0).as_array().unwrap()), Some(("x".into(), 0)));
         assert_eq!(sh_cmd(&[json!("/usr/bin/perl"), json!("-e"), json!("evil"), json!("1"), json!("/bin/sh"), json!("-c"), json!("x")]), None);
         for bad in [json!({ "env": { "A B": "x" } }), json!({ "env": { "A": "x\ny" } }), json!({ "log": "/etc/x.log" }), json!({ "log": "~/../x.log" }), json!({ "cwd": "~/nope" })] {
-            assert!(j.create(&data, &json!({ "scheduler": "launchd", "label": "dev.devdock.u", "command": "x", "schedule": { "RunAtLoad": true }, "advanced": bad })).is_err(), "{bad}");
+            assert!(j.create(&data, &json!({ "scheduler": "launchd", "label": "dev.hunt.u", "command": "x", "schedule": { "RunAtLoad": true }, "advanced": bad })).is_err(), "{bad}");
         }
         assert!(launchd_schedule(&json!({ "StartCalendarInterval": [] })).is_err());
         // a refused create leaves no log folder behind
         std::os::unix::fs::symlink("/etc", j.home.join("etc-link")).unwrap();
-        assert!(j.create(&data, &json!({ "scheduler": "launchd", "label": "dev.devdock.v", "command": "x", "schedule": { "RunAtLoad": true }, "advanced": { "log": "~/etc-link/x.log" } })).is_err(), "a symlink out of home");
-        assert!(j.create(&data, &json!({ "scheduler": "launchd", "label": "dev.devdock.t", "command": "x", "schedule": { "RunAtLoad": true }, "advanced": { "log": "~/NewLogs/a/x.log" } })).is_err(), "label taken");
+        assert!(j.create(&data, &json!({ "scheduler": "launchd", "label": "dev.hunt.v", "command": "x", "schedule": { "RunAtLoad": true }, "advanced": { "log": "~/etc-link/x.log" } })).is_err(), "a symlink out of home");
+        assert!(j.create(&data, &json!({ "scheduler": "launchd", "label": "dev.hunt.t", "command": "x", "schedule": { "RunAtLoad": true }, "advanced": { "log": "~/NewLogs/a/x.log" } })).is_err(), "label taken");
         assert!(!j.home.join("NewLogs").exists());
         assert!(launchd_schedule(&json!({ "KeepAlive": true, "RunAtLoad": true })).is_ok());
         std::fs::remove_dir_all(data.parent().unwrap()).unwrap();
@@ -1577,7 +1702,7 @@ mod tests {
 
         let r = j.try_run(&job).unwrap();
         assert_eq!(r["code"], 0, "{r}");
-        assert!(r["stdout"].as_str().unwrap().contains("devdock: 9 of 9 cleaners ok"), "{r}");
+        assert!(r["stdout"].as_str().unwrap().contains("hunt: 9 of 9 cleaners ok"), "{r}");
         let mut logged: Vec<String> = std::fs::read_to_string(&log).unwrap().lines().map(String::from).collect();
         logged.sort();
         assert_eq!(logged, ["brew cleanup -s", "docker builder prune -f", "go clean -cache", "npm cache clean --force", "pip3 cache purge", "pnpm store prune", "yarn cache clean"]);
