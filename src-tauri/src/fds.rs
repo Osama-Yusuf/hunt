@@ -191,7 +191,7 @@ mod tests {
 
     #[test]
     fn stdout_to_a_file_and_a_pipe() {
-        let dir = std::env::temp_dir().join(format!("devdock-fds-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("hunt-fds-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let log = dir.join("out.log");
         let f = std::fs::File::create(&log).unwrap();

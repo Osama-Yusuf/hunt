@@ -68,7 +68,7 @@ pub fn defaults() -> Value {
         "idleAfterHours": 24,
         "autoKillIdle": false,
         "autoUpdate": true,
-        "tmuxOpen": "devdock",
+        "tmuxOpen": "hunt",
         "editor": "",
         "agentsEnabled": false,
         "agent": "",
@@ -102,6 +102,7 @@ fn merged(saved: Value) -> Value {
     let Value::Object(saved) = saved else { return out };
     let default_rts = out["runtimes"].clone();
     for (k, v) in saved { out[k] = v; }
+    if out["tmuxOpen"] == "devdock" { out["tmuxOpen"] = json!("hunt"); }
     validate_appearance(&mut out);
     if !out["runtimes"].is_object() { out["runtimes"] = json!({}); }
     for (k, v) in default_rts.as_object().unwrap() {

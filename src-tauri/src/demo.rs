@@ -1,4 +1,4 @@
-//! Seeded data for README screenshots (DEVDOCK_DEMO=1). demo.json is the seeded data frozen with the
+//! Seeded data for README screenshots (HUNT_DEMO=1). demo.json is the seeded data frozen with the
 //! clock at T0 and home at /HOME; each read shifts the times to now and the paths to your home.
 //! Every row still goes through the real UI; only the scans are replaced.
 use crate::ports::Snapshot;

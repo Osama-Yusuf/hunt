@@ -382,7 +382,7 @@ mod tests {
         ];
         rows.push(Row { pid: 414, ppid: 1, mine: false, name: "WindowServer".into(), path: "/x/WindowServer".into(), cpu: 12.0, mem: 200.0, ..Default::default() });
         let ports = vec![json!({ "pid": "100", "port": 5173, "scriptPath": "/r/shop/web/" }), json!({ "pid": "100", "port": 3000 }), json!({ "pid": "300", "port": 4370, "appName": "Google Chrome" })];
-        let agents = vec![json!({ "pid": "200", "agent": "Claude Code", "name": "devdock" })];
+        let agents = vec![json!({ "pid": "200", "agent": "Claude Code", "name": "hunt" })];
         let apps = vec![json!({ "pid": "300", "name": "Google Chrome", "bundleId": "com.google.Chrome", "path": "/Applications/Google Chrome.app",
             "processes": [{ "pid": "300", "own": true }, { "pid": "301", "own": true }, { "pid": "302", "own": false }] })];
 

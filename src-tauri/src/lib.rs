@@ -1,3 +1,4 @@
+mod migration;
 pub mod app;
 pub mod auth;
 pub mod demo;

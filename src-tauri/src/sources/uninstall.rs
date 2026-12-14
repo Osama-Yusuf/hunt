@@ -15,19 +15,19 @@ pub struct App { pub id: String, pub path: String, pub name: String, pub names: 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Left { pub path: PathBuf, pub why: String, pub sure: bool, pub kind: &'static str }
 
-/// Where apps live; tests point DEVDOCK_STORAGE_ROOT at a folder of their own
+/// Where apps live; tests point HUNT_STORAGE_ROOT at a folder of their own
 pub fn app_dirs() -> Vec<PathBuf> {
-    match std::env::var("DEVDOCK_STORAGE_ROOT") {
+    match crate::migration::var("HUNT_STORAGE_ROOT") {
         Ok(r) => vec![PathBuf::from(r).join("Applications")],
         Err(_) => vec![PathBuf::from("/Applications"), home().join("Applications")],
     }
 }
 
-/// ~/Library, where leftovers are looked for. Under DEVDOCK_STORAGE_ROOT only a home inside that
+/// ~/Library, where leftovers are looked for. Under HUNT_STORAGE_ROOT only a home inside that
 /// root counts, so a test can never reach the real Library.
 pub fn library() -> Option<PathBuf> {
     let h = home();
-    match std::env::var("DEVDOCK_STORAGE_ROOT") { Ok(r) => (!r.is_empty() && h.starts_with(&r)).then(|| h.join("Library")), Err(_) => Some(h.join("Library")) }
+    match crate::migration::var("HUNT_STORAGE_ROOT") { Ok(r) => (!r.is_empty() && h.starts_with(&r)).then(|| h.join("Library")), Err(_) => Some(h.join("Library")) }
 }
 
 /// .app bundles in these folders and one folder down (vendors group theirs, like Adobe's). Links are skipped.
@@ -226,7 +226,7 @@ mod tests {
 
     #[test]
     fn leftovers_match_bundle_id_and_exact_name_only() {
-        let lib = std::env::temp_dir().join(format!("devdock-uninst-{}", std::process::id()));
+        let lib = std::env::temp_dir().join(format!("hunt-uninst-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&lib);
         for p in ["Application Support/com.acme.Notes", "Application Support/Notes", "Application Support/NotesPlus", "Application Support/Google",
                   "Caches/com.acme.notes", "Caches/com.acme.notes.helper", "Caches/com.acme.notesx", "Containers/com.acme.Notes",
@@ -265,7 +265,7 @@ mod tests {
 
     #[test]
     fn bundles_finds_apps_one_folder_down_and_skips_links() {
-        let root = std::env::temp_dir().join(format!("devdock-bundles-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("hunt-bundles-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         for p in ["A.app/Contents", "Vendor/B.app/Contents", "Vendor/deeper/C.app", "notes"] { std::fs::create_dir_all(root.join(p)).unwrap(); }
         std::os::unix::fs::symlink(root.join("A.app"), root.join("Link.app")).unwrap();

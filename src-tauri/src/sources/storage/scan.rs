@@ -87,7 +87,7 @@ impl Storage {
             let me = &c.sources.storage;
             let h = home().to_string_lossy().into_owned();
             // tests point this at a folder of their own, so nothing real is ever offered
-            let root = std::env::var("DEVDOCK_STORAGE_ROOT").unwrap_or(DATA.into());
+            let root = crate::migration::var("HUNT_STORAGE_ROOT").unwrap_or(DATA.into());
             let prefix = if root == DATA { DATA } else { "" };
             let skip: Vec<String> = if full_disk_access() { vec![] } else { ASKS.iter().map(|s| format!("{prefix}{h}/{s}")).collect() };
             let tree = tokio::task::spawn_blocking(move || me.walk(&root, &skip, &c.data)).await.ok();
@@ -224,7 +224,7 @@ impl Storage {
         }
         if now_ms() - at > 3_600_000 || !self.week.swap(false, Ordering::Relaxed) { return; }
         // a test's fake home doesn't fence in a tool's own clean command: files only, then
-        let test = std::env::var_os("DEVDOCK_STORAGE_ROOT").is_some();
+        let test = crate::migration::var_os("HUNT_STORAGE_ROOT").is_some();
         let ids: Vec<(String, bool)> = weekly(&self.st.lock().unwrap().items).map(|i| (i.id.clone(), matches!(i.how, How::Command(_)))).filter(|(_, cmd)| !test || !cmd).collect();
         let (mut freed, mut done) = (0u64, vec![]);
         for (id, cmd) in ids {

@@ -24,8 +24,8 @@ use tokio::time::{sleep, timeout};
 // home() and the application context are process-wide. Give each case a fresh
 // process with only fixture binaries on PATH, without changing other tests' env.
 fn in_fixture(test: &str) -> Option<&'static Ctx> {
-    if std::env::var("DEVDOCK_CLEAN_TEST").as_deref() == Ok(test) {
-        let root = PathBuf::from(std::env::var_os("DEVDOCK_STORAGE_ROOT").unwrap());
+    if crate::migration::var("HUNT_CLEAN_TEST").as_deref() == Ok(test) {
+        let root = PathBuf::from(crate::migration::var_os("HUNT_STORAGE_ROOT").unwrap());
         assert_eq!(home(), root.join("home"));
         return Some(crate::state::init(
             root.clone(),
@@ -35,7 +35,7 @@ fn in_fixture(test: &str) -> Option<&'static Ctx> {
         ));
     }
     let fixture = std::env::temp_dir().join(format!(
-        "devdock-clean-{test}-{}-{}",
+        "hunt-clean-{test}-{}-{}",
         std::process::id(),
         now_ms()
     ));
@@ -56,8 +56,8 @@ fn in_fixture(test: &str) -> Option<&'static Ctx> {
         .env("HOME", root.join("home"))
         .env("PATH", root.join("bin"))
         .env("TMPDIR", root.join("tmp"))
-        .env("DEVDOCK_STORAGE_ROOT", &root)
-        .env("DEVDOCK_CLEAN_TEST", test)
+        .env("HUNT_STORAGE_ROOT", &root)
+        .env("HUNT_CLEAN_TEST", test)
         .current_dir(&root)
         .output()
         .unwrap();
@@ -880,7 +880,7 @@ async fn quick_look_sizes_a_root_item_like_the_full_scan() {
 fn delete_preserves_staging_sibling_on_retry() {
     let Some(_) = in_fixture("delete_preserves_staging_sibling_on_retry") else { return };
     let target = home().join("node_modules");
-    let sibling = home().join(".node_modules.devdock-deleting");
+    let sibling = home().join(".node_modules.hunt-deleting");
     fs::create_dir(&sibling).unwrap();
     fs::write(sibling.join("keep"), b"mine").unwrap();
     for _ in 0..2 {
@@ -895,7 +895,7 @@ fn delete_preserves_staging_sibling_on_retry() {
 fn delete_reclaims_only_tagged_staging() {
     let root = tempfile::tempdir().unwrap();
     let build = root.path().join("build");
-    let untagged = root.path().join(".build.devdock-deleting-42-2");
+    let untagged = root.path().join(".build.hunt-deleting-42-2");
     let target = root.path().join("out");
     for dir in [&build, &untagged, &target] {
         fs::create_dir(dir).unwrap();
@@ -903,9 +903,9 @@ fn delete_reclaims_only_tagged_staging() {
     }
     // Simulate a crash after staging and before removal.
     let tagged = stage_delete(&build).unwrap();
-    assert!(tagged.file_name().unwrap().to_string_lossy().starts_with(".build.devdock-deleting-"));
-    assert_eq!(xattr::get(&tagged, "com.devdock.staging").unwrap().as_deref(), Some(&b"1"[..]));
-    let exited = root.path().join(".build.devdock-deleting-2147483647-1");
+    assert!(tagged.file_name().unwrap().to_string_lossy().starts_with(".build.hunt-deleting-"));
+    assert_eq!(xattr::get(&tagged, "com.hunt.staging").unwrap().as_deref(), Some(&b"1"[..]));
+    let exited = root.path().join(".build.hunt-deleting-2147483647-1");
     fs::rename(tagged, &exited).unwrap();
     delete(&target).unwrap();
     assert!(!exited.exists());
@@ -970,7 +970,7 @@ fn round3_staging_requires_a_file_name() {
 fn round3_legacy_leftover_is_offered_for_manual_clean() {
     let root = tempfile::tempdir().unwrap();
     let h = root.path().to_str().unwrap();
-    let path = root.path().join("project/.target.devdock-deleting");
+    let path = root.path().join("project/.target.hunt-deleting");
     fs::create_dir_all(&path).unwrap();
     let tree = walk::walk(h, &[], &Progress::default());
     let mut items = findings(&tree, h, now_ms(), &[], |_| true);

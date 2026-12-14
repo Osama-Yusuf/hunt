@@ -92,7 +92,7 @@ pub async fn thumb(path: &str) -> Option<std::path::PathBuf> {
     // a file changed at the same path is a new picture; one Quick Look can't draw is asked once
     let m = std::fs::metadata(path).ok()?;
     let key: String = Sha256::digest(format!("{path}\0{}\0{}", m.len(), m.mtime()).as_bytes()).iter().take(8).map(|b| format!("{b:02x}")).collect();
-    let dir = std::env::temp_dir().join("devdock-thumbs").join(key);
+    let dir = std::env::temp_dir().join("hunt-thumbs").join(key);
     let find = |d: &Path| std::fs::read_dir(d).ok()?.flatten().map(|e| e.path()).find(|p| p.extension().is_some_and(|x| x == "png"));
     if dir.exists() { return find(&dir); }
     // drawn aside, then moved in whole: a second ask meanwhile draws its own instead of finding an empty folder
@@ -170,7 +170,7 @@ mod tests {
 
     #[test]
     fn finds_same_bytes_only_and_skips_links_projects_and_library() {
-        let t = std::env::temp_dir().join(format!("devdock-dupes-{}", std::process::id()));
+        let t = std::env::temp_dir().join(format!("hunt-dupes-{}", std::process::id()));
         let _ = fs::remove_dir_all(&t);
         let h = t.join("home");
         for d in ["Downloads", "Movies/old", ".git", "myapp", "Library/Caches/x", ".hidden", "code/app", "Photos.photoslibrary"] { fs::create_dir_all(h.join(d)).unwrap(); }

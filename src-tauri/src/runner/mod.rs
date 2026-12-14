@@ -1,4 +1,4 @@
-//! Runs one agent conversation inside its tmux session: `<DevDock> run-agent <runDir>`
+//! Runs one agent conversation inside its tmux session: `<Hunt> run-agent <runDir>`
 //!
 //! <runDir>/spec.json      what to run (agent, first prompt, access, folder)
 //! <runDir>/events.jsonl   milestones, written here, read by Hunt; a turn per message

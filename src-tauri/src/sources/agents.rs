@@ -1,7 +1,7 @@
 //! Coding agents (Claude Code, Codex, OpenCode) run headless on what the user selected.
 //!
-//! Each run is a tmux session "devdock-agent-<id>" running `<DevDock> run-agent <dir>`
-//! (src/runner), which writes milestones to <tmp>/devdock-agents/<id>/events.jsonl. This source
+//! Each run is a tmux session "hunt-agent-<id>" running `<Hunt> run-agent <dir>`
+//! (src/runner), which writes milestones to <tmp>/hunt-agents/<id>/events.jsonl. This source
 //! lists the runs from those files, so a run survives Hunt restarting, and anyone can attach
 //! to watch it. Off until enabled in Settings; never in demo mode.
 use crate::runner::adapters::{agent, jstr, take16, last16, truthy, AGENTS};
@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
-const PREFIX: &str = "devdock-agent-";
+const PREFIX: &str = "hunt-agent-";
 const KEEP: usize = 20; // runs kept on disk
 const SNAPSHOT_CHARS: usize = 2500; // per item, so a big selection still fits a prompt
 
@@ -32,7 +32,23 @@ At most 5 findings and 4 actions, most important first. "replies" holds 2 or 3 s
 const REPLY_AGAIN: &str = "Reply in the same format as before: at most two sentences, then the ```json block with status, summary, findings, actions and replies.";
 
 /// Where runs live: Node's os.tmpdir() is $TMPDIR, as is this
-pub fn runs_dir() -> PathBuf { std::env::temp_dir().join("devdock-agents") }
+pub fn runs_dir() -> PathBuf { std::env::temp_dir().join("hunt-agents") }
+
+fn old_runs() -> PathBuf { std::env::temp_dir().join(crate::migration::OLD_RUNS) }
+
+fn run_dir(id: &str) -> PathBuf {
+    let current = runs_dir().join(id);
+    let old = old_runs().join(id);
+    if !current.exists() && old.is_dir() { old } else { current }
+}
+
+async fn live_session(tmux: &str, id: &str) -> Option<String> {
+    for prefix in [PREFIX, crate::migration::OLD_SESSION] {
+        let name = format!("{prefix}{id}");
+        if run(tmux, &["has-session", "-t", &format!("={name}")], secs(10)).await.code == 0 { return Some(name); }
+    }
+    None
+}
 
 fn is_id(id: &str) -> bool { id.len() == 8 && id.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) }
 
@@ -106,12 +122,13 @@ fn claude_catalog(v: &Value) -> Vec<Value> {
 
 /// Run ids, newest first
 fn run_ids() -> Vec<String> {
-    let Ok(rd) = std::fs::read_dir(runs_dir()) else { return vec![] };
+    let rd = [runs_dir(), old_runs()].into_iter().filter_map(|d| std::fs::read_dir(d).ok()).flatten();
     let mut v: Vec<(String, std::time::SystemTime)> = rd.flatten()
         .filter_map(|e| { let n = e.file_name().to_string_lossy().into_owned(); is_id(&n).then(|| (n, e.metadata().and_then(|m| m.modified()).unwrap_or(std::time::UNIX_EPOCH))) })
         .collect();
     v.sort_by_key(|x| std::cmp::Reverse(x.1));
-    v.into_iter().map(|x| x.0).collect()
+    let mut seen = HashSet::new();
+    v.into_iter().map(|x| x.0).filter(|id| seen.insert(id.clone())).collect()
 }
 
 /// The index of the last event with this t
@@ -134,7 +151,7 @@ impl Agents {
     }
 
     fn read_events(&self, id: &str) -> Arc<Vec<Value>> {
-        let file = runs_dir().join(id).join("events.jsonl");
+        let file = run_dir(id).join("events.jsonl");
         let size = std::fs::metadata(&file).map(|m| m.len()).unwrap_or(0);
         let mut cache = self.cache.lock().unwrap();
         if let Some((s, ev)) = cache.get(id) { if *s == size { return ev.clone(); } }
@@ -151,22 +168,22 @@ impl Agents {
         if c.demo { return Ok(json!({ "enabled": false, "agents": [], "runs": [] })); }
         let agents = self.installed().await;
         if !truthy(&c.settings.get()["agentsEnabled"]) { self.any.store(false, Ordering::SeqCst); return Ok(json!({ "enabled": false, "agents": agents, "runs": [] })); }
-        let mut live = HashSet::new();
+        let mut live = HashMap::new();
         if let Some(tmux) = find_bin("tmux") {
             let r = run(&tmux, &["list-sessions", "-F", "#{session_name}"], secs(10)).await;
-            for n in r.stdout.split('\n') { if let Some(id) = n.strip_prefix(PREFIX) { live.insert(id.to_string()); } }
+            for n in r.stdout.split('\n') { if let Some(id) = n.strip_prefix(PREFIX).or_else(|| n.strip_prefix(crate::migration::OLD_SESSION)) { live.insert(id.to_string(), n.to_string()); } }
         }
         let runs: Vec<Value> = run_ids().into_iter().filter_map(|id| {
-            let meta = read_json(&runs_dir().join(&id).join("meta.json"))?;
+            let meta = read_json(&run_dir(&id).join("meta.json"))?;
             let events = self.read_events(&id);
             // a conversation: the state is the latest turn's, each reply starts one
             let from = last_of(&events, "user").map_or(0, |i| i + 1);
             let done = events[from..].iter().find(|e| e["t"] == "done");
-            let alive = live.contains(&id);
+            let alive = live.contains_key(&id);
             let state = match done { Some(d) => if truthy(&d["ok"]) { "done" } else { "failed" }, None => if alive { "running" } else { "stopped" } };
             let mut r = match meta { Value::Object(m) => m, _ => Map::new() };
             r.insert("id".into(), json!(id));
-            r.insert("session".into(), json!(format!("{PREFIX}{id}")));
+            r.insert("session".into(), json!(live.get(&id).cloned().unwrap_or_else(|| format!("{PREFIX}{id}"))));
             r.insert("alive".into(), json!(alive));
             r.insert("state".into(), json!(state));
             r.insert("resumed".into(), json!(events.iter().any(|e| e["t"] == "resumed")));
@@ -205,25 +222,27 @@ impl Agents {
             items.iter().any(|i| i.str_of("mux") == "tmux").then(|| "tmux: read a session's screen with `tmux capture-pane -p -J -S -200 -t =<name>:`.".to_string()),
             read_only.then(|| "This is a read-only run: inspect only. Do not stop, start, restart, delete, edit or install anything. If something needs changing, give the exact commands instead.".to_string()),
         ].into_iter().flatten().map(|n| format!("- {n}")).collect();
-        format!("{request}\n\n<devdock_context>\nSelected in Hunt, a local dev dashboard on this Mac ({} item{}):\n\n{}\n</devdock_context>\n\nNotes:\n{}\n\n{REPLY_FORMAT}",
+        format!("{request}\n\n<hunt_context>\nSelected in Hunt, a local dev dashboard on this Mac ({} item{}):\n\n{}\n</hunt_context>\n\nNotes:\n{}\n\n{REPLY_FORMAT}",
             items.len(), if items.len() > 1 { "s" } else { "" }, blocks.join("\n\n"), notes.join("\n"))
     }
 
     fn prune(&self) {
         for id in run_ids().into_iter().skip(KEEP) {
-            let _ = std::fs::remove_dir_all(runs_dir().join(&id));
+            let _ = std::fs::remove_dir_all(run_dir(&id));
             self.cache.lock().unwrap().remove(&id);
         }
     }
 
     fn known(p: &Value) -> ApiResult<String> {
         let id = p.str_of("id");
-        if !is_id(id) || !runs_dir().join(id).exists() { return Err(ApiErr::gone("That run is gone")); }
+        if !is_id(id) || !run_dir(id).exists() { return Err(ApiErr::gone("That run is gone")); }
         Ok(id.to_string())
     }
 
     async fn kill(id: &str) {
-        if let Some(tmux) = find_bin("tmux") { run(&tmux, &["kill-session", "-t", &format!("={PREFIX}{id}")], secs(10)).await; }
+        if let Some(tmux) = find_bin("tmux") {
+            if let Some(name) = live_session(&tmux, id).await { run(&tmux, &["kill-session", "-t", &format!("={name}")], secs(10)).await; }
+        }
     }
 
     /// The run's tmux session runs this app as the runner; PATH lets the agent find node, git,
@@ -236,7 +255,7 @@ impl Agents {
             if !d.is_empty() && !path.contains(&d) { path.push(d); }
         }
         let exe = std::env::current_exe().map_err(|e| ApiErr::new(500, e.to_string()))?;
-        let dir = runs_dir().join(id);
+        let dir = run_dir(id);
         let r = run(&tmux, &["new-session", "-d", "-s", &format!("{PREFIX}{id}"), "-c", cwd, "-x", "160", "-y", "45",
             "-e", &format!("PATH={}", path.join(":")), "--", &exe.to_string_lossy(), "run-agent", &dir.to_string_lossy()], secs(10)).await;
         if r.code != 0 { return Err(ApiErr::new(500, Some(r.stderr.trim()).filter(|s| !s.is_empty()).unwrap_or("Could not start tmux"))); }
@@ -268,7 +287,8 @@ impl Agents {
 
         let id = format!("{:08x}", unsafe { libc::arc4random() });
         let dir = runs_dir().join(&id);
-        std::fs::create_dir_all(&dir).map_err(|e| ApiErr::new(500, e.to_string()))?;
+        if run_dir(&id).exists() { return Err(bad("Run ID is in use. Try again.")); }
+        std::fs::create_dir_all(runs_dir()).and_then(|_| std::fs::create_dir(&dir)).map_err(|e| ApiErr::new(500, e.to_string()))?;
         let prompt = Self::build_prompt(c, &request, &items, read_only, k8s).await;
         let write = |f: &str, s: String| std::fs::write(dir.join(f), s).map_err(|e| ApiErr::new(500, e.to_string()));
         // per agent, from Settings: model names differ between them
@@ -293,12 +313,12 @@ impl Agents {
         let id = Self::known(p)?;
         let text = str_(&p["text"], 4000).trim().to_string();
         if text.is_empty() { return Err(bad("Write a reply")); }
-        let dir = runs_dir().join(&id);
+        let dir = run_dir(&id);
         let spec = read_json(&dir.join("spec.json")).ok_or_else(|| ApiErr::new(500, "This run's spec.json is unreadable"))?;
         let events = self.read_events(&id);
         if !events.iter().any(|e| e["t"] == "session") { return Err(bad("This run never started a conversation")); }
         let tmux = find_bin("tmux").ok_or_else(|| bad("Agents run in tmux, and tmux isn't installed"))?;
-        let alive = run(&tmux, &["has-session", "-t", &format!("={PREFIX}{id}")], secs(10)).await.code == 0;
+        let alive = live_session(&tmux, &id).await.is_some();
         if alive && events.iter().any(|e| e["t"] == "resumed") { return Err(ApiErr::new(409, "You're talking to it in the terminal now")); }
         // busy: a turn in flight, or a reply the runner hasn't picked up yet
         let from = last_of(&events, "user").map_or(0, |i| i + 1);
@@ -330,7 +350,7 @@ impl Agents {
             "dismiss" => {
                 let id = Self::known(p)?;
                 Self::kill(&id).await;
-                let _ = std::fs::remove_dir_all(runs_dir().join(&id));
+                let _ = std::fs::remove_dir_all(run_dir(&id));
                 self.cache.lock().unwrap().remove(&id);
                 Ok(json!({}))
             }
@@ -345,10 +365,10 @@ impl Agents {
         let events = self.read_events(id);
         let suggested = events.iter().any(|e| e["t"] == "answer" && e["data"]["actions"].as_array().is_some_and(|a| a.iter().any(|x| x["command"] == cmd)));
         if !suggested { return None; }
-        let cwd = read_json(&runs_dir().join(id).join("meta.json")).and_then(|m| m["cwd"].as_str().filter(|s| !s.is_empty()).map(String::from))
+        let cwd = read_json(&run_dir(id).join("meta.json")).and_then(|m| m["cwd"].as_str().filter(|s| !s.is_empty()).map(String::from))
             .unwrap_or_else(|| home().to_string_lossy().into_owned());
         let script = r#"printf '\033[2m$ %s\033[0m\n' "$1"; eval "$1"; s=$?; printf '\n\033[2m[exit %s] press any key to close\033[0m' $s; read -rsk1"#;
-        Some(TermSpec { file: "/bin/zsh".into(), args: vec!["-lc".into(), script.into(), "devdock".into(), cmd.into()], cwd: Some(cwd), ..Default::default() })
+        Some(TermSpec { file: "/bin/zsh".into(), args: vec!["-lc".into(), script.into(), "hunt".into(), cmd.into()], cwd: Some(cwd), ..Default::default() })
     }
 }
 
@@ -389,7 +409,7 @@ mod tests {
     /// file gets the same milestones the Node runner wrote, and the run reads back as done.
     #[test]
     fn runner_writes_what_the_source_reads() {
-        let tmp = std::env::temp_dir().join(format!("devdock-runner-test-{}", std::process::id()));
+        let tmp = std::env::temp_dir().join(format!("hunt-runner-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&tmp);
         std::fs::create_dir_all(&tmp).unwrap();
         let fake = tmp.join("claude");
@@ -410,7 +430,7 @@ mod tests {
         std::fs::write(run_dir.join("spec.json"), json!({ "agent": "claude", "bin": fake, "prompt": "is it ok?", "readOnly": true, "k8sContext": null, "cwd": tmp, "request": "is it ok?" }).to_string()).unwrap();
         // the test binary has no run-agent mode; run the runner in a child of this test via a re-exec
         let mut child = std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", "sources::agents::tests::runner_child", "--nocapture"]).env("DEVDOCK_RUNNER_DIR", &run_dir)
+            .args(["--exact", "sources::agents::tests::runner_child", "--nocapture"]).env("HUNT_RUNNER_DIR", &run_dir)
             .stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).spawn().unwrap();
         let events = || crate::runner::read_lines(&run_dir.join("events.jsonl"));
         let wait_for = |what: &str, n: usize| {
@@ -449,6 +469,6 @@ mod tests {
     #[test]
     fn runner_child() {
         // only as the child of the test above
-        if let Ok(d) = std::env::var("DEVDOCK_RUNNER_DIR") { crate::runner::main(&d); }
+        if let Ok(d) = crate::migration::var("HUNT_RUNNER_DIR") { crate::runner::main(&d); }
     }
 }

@@ -66,7 +66,7 @@ impl Storage {
         let (list, sizes, out) = tokio::task::spawn_blocking(move || {
             let mut sizes = sizes;
             let list: Vec<uninstall::App> = uninstall::bundles(&uninstall::app_dirs()).iter().filter_map(|p| uninstall::info(p))
-                .filter(|a| a.bid != "com.devdock.desktop").collect();
+                .filter(|a| !matches!(a.bid.as_str(), "com.hunt.desktop" | crate::migration::OLD_ID)).collect();
             let used = uninstall::last_used(&list.iter().map(|a| a.path.clone()).collect::<Vec<_>>());
             let lib = uninstall::library();
             let sandbox = full_disk_access();
@@ -101,7 +101,7 @@ impl Storage {
         let (id, keep, picks) = (p.id, p.keep_app, p.picks);
         let (app, others) = tokio::task::spawn_blocking(move || {
             let list: Vec<uninstall::App> = uninstall::bundles(&uninstall::app_dirs()).iter().filter_map(|p| uninstall::info(p)).collect();
-            let app = list.iter().find(|a| a.id == id && a.bid != "com.devdock.desktop").cloned();
+            let app = list.iter().find(|a| a.id == id && !matches!(a.bid.as_str(), "com.hunt.desktop" | crate::migration::OLD_ID)).cloned();
             (app, list)
         }).await.map_err(|e| ApiErr::new(500, e.to_string()))?;
         let app = app.ok_or_else(|| ApiErr::gone("That app isn't installed any more"))?;

@@ -132,7 +132,7 @@ impl Snapshots {
     }
 
     pub async fn read() -> Self {
-        if std::env::var_os("DEVDOCK_STORAGE_ROOT").is_some() { return Self::default(); }
+        if crate::migration::var_os("HUNT_STORAGE_ROOT").is_some() { return Self::default(); }
         let tm = run("/usr/bin/tmutil", &["listlocalsnapshots", "/"], Duration::from_secs(10)).await;
         if tm.code != 0 { return Self::default(); }
         let names = names(&tm.stdout);
@@ -157,7 +157,7 @@ pub(super) fn breakdown(data: u64, scanned: u64, skipped: Option<&Skipped>, snap
 
 /// What makes up "macOS": the other volumes in the startup disk's APFS container. No root needed.
 pub(super) async fn volumes() -> Value {
-    if std::env::var_os("DEVDOCK_STORAGE_ROOT").is_some() { return Value::Null; }
+    if crate::migration::var_os("HUNT_STORAGE_ROOT").is_some() { return Value::Null; }
     let Some(container) = root_container() else { return Value::Null };
     let out = run("/bin/sh", &["-c", &format!("/usr/sbin/diskutil apfs list -plist {container} | /usr/bin/plutil -convert json -o - -")],
         Duration::from_secs(10)).await;
@@ -166,7 +166,7 @@ pub(super) async fn volumes() -> Value {
 
 /// Swap on the VM volume: what's in use, what's reserved, and the sleep image
 pub(super) fn swap() -> Value {
-    if std::env::var_os("DEVDOCK_STORAGE_ROOT").is_some() { return Value::Null; }
+    if crate::migration::var_os("HUNT_STORAGE_ROOT").is_some() { return Value::Null; }
     let mut x: libc::xsw_usage = unsafe { std::mem::zeroed() };
     let mut len = std::mem::size_of::<libc::xsw_usage>();
     let ok = unsafe { libc::sysctlbyname(c"vm.swapusage".as_ptr(), &mut x as *mut _ as *mut _, &mut len, std::ptr::null_mut(), 0) } == 0;

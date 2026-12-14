@@ -48,7 +48,7 @@ impl Storage {
 
     pub(super) async fn thin_snapshots(&self, c: &Ctx, p: ThinningRequest) -> ApiResult<Value> {
         const BYTES: u64 = 1_000_000_000;
-        if c.demo || cfg!(test) || std::env::var_os("DEVDOCK_STORAGE_ROOT").is_some() {
+        if c.demo || cfg!(test) || crate::migration::var_os("HUNT_STORAGE_ROOT").is_some() {
             return Err(ApiErr::bad("Snapshot thinning is unavailable on this disk"));
         }
         if p.confirmed != Some(true) || p.bytes != Some(BYTES) {

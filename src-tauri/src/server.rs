@@ -15,10 +15,10 @@ use axum::routing::{delete, get, post};
 use axum::{Json, Router};
 use serde_json::{json, Value};
 
-/// 4003, or DEVDOCK_PORT (a second copy side by side, for tests)
+/// 4003, or HUNT_PORT (a second copy side by side, for tests)
 pub fn port() -> u16 {
     static P: std::sync::OnceLock<u16> = std::sync::OnceLock::new();
-    *P.get_or_init(|| std::env::var("DEVDOCK_PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(4003))
+    *P.get_or_init(|| crate::migration::var("HUNT_PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(4003))
 }
 
 impl IntoResponse for ApiErr {
@@ -121,7 +121,11 @@ pub async fn serve(l: std::net::TcpListener) {
 /// The window, just unlocked, shows the key once and gets it back as a cookie
 async fn enter(Path(k): Path<String>) -> Response {
     if !crate::auth::valid(&k) { return Redirect::to("/lock").into_response(); }
-    ([(header::SET_COOKIE, crate::auth::cookie(&k))], Redirect::to("/")).into_response()
+    let mut response = Redirect::to("/").into_response();
+    for cookie in [crate::auth::cookie(&k), crate::migration::expired_cookie(port())] {
+        response.headers_mut().append(header::SET_COOKIE, cookie.parse().unwrap());
+    }
+    response
 }
 
 // ── static files ─────────────────────────────────────────────────────
@@ -191,7 +195,7 @@ async fn static_file(root: Option<std::path::PathBuf>, req: Request) -> Response
 #[tokio::test]
 async fn static_fallback_confines_plain_and_compressed_assets() {
     use tower::ServiceExt;
-    let fixture = tempfile::Builder::new().prefix("devdock-assets-").tempdir().unwrap();
+    let fixture = tempfile::Builder::new().prefix("hunt-assets-").tempdir().unwrap();
     let public = fixture.path().join("public");
     std::fs::create_dir(&public).unwrap();
     let outside = fixture.path().join("outside");
@@ -483,6 +487,10 @@ async fn open_editor(b: Bytes) -> R {
 // ── settings, favorites, history ─────────────────────────────────────
 async fn get_settings() -> Json<Value> {
     let mut s = ctx().settings.get();
+    if !ctx().demo && s["reviewedUpgrade"] != true && ctx().data.join(crate::migration::UPGRADE_MARKER).is_file() {
+        s["upgradeNeedsFda"] = json!(!crate::sources::storage::full_disk_access());
+        s["reviewLogin"] = json!(!crate::mac::launch_at_login());
+    }
     s["home"] = json!(crate::util::home()); // for ~ paths, never persisted
     if ctx().demo { s["onboarded"] = json!(true); } // the demo tour starts on the dashboard
     Json(s)

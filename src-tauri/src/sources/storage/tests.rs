@@ -96,7 +96,7 @@ fn a_map_nobody_looked_at_goes_at_the_next_check() {
 /// each is still listed (as before shared blocks were placed honestly), with what it frees
 #[test]
 fn shared_packages_stay_listed_with_what_they_free() {
-    let t = std::env::temp_dir().join(format!("devdock-pnpm-{}", std::process::id()));
+    let t = std::env::temp_dir().join(format!("hunt-pnpm-{}", std::process::id()));
     let _ = fs::remove_dir_all(&t);
     let h = t.join("home");
     let store = h.join("Library/pnpm/store/v3/files");
@@ -128,7 +128,7 @@ fn shared_packages_stay_listed_with_what_they_free() {
 /// also a build folder, so its bytes count once
 #[test]
 fn a_project_inside_a_cache_is_not_a_build_folder() {
-    let t = std::env::temp_dir().join(format!("devdock-cachebuild-{}", std::process::id()));
+    let t = std::env::temp_dir().join(format!("hunt-cachebuild-{}", std::process::id()));
     let _ = fs::remove_dir_all(&t);
     let p = t.join(".gradle/caches/mod");
     fs::create_dir_all(p.join(".git")).unwrap();
@@ -148,7 +148,7 @@ fn a_project_inside_a_cache_is_not_a_build_folder() {
 /// they share with a device that stays
 #[tokio::test]
 async fn simulators_free_what_they_share_only_with_each_other() {
-    let t = std::env::temp_dir().join(format!("devdock-sims-{}", std::process::id()));
+    let t = std::env::temp_dir().join(format!("hunt-sims-{}", std::process::id()));
     let _ = fs::remove_dir_all(&t);
     let h = t.join("home");
     let d = h.join("Library/Developer/CoreSimulator/Devices");
@@ -170,7 +170,7 @@ async fn simulators_free_what_they_share_only_with_each_other() {
 
 #[test]
 fn clean_list_finds_stale_builds_caches_and_open_apps() {
-    let t = std::env::temp_dir().join(format!("devdock-storage-{}", std::process::id()));
+    let t = std::env::temp_dir().join(format!("hunt-storage-{}", std::process::id()));
     let _ = fs::remove_dir_all(&t);
     let h = t.join("home");
     let big = |p: PathBuf| { fs::create_dir_all(p.parent().unwrap()).unwrap(); fs::write(p, vec![1u8; 25 << 20]).unwrap(); };
@@ -227,12 +227,12 @@ fn an_open_app_blocks_its_own_cache_only() {
 #[test]
 fn only_plain_paths_inside_home_and_never_the_folders_macos_needs() {
     let h = home().to_string_lossy().into_owned();
-    let data = PathBuf::from("/nonexistent-devdock-data");
+    let data = PathBuf::from("/nonexistent-hunt-data");
     for p in ["/etc/hosts", "/Users", &h, &format!("{h}/Library"), &format!("{h}/library/caches"), &format!("{h}/LIBRARY/Keychains"), &format!("{h}/Documents"), &format!("{h}/.ssh"), &format!("{h}/Library/Caches"),
               &format!("{h}/Library/../.ssh"), &format!("{h}/Library/Keychains/login.keychain-db"), "relative/path"] {
         assert!(safe(p, &data).is_err(), "{p} must be refused");
     }
-    let t = home().join(format!(".devdock-safe-test-{}", std::process::id()));
+    let t = home().join(format!(".hunt-safe-test-{}", std::process::id()));
     fs::create_dir_all(t.join("real/inner")).unwrap();
     std::os::unix::fs::symlink(t.join("real"), t.join("link")).unwrap();
     assert!(safe(&t.join("real/inner").to_string_lossy(), &data).is_ok());
@@ -298,7 +298,7 @@ fn volume_list_skips_what_macos_keeps_to_itself() {
 
 #[test]
 fn another_disk_maps_from_its_mount_path_only() {
-    let t = std::env::temp_dir().join(format!("devdock-vol-{}", std::process::id()));
+    let t = std::env::temp_dir().join(format!("hunt-vol-{}", std::process::id()));
     let _ = fs::remove_dir_all(&t);
     fs::create_dir_all(t.join("Photos/2024")).unwrap();
     fs::write(t.join("Photos/2024/a.jpg"), vec![1u8; 1 << 20]).unwrap();

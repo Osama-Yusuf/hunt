@@ -131,9 +131,9 @@ pub(crate) fn me(pid: &str) -> bool {
     exe.is_some_and(|exe| own_helper(Path::new(&exe), std::env::current_exe().ok().as_deref(), responsible(pid) == mine))
 }
 
-fn own_helper(exe: &Path, devdock: Option<&Path>, responsible: bool) -> bool {
+fn own_helper(exe: &Path, hunt: Option<&Path>, responsible: bool) -> bool {
     if !responsible { return false; }
-    if crate::detect::in_own_bundle(exe, devdock) { return true; }
+    if crate::detect::in_own_bundle(exe, hunt) { return true; }
     let Some(name) = exe.file_name().and_then(|n| n.to_str()) else { return false };
     name.starts_with("com.apple.WebKit.") && exe.starts_with("/System") &&
         exe.ends_with(format!("XPCServices/{name}.xpc/Contents/MacOS/{name}"))
@@ -145,7 +145,7 @@ fn round3_only_protects_application_helpers() {
     let webkit = "/System/Library/Frameworks/WebKit.framework/Versions/A/XPCServices/com.apple.WebKit.WebContent.xpc/Contents/MacOS/com.apple.WebKit.WebContent";
     for bundle in ["DevDock.app", "Hunt.app"] {
         let root = Path::new("/Applications").join(bundle);
-        let app = root.join("Contents/MacOS/DevDock");
+        let app = root.join("Contents/MacOS/Hunt");
         let protected = |path: &Path, responsible| own_helper(path, Some(&app), responsible);
         for path in ["/bin/zsh", "/usr/local/bin/node", "/usr/local/bin/claude", "/tmp/com.apple.WebKit.WebContent"] {
             assert!(!protected(Path::new(path), true), "{path}");
@@ -382,7 +382,7 @@ impl Apps {
 pub async fn png_icon(src: &str) -> Option<PathBuf> {
     use sha2::Digest;
     let hash: String = sha2::Sha256::digest(src.as_bytes()).iter().take(8).map(|b| format!("{b:02x}")).collect();
-    let dir = std::env::temp_dir().join("devdock-icons");
+    let dir = std::env::temp_dir().join("hunt-icons");
     let out = dir.join(format!("{hash}.png"));
     if !out.exists() {
         std::fs::create_dir_all(&dir).ok()?;

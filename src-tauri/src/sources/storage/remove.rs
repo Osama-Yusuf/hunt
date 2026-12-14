@@ -6,7 +6,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 pub(super) fn legacy_staging(name: &str) -> bool {
-    name.strip_prefix('.').and_then(|s| s.strip_suffix(".devdock-deleting")).is_some_and(|s| !s.is_empty())
+    name.strip_prefix('.').and_then(|s| s.strip_suffix(".hunt-deleting").or_else(|| s.strip_suffix(".devdock-deleting"))).is_some_and(|s| !s.is_empty())
 }
 
 pub(super) fn project_still_there(p: &Path) -> bool {
@@ -68,21 +68,25 @@ pub(super) fn delete_with(p: &Path, remove: impl FnOnce(&Path) -> std::io::Resul
     })
 }
 
-pub(super) const STAGING_ATTR: &str = "com.devdock.staging";
+pub(super) const STAGING_ATTR: &str = "com.hunt.staging";
 
 fn reclaim_staging(parent: &Path) {
     let Ok(entries) = std::fs::read_dir(parent) else { return };
     for entry in entries.flatten() {
         let name = entry.file_name();
         let name = name.to_string_lossy();
-        let Some((original, suffix)) = name.rsplit_once(".devdock-deleting-") else { continue };
+        let (original, suffix, attr) = if let Some((base, tail)) = name.rsplit_once(".hunt-deleting-") {
+            (base, tail, STAGING_ATTR)
+        } else if let Some((base, tail)) = name.rsplit_once(".devdock-deleting-") {
+            (base, tail, "com.devdock.staging")
+        } else { continue };
         let Some((pid, serial)) = suffix.split_once('-') else { continue };
         if !original.starts_with('.') || original.len() < 2 || serial.parse::<u64>().is_err() { continue; }
         let Some(owner) = pid.parse::<i32>().ok().filter(|p| *p > 0) else { continue };
         // Another Hunt instance can still be removing or rolling back this directory.
         if unsafe { libc::kill(owner, 0) } == 0 || std::io::Error::last_os_error().raw_os_error() != Some(libc::ESRCH) { continue; }
         if entry.file_type().is_ok_and(|t| t.is_dir()) &&
-            xattr::get(entry.path(), STAGING_ATTR).ok().flatten().as_deref() == Some(b"1") {
+            xattr::get(entry.path(), attr).ok().flatten().as_deref() == Some(b"1") {
             let _ = std::fs::remove_dir_all(entry.path());
         }
     }
@@ -97,7 +101,7 @@ pub(super) fn stage_delete_with(p: &Path, tag: impl Fn(&Path) -> std::io::Result
     let name = p.file_name().ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidInput, "Missing file name"))?.to_string_lossy();
     loop {
         let id = NEXT.fetch_add(1, Ordering::Relaxed);
-        let tmp = p.with_file_name(format!(".{name}.devdock-deleting-{}-{id}", std::process::id()));
+        let tmp = p.with_file_name(format!(".{name}.hunt-deleting-{}-{id}", std::process::id()));
         match rename_exclusive(p, &tmp) {
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
             result => result?,

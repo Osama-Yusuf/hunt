@@ -583,7 +583,7 @@ mod tests {
 
     #[test]
     fn sizes_add_up_and_hard_links_count_once() {
-        let t = std::env::temp_dir().join(format!("devdock-walk-{}", std::process::id()));
+        let t = std::env::temp_dir().join(format!("hunt-walk-{}", std::process::id()));
         let _ = fs::remove_dir_all(&t);
         fs::create_dir_all(t.join("app/node_modules/x")).unwrap();
         fs::create_dir_all(t.join("skipme")).unwrap();
@@ -682,7 +682,7 @@ mod links {
 
     #[test]
     fn shared_blocks_count_where_deleting_frees_them() {
-        let t = Gone(std::env::temp_dir().join(format!("devdock-links-{}", std::process::id())));
+        let t = Gone(std::env::temp_dir().join(format!("hunt-links-{}", std::process::id())));
         let _ = fs::remove_dir_all(&t.0);
         let r = t.0.join("root");
         for d in ["a", "b/deep", "c", "z", "m/node_modules/x", "pair", "nest/x/y", "nest/q", "solo"] { fs::create_dir_all(r.join(d)).unwrap(); }

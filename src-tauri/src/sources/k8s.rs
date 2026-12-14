@@ -531,7 +531,7 @@ fn demo_object(kind: &str, name: &str, view: &str) -> Value {
     let k = KINDS.iter().position(|k| k.0 == kind).unwrap_or(0);
     let singular = SINGULAR[k];
     let app = name.split('-').next().unwrap_or(name);
-    let mut obj = json!({ "apiVersion": "v1", "kind": singular, "metadata": { "name": name, "namespace": "default", "labels": { "app": app }, "annotations": { "demo.devdock/note": "made up for the demo" }, "creationTimestamp": "2026-12-01T09:00:00Z" } });
+    let mut obj = json!({ "apiVersion": "v1", "kind": singular, "metadata": { "name": name, "namespace": "default", "labels": { "app": app }, "annotations": { "demo.hunt/note": "made up for the demo" }, "creationTimestamp": "2026-12-01T09:00:00Z" } });
     if kind == "pods" {
         obj["spec"] = json!({ "nodeName": "orbstack", "containers": [{ "name": app, "image": format!("ghcr.io/acme/{app}:1.4.2"), "ports": [{ "containerPort": 8080, "protocol": "TCP" }] }, { "name": "envoy", "image": "envoyproxy/envoy:v1.31" }] });
         obj["status"] = json!({ "phase": "Running", "conditions": [{ "type": "Ready", "status": "True" }, { "type": "PodScheduled", "status": "True" }] });
