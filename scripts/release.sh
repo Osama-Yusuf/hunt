@@ -1,7 +1,7 @@
 #!/bin/sh
 # Builds Hunt v<package.json version> for Apple silicon into dist/app:
-#   DevDock-<v>-arm64.dmg          what people download
-#   DevDock-<v>-arm64.app.tar.gz   what the in-app updater downloads, and its .sig
+#   Hunt-<v>-arm64.dmg          what people download
+#   Hunt-<v>-arm64.app.tar.gz   what the in-app updater downloads, and its .sig
 #   latest.json                    what the updater checks: releases/latest/download/latest.json
 # Upload everything in dist/app (and dist/agent, see agent/release.sh) to the GitHub release v<v>.
 #
@@ -46,21 +46,21 @@ fi
 
 rm -rf "$OUT"; mkdir -p "$OUT"
 # Tauri names build outputs after productName. Keep the published download names stable.
-cp "$T/dmg/Hunt_${V}_aarch64.dmg" "$OUT/DevDock-$V-arm64.dmg"
-cp "$T/macos/Hunt.app.tar.gz" "$OUT/DevDock-$V-arm64.app.tar.gz"
-cp "$T/macos/Hunt.app.tar.gz.sig" "$OUT/DevDock-$V-arm64.app.tar.gz.sig"
+cp "$T/dmg/Hunt_${V}_aarch64.dmg" "$OUT/Hunt-$V-arm64.dmg"
+cp "$T/macos/Hunt.app.tar.gz" "$OUT/Hunt-$V-arm64.app.tar.gz"
+cp "$T/macos/Hunt.app.tar.gz.sig" "$OUT/Hunt-$V-arm64.app.tar.gz.sig"
 
 if [ -n "$DEVID" ]; then
   if [ -n "${APPLE_API_KEY:-}" ]; then set -- --key "$APPLE_API_KEY_PATH" --key-id "$APPLE_API_KEY" --issuer "$APPLE_API_ISSUER"
   else set -- --apple-id "$APPLE_ID" --password "$APPLE_PASSWORD" --team-id "$APPLE_TEAM_ID"; fi
-  xcrun notarytool submit "$OUT/DevDock-$V-arm64.dmg" "$@" --wait
-  xcrun stapler staple "$OUT/DevDock-$V-arm64.dmg"
+  xcrun notarytool submit "$OUT/Hunt-$V-arm64.dmg" "$@" --wait
+  xcrun stapler staple "$OUT/Hunt-$V-arm64.dmg"
 fi
 
 # notes: the release's text, filled in on GitHub; the app shows a link to it
 node -e '
 const fs = require("fs"), [V, out] = process.argv.slice(1);
-const name = `DevDock-${V}-arm64.app.tar.gz`;
+const name = `Hunt-${V}-arm64.app.tar.gz`;
 fs.writeFileSync(`${out}/latest.json`, JSON.stringify({
   version: V, pub_date: new Date().toISOString(), notes: "",
   platforms: { "darwin-aarch64": {
