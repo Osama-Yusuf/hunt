@@ -136,17 +136,17 @@ TOUR = (Path(__file__).with_name("tour.js").read_text() + r"""return await (asyn
         await step(tab, tab, () => setTab(tab), READY[tab] && shown(READY[tab]), READY[tab]);
     }
     // Turning a tab off must leave the one on screen drawn (it once released it mid-render).
-    await step('storage (Jobs off)', 'storage', () => { setTab('storage'); DevDock.applyTabs(['jobs']); },
+    await step('storage (Jobs off)', 'storage', () => { setTab('storage'); Hunt.applyTabs(['jobs']); },
                shown(READY.storage), READY.storage);
-    DevDock.applyTabs([]);
-    await step('machines', 'machines', () => { setTab('machines'); DevDockViews.machines.open(DEMO_MACHINE); },
+    Hunt.applyTabs([]);
+    await step('machines', 'machines', () => { setTab('machines'); HuntViews.machines.open(DEMO_MACHINE); },
                shown('.mtabs'), '.mtabs');
     let keys = [];
     try { keys = machineTabs(); } catch (e) { problems.push(`machines: ${e.message}`); }
     if (!keys.length) problems.push('machines: demo machine has no detail tabs');
     for (const key of keys) {
         const selected = `.mtabs [aria-selected="true"][onclick*="('${key}')"]`;
-        await step(`machines/${key}`, 'machines', () => DevDockViews.machines.tab(key),
+        await step(`machines/${key}`, 'machines', () => HuntViews.machines.tab(key),
                    () => document.querySelector(selected) && document.querySelector('.mpbody')?.childElementCount,
                    `${key} detail body`);
     }

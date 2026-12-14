@@ -5,28 +5,34 @@
 #   latest.json                    what the updater checks: releases/latest/download/latest.json
 # Upload everything in dist/app (and dist/agent, see agent/release.sh) to the GitHub release v<v>.
 #
-# Needs the updater key (~/.config/devdock/updater.key, or $TAURI_SIGNING_PRIVATE_KEY): without
+# Needs the updater key (~/.config/hunt/updater.key, or $TAURI_SIGNING_PRIVATE_KEY): without
 # it no installed Hunt would accept the update. Keep it off GitHub and backed up.
-# Signing: DEVDOCK_SIGN_IDENTITY, else this Mac's "Developer ID Application" certificate, else the
-# self-made "DevDock Local Signing" one (back it up: Keychain Access, export as .p12; losing it resets
+# Signing: HUNT_SIGN_IDENTITY, else this Mac's "Developer ID Application" certificate, else the
+# self-made "Hunt Local Signing" one (back it up: Keychain Access, export as .p12; losing it resets
 # every user's permissions). A stable identity keeps Automation and the login item across updates;
 # ad-hoc signing ties them to one build. Local Network may still ask again after an update: macOS
-# tracks that one per build (unverified). DEVDOCK_ADHOC=1 builds unsigned on purpose. With a Developer ID,
+# tracks that one per build (unverified). HUNT_ADHOC=1 builds unsigned on purpose. With a Developer ID,
 # set APPLE_API_KEY, APPLE_API_ISSUER and APPLE_API_KEY_PATH (or APPLE_ID, APPLE_PASSWORD and
-# APPLE_TEAM_ID), here or in ~/.config/devdock/notary.env: Tauri notarizes and staples the app,
+# APPLE_TEAM_ID), here or in ~/.config/hunt/notary.env: Tauri notarizes and staples the app,
 # so the updater's copy is stapled too, and this script does the same for the dmg.
 set -eu
 cd "$(dirname "$0")/.."
-N=~/.config/devdock/notary.env; [ -f "$N" ] && . "$N"
+release_file() {
+  current="$HOME/.config/hunt/$1"
+  legacy="$HOME/.config/devdock/$1"
+  if [ -f "$current" ] || [ ! -f "$legacy" ]; then echo "$current"; else echo "$legacy"; fi
+}
+N=$(release_file notary.env); [ -f "$N" ] && . "$N"
 V=$(node -p "require('./package.json').version")
 OUT=dist/app
 T=src-tauri/target/release/bundle
 
-KEY=${TAURI_SIGNING_PRIVATE_KEY:-$(cat "$HOME/.config/devdock/updater.key")}
+KEY=${TAURI_SIGNING_PRIVATE_KEY:-$(cat "$(release_file updater.key)")}
 export TAURI_SIGNING_PRIVATE_KEY="$KEY" TAURI_SIGNING_PRIVATE_KEY_PASSWORD="${TAURI_SIGNING_PRIVATE_KEY_PASSWORD:-}"
-ID=${DEVDOCK_SIGN_IDENTITY:-$(security find-identity -v -p codesigning | sed -n 's/.*"\(Developer ID Application: [^"]*\)".*/\1/p' | head -1)}
+ID=${HUNT_SIGN_IDENTITY-${DEVDOCK_SIGN_IDENTITY:-$(security find-identity -v -p codesigning | sed -n 's/.*"\(Developer ID Application: [^"]*\)".*/\1/p' | head -1)}}
+if [ -z "$ID" ] && security find-identity -p codesigning | grep -q '"Hunt Local Signing"'; then ID="Hunt Local Signing"; fi
 if [ -z "$ID" ] && security find-identity -p codesigning | grep -q '"DevDock Local Signing"'; then ID="DevDock Local Signing"; fi
-[ -n "$ID" ] || [ "${DEVDOCK_ADHOC:-}" = 1 ] || { echo "No signing identity: users would lose Hunt's permissions on this update. Unlock the keychain, or set DEVDOCK_ADHOC=1"; exit 1; }
+[ -n "$ID" ] || [ "${HUNT_ADHOC-${DEVDOCK_ADHOC:-}}" = 1 ] || { echo "No signing identity: users would lose Hunt's permissions on this update. Unlock the keychain, or set HUNT_ADHOC=1"; exit 1; }
 # a Developer ID (by name or hash) must be notarized, so check the credentials before a long build
 DEVID=; [ -n "$ID" ] && security find-identity -v -p codesigning | grep -F "$ID" | grep -q '"Developer ID Application' && DEVID=1
 if [ -n "$DEVID" ] && ! { [ -n "${APPLE_API_KEY:-}" ] && [ -n "${APPLE_API_ISSUER:-}" ] && [ -n "${APPLE_API_KEY_PATH:-}" ]; } \
@@ -39,7 +45,8 @@ if [ -n "$ID" ]; then
   export APPLE_SIGNING_IDENTITY="$ID"
   # Tauri signs the app and its main binary but not this helper in Resources; notarization needs it signed too
   if [ -n "$DEVID" ]; then TS=--timestamp; else TS=--timestamp=none; fi # Apple timestamps only its own certificates
-  codesign --force --options runtime "$TS" -s "$ID" native/devdock-key
+  codesign --force --options runtime "$TS" -s "$ID" native/hunt-key
+  codesign --force --options runtime "$TS" -s "$ID" build/LoginMigration.app
 fi
 [ "$(uname -m)" = arm64 ] || { echo "Build on Apple silicon: the release is arm64"; exit 1; }
 (cd src-tauri && cargo tauri build --bundles app,dmg)

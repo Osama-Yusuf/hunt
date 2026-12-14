@@ -18,7 +18,7 @@ async function record({cdp, js, auth, tmp, signal}) {
   execFileSync('swiftc', [fileURLToPath(new URL('input.swift', import.meta.url)), '-o', input]);
   await cdp('Emulation.setDeviceMetricsOverride', {width: 1400, height: 850, deviceScaleFactor: 2, mobile: false});
   await cdp('Page.enable');
-  await cdp('Page.addScriptToEvaluateOnNewDocument', {source: 'window.__DEVDOCK_APP__ = true;'});
+  await cdp('Page.addScriptToEvaluateOnNewDocument', {source: 'window.__HUNT_APP__ = true;'});
   // WebKit's wider system font wraps the Containers prune button onto a second row; match it here
   await cdp('Page.addScriptToEvaluateOnNewDocument', {source: "addEventListener('DOMContentLoaded', () => document.head.append(Object.assign(document.createElement('style'), {textContent: '#containersView .subbar{padding-right:300px}'})))"});
   await cdp('Page.navigate', {url: auth});
@@ -32,7 +32,7 @@ async function record({cdp, js, auth, tmp, signal}) {
     } while (performance.now() < until);
     throw Error('Timed out waiting for ' + description);
   }
-  await wait('window.DevDock?.sourceData?.storage?.demo', 'the unlocked demo dashboard');
+  await wait('window.Hunt?.sourceData?.storage?.demo', 'the unlocked demo dashboard');
   const [wx, wy, pid] = JSON.parse(execFileSync(input, ['--locate'], {encoding: 'utf8'}));
   await mkdir(destination, {recursive: true});
   const stage = await mkdtemp(join(destination, '.recording-'));

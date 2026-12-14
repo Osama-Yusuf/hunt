@@ -19,8 +19,8 @@ func locateWindow() {
   do { try ps.run() } catch { fail("Cannot verify trailer process") }
   let command = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
   ps.waitUntilExit()
-  guard ps.terminationStatus == 0, command.split(whereSeparator: { $0.isWhitespace }).contains("DEVDOCK_DEMO=1") else {
-    fail("The trailer window must be launched with DEVDOCK_DEMO=1.")
+  guard ps.terminationStatus == 0, command.split(whereSeparator: { $0.isWhitespace }).contains("HUNT_DEMO=1") else {
+    fail("The trailer window must be launched with HUNT_DEMO=1.")
   }
   guard AXIsProcessTrusted() else { fail("Grant the recording terminal Accessibility access.") }
   app.activate(options: [])

@@ -8,7 +8,7 @@ export function fixedSeed(key, value) {
 }
 
 export function freezeDemo(seed, epoch, home) {
-  if (!DevDock.sourceData.storage?.demo || !DevDock.sourceData.k8s?.demo || currentSettings.home !== home)
+  if (!Hunt.sourceData.storage?.demo || !Hunt.sourceData.k8s?.demo || currentSettings.home !== home)
     throw Error('Expected the isolated Hunt demo');
   ws.onmessage = null;
   const RealDate = Date;
@@ -24,7 +24,7 @@ export function freezeDemo(seed, epoch, home) {
     return JSON.parse(JSON.stringify(body).replaceAll(home, '/Users/demo'));
   };
   currentSettings.home = '/Users/demo';
-  DevDock.applyTabs([]);
+  Hunt.applyTabs([]);
   const ports = seed.ports.map(p => {
     const def = allPorts.find(row => row.pid === p.pid && row.port === p.port);
     if (!def) throw Error('Seed and demo binary disagree on port ' + p.port);
@@ -32,7 +32,7 @@ export function freezeDemo(seed, epoch, home) {
   });
   handlePortsData({ ports, transient: seed.transient }, false);
   for (const id of ['home', 'sessions', 'coding', 'machines', 'containers', 'apps', 'storage', 'jobs']) {
-    handleSourceData({ id, data: { ...DevDock.sourceData[id], ...seed[id] } });
+    handleSourceData({ id, data: { ...Hunt.sourceData[id], ...seed[id] } });
   }
   applyAppearance('dark', 'hunt');
   document.querySelectorAll('.toast').forEach(el => el.remove());
