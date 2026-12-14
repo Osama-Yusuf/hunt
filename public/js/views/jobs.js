@@ -679,7 +679,7 @@
       const t = TEMPLATES[st.tpl];
       f.label.value = uniqueLabel(t?.label ? t.label(tplVals()) : slug(f.command.value), taken);
     };
-    const logDefault = () => `~/Library/Logs/DevDock/${f.label.value || 'job'}.log`;
+    const logDefault = () => `~/Library/Logs/Hunt/${f.label.value || 'job'}.log`;
     let logTouched = !!j;
 
     // ── previews ──

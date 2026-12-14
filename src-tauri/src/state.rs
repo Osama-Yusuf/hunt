@@ -107,7 +107,7 @@ fn build_ctx(res: PathBuf, data: PathBuf, settings_file: PathBuf, demo: bool) ->
         claude: Default::default(),
         hub: Hub::new(),
         local_http: reqwest::Client::builder().no_proxy().redirect(reqwest::redirect::Policy::none()).build().expect("http client"),
-        http: reqwest::Client::builder().user_agent("DevDock").timeout(Duration::from_secs(10)).build().expect("https client"),
+        http: reqwest::Client::builder().user_agent("Hunt").timeout(Duration::from_secs(10)).build().expect("https client"),
         sources: crate::sources::Sources::default(),
         usage: Default::default(),
     }

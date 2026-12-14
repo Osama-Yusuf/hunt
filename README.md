@@ -80,7 +80,7 @@ Needs Rust, Node and Xcode's command line tools. Packaging with `npm run build:m
 
 ```bash
 git clone https://github.com/Osama-Yusuf/hunt.git
-cd devdock
+cd hunt
 npm install          # builds the icon and emoji pickers
 npm start            # run the app
 npm test             # node and cargo tests
