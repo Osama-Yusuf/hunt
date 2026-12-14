@@ -42,7 +42,7 @@ html[data-theme="light"] .tip { background: var(--text); color: var(--bg-deep); 
     target = el;
     timer = setTimeout(() => { tip.textContent = el.dataset.tip; tip.classList.add('show'); place(); }, 120);
   });
-  document.addEventListener('devdock:leave', hide);
+  document.addEventListener('hunt:leave', hide);
   document.addEventListener('mousedown', hide);
   document.addEventListener('scroll', hide, true);
 })();

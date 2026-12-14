@@ -7,7 +7,7 @@
     return items ? `<button class="actions-trigger" aria-label="Actions" onclick="event.stopPropagation();toggleActionsMenu('${id}',this)">⋯</button><div class="actions-menu" id="menu-${id}">${items}</div>` : '';
   };
   // Rows hidden from a tab's list, per tab: { tab: { key: label } }. View-only, like the other per-window view state.
-  const HKEY = 'devdock:hidden';
+  const HKEY = 'hunt:hidden';
   const e = s => g.esc(s); // dashboard.js
   // parsed once; a write here or in another window (storage event) drops the copy
   let cache = null;
@@ -19,7 +19,7 @@
     cache = all;
     try { g.localStorage.setItem(HKEY, JSON.stringify(all)); } catch {}
   };
-  const redraw = () => g.DevDockViews?.[g.DevDock?.tab]?.render?.();
+  const redraw = () => g.HuntViews?.[g.Hunt?.tab]?.render?.();
   // the open "N hidden" list stays open across re-renders; a click outside or Escape closes it
   let openTab = null;
   const doc = g.document;
@@ -53,7 +53,7 @@
     },
     drop: (tab, list, keyOf) => list.filter(x => !hidden.has(tab, keyOf(x))),
     // the ⋯ item
-    item: (tab, key, label) => `<div class="actions-divider"></div><button onclick="closeAllMenus();DevDockHidden.set(this.dataset.t,this.dataset.k,this.dataset.l)" data-t="${e(tab)}" data-k="${e(key)}" data-l="${e(label)}">Hide</button>`,
+    item: (tab, key, label) => `<div class="actions-divider"></div><button onclick="closeAllMenus();HuntHidden.set(this.dataset.t,this.dataset.k,this.dataset.l)" data-t="${e(tab)}" data-k="${e(key)}" data-l="${e(label)}">Hide</button>`,
     // "N hidden" in the tab's bar: a native <details>, so Tab, Enter and Space work as they are
     // present: the keys of the rows in the list now. The count is the hidden ones among them; the rest
     // (gone, or in another filter) are listed apart, so they can still be shown
@@ -61,12 +61,12 @@
       const m = scoped(tab, prefix), id = tab + '|' + prefix, here = present && new Set(present);
       const on = here ? m.filter(([k]) => here.has(k)) : m, off = here ? m.filter(([k]) => !here.has(k)) : [];
       if (!m.length && openTab === id) openTab = null; // gone: it doesn't reopen later
-      const row = ([k, l]) => `<div class="hidden-item"><span class="trunc" title="${e(l)}">${e(l)}</span><button class="link-btn" onclick="DevDockHidden.set(this.dataset.t,this.dataset.k,null)" data-t="${e(tab)}" data-k="${e(k)}">Show</button></div>`;
+      const row = ([k, l]) => `<div class="hidden-item"><span class="trunc" title="${e(l)}">${e(l)}</span><button class="link-btn" onclick="HuntHidden.set(this.dataset.t,this.dataset.k,null)" data-t="${e(tab)}" data-k="${e(k)}">Show</button></div>`;
       return m.length ? `<details class="hidden-rows" data-t="${e(id)}"${openTab === id ? ' open' : ''}><summary title="Rows you hid from this list">${on.length} hidden</summary><div class="hidden-pop">${on.map(row).join('')}${off.length ? `<div class="hidden-off">Not present</div>${off.map(row).join('')}` : ''}
-        <button class="link-btn hidden-all" onclick="DevDockHidden.showAll(this.dataset.t,this.dataset.p)" data-t="${e(tab)}" data-p="${e(prefix)}">Show all</button></div></details>` : '';
+        <button class="link-btn hidden-all" onclick="HuntHidden.showAll(this.dataset.t,this.dataset.p)" data-t="${e(tab)}" data-p="${e(prefix)}">Show all</button></div></details>` : '';
     },
     // the list is empty only because of hides
-    empty: (tab, n, prefix = '') => `<div class="empty-view">All ${n} are hidden. <button class="link-btn hidden-all" onclick="DevDockHidden.showAll(this.dataset.t,this.dataset.p)" data-t="${e(tab)}" data-p="${e(prefix)}">Show all</button></div>`,
+    empty: (tab, n, prefix = '') => `<div class="empty-view">All ${n} are hidden. <button class="link-btn hidden-all" onclick="HuntHidden.showAll(this.dataset.t,this.dataset.p)" data-t="${e(tab)}" data-p="${e(prefix)}">Show all</button></div>`,
   };
   // A pod's Hide identity, from its owner only: a ReplicaSet's pods are its Deployment (the RS name minus
   // the pod-template-hash it ends with, when the hash is known), a DaemonSet's, Job's or StatefulSet's are
@@ -77,7 +77,7 @@
     if (kind === 'ReplicaSet') return hash && on.endsWith(`-${hash}`) ? `deployment/${on.slice(0, -hash.length - 1)}` : `replicaset/${on}`;
     return `${kind.toLowerCase()}/${on}`;
   };
-  g.DevDockHidden = hidden;
-  g.DevDockRow = { shq, rowMenu, hidden, k8sWho };
-  if (typeof module !== 'undefined') module.exports = g.DevDockRow;
+  g.HuntHidden = hidden;
+  g.HuntRow = { shq, rowMenu, hidden, k8sWho };
+  if (typeof module !== 'undefined') module.exports = g.HuntRow;
 })(globalThis);

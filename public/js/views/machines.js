@@ -1,4 +1,4 @@
-// Machines tab: servers running devdock-agent, from src-tauri/src/sources/machines.rs.
+// Machines tab: servers running hunt-agent, from src-tauri/src/sources/machines.rs.
 // A card per machine (your name, emoji or picture, colour), a sheet to add one with the
 // scope you choose, and a page per machine with the same tabs as Hunt: Overview (what
 // needs you, like Home), Processes, Ports, Containers, Terminal and Settings.
@@ -46,7 +46,7 @@
   ];
   const DISTRO = { ubuntu: '#e95420', debian: '#a80030', fedora: '#51a2da', alpine: '#0d597f', arch: '#1793d1', macos: '#a3a3a3', centos: '#932279', rocky: '#10b981', raspbian: '#c51a4a', nixos: '#7ebae4' };
 
-  const data = () => DevDock.sourceData.machines || { machines: [] };
+  const data = () => Hunt.sourceData.machines || { machines: [] };
   const byId = id => data().machines.find(m => m.id === id);
   let openId = null;     // the machine page
   let reach = {};      // id -> { reason } from a TCP check of the SSH port, once per page open and target change
@@ -90,20 +90,20 @@
   function card(m) {
     const s = m.snap, h = s?.host;
     if (m.status === 'pending') return `
-      <article class="mcard pending" style="--mc:${m.color}" onclick="DevDockViews.machines.openAdd('${m.id}')">
+      <article class="mcard pending" style="--mc:${m.color}" onclick="HuntViews.machines.openAdd('${m.id}')">
         <header>${avatar(m)}<div class="mtitle"><b>${esc(m.name)}</b><span>${esc(m.host)}:${m.port}</span></div>${statusPill(m)}</header>
         <div class="mradar"><i></i><i></i><i></i><span>${esc(m.note || 'Waiting for the agent…')}</span></div>
         <footer><span>Run the install command on ${esc(m.host)}</span><span class="link">Show command →</span></footer>
       </article>`;
     if (m.status === 'confirm') return `
-      <article class="mcard pending" style="--mc:${m.color}" onclick="DevDockViews.machines.openAdd('${m.id}')">
+      <article class="mcard pending" style="--mc:${m.color}" onclick="HuntViews.machines.openAdd('${m.id}')">
         <header>${avatar(m)}<div class="mtitle"><b>${esc(m.name)}</b><span>${esc(m.host)}:${m.port}</span></div>${statusPill(m)}</header>
         <div class="mkey">${esc(m.keyCode)}</div>
         <footer><span>Does the install show this key?</span><span class="link">Check →</span></footer>
       </article>`;
     const d = rootDisk(s), n = netTotal(s);
     return `
-      <article class="mcard ${m.status}" style="--mc:${m.color}" onclick="DevDockViews.machines.open('${m.id}')">
+      <article class="mcard ${m.status}" style="--mc:${m.color}" onclick="HuntViews.machines.open('${m.id}')">
         <header>${avatar(m)}<div class="mtitle"><b>${esc(m.name)}</b><span>${esc(h ? h.hostname : m.host)}${h?.distro ? ` · ${esc(h.distro)}` : ''}</span></div>${statusPill(m)}</header>
         ${(() => { const l = live(m).filter(i => i.type !== 'offline' && i.severity !== 'done'); return l.length ? `<div class="missues sev-${l.some(i => i.severity === 'critical') ? 'critical' : 'tidy'}">${ICON.warn}${[...new Set(l.map(i => LABEL[i.type]))].join(' · ')}</div>` : ''; })()}
         ${s ? `<div class="mrings">${ring(s.cpu?.usage || 0, 'CPU', 'var(--accent)')}${ring(s.mem ? pct(s.mem.used, s.mem.total) : 0, 'Memory', '#a78bfa')}${ring(d ? pct(d.used, d.total) : 0, 'Disk', '#34d399')}
@@ -117,7 +117,7 @@
   }
 
   function render() {
-    if (DevDock.tab !== 'machines') return;
+    if (Hunt.tab !== 'machines') return;
     clearTimeout(updateTimer);
     const d = data();
     const list = d.machines;
@@ -125,28 +125,28 @@
     for (const id in reach) if (!byId(id)) delete reach[id];
     const on = list.filter(m => m.status === 'online').length;
     const m = openId && byId(openId);
-    if (openId && !m) { DevDockViews.machines.panel?.close(); openId = null; }
+    if (openId && !m) { HuntViews.machines.panel?.close(); openId = null; }
     const regions = Live.regions();
     document.getElementById('viewStats').html = !openId && list.length
       ? `<div class="stat"><span class="status-dot ${on === list.length ? 'running' : 'warn'}"></span><span class="stat-value">${on}/${list.length}</span><span class="stat-label">online</span></div>` : '';
-    document.getElementById('viewTools').html = openId ? '' : `<button class="btn-primary madd-icon" title="Add machine" aria-label="Add machine" onclick="DevDockViews.machines.openAdd()">${ICON.plus}</button>`;
+    document.getElementById('viewTools').html = openId ? '' : `<button class="btn-primary madd-icon" title="Add machine" aria-label="Add machine" onclick="HuntViews.machines.openAdd()">${ICON.plus}</button>`;
     if (adding) renderAdd();
     if (m) {
-      if (!reach[m.id] && !d.demo) DevDockViews.machines.sshCheck(m.id);
+      if (!reach[m.id] && !d.demo) HuntViews.machines.sshCheck(m.id);
       // typing in a field: don't redraw under the cursor; the next scan catches up
       if (view.contains(document.activeElement) && document.activeElement.matches('input')) return;
       setViewResult(0, 0);
       regions.render(view, page(m, regions));
       syncPortChecks();
-      DevDockViews.machines.panel?.refresh();
-      if (mtab === 'sessions' && !muxes[m.id]) DevDockViews.machines.sessions(m.id);
+      HuntViews.machines.panel?.refresh();
+      if (mtab === 'sessions' && !muxes[m.id]) HuntViews.machines.sessions(m.id);
       return;
     }
     stopPortChecks();
     const q = searchInput.value.trim().toLowerCase();
     const shown = list.filter(m => !q || [m.name, m.host, m.snap?.host?.distro, m.snap?.host?.hostname].join(' ').toLowerCase().includes(q));
     setViewResult(shown.length, list.length);
-    regions.render(view, !DevDock.sourceData.machines ? '<div class="empty-view">Loading…</div>'
+    regions.render(view, !Hunt.sourceData.machines ? '<div class="empty-view">Loading…</div>'
       : list.length ? `<div class="mgrid" ${regions.list(shown.map(m => [m.id, card(m)]))}></div>` : emptyHTML());
   }
 
@@ -165,7 +165,7 @@
         <li><b>2</b><span>Run one command on it</span></li>
         <li><b>3</b><span>Check the key, and it's paired</span></li>
       </ol>
-      <button class="btn-primary madd" onclick="DevDockViews.machines.openAdd()">${ICON.plus}Add Machine…</button>
+      <button class="btn-primary madd" onclick="HuntViews.machines.openAdd()">${ICON.plus}Add Machine…</button>
       <p class="mfine">${ICON.key}Only this Mac's key gets in, and every action asks for Touch ID.</p>
     </section>`;
   }
@@ -199,10 +199,10 @@
     document.querySelectorAll('.msheet-overlay').forEach(e => e.remove());
   }
   document.addEventListener('keydown', e => {
-    if (e.key !== 'Escape' || DevDock.tab !== 'machines' || document.querySelector('.ph-sheet, .modal-overlay[style*="flex"]:not(.msheet-overlay)')) return;
+    if (e.key !== 'Escape' || Hunt.tab !== 'machines' || document.querySelector('.ph-sheet, .modal-overlay[style*="flex"]:not(.msheet-overlay)')) return;
     if (adding || look) close();
-    else if (DevDockViews.machines.panel?.isOpen) return;
-    else if (openId && !e.target.matches('input')) DevDockViews.machines.back();
+    else if (HuntViews.machines.panel?.isOpen) return;
+    else if (openId && !e.target.matches('input')) HuntViews.machines.back();
   });
 
   function renderAdd() {
@@ -210,16 +210,16 @@
     const m = adding.id && byId(adding.id);
     if (adding.id && !m) return close();
     if (m?.status === 'confirm') return sheet('maddSheet', `
-      <div class="modal-header"><div class="modal-title">Check ${esc(m.name)}'s key</div><button class="modal-close" onclick="DevDockViews.machines.close()">&times;</button></div>
+      <div class="modal-header"><div class="modal-title">Check ${esc(m.name)}'s key</div><button class="modal-close" onclick="HuntViews.machines.close()">&times;</button></div>
       <p class="msub">An agent answered with the pairing code. The install on ${esc(m.host)} printed its key as it finished: pair only if it's this one.</p>
       <div class="mkey big">${esc(m.keyCode)}</div>
       <p class="msub">If it differs, something else on the network or on that machine answered first. Hunt forgets it, and you can start over.</p>
-      <div class="modal-footer"><button class="hbtn danger" onclick="DevDockViews.machines.confirm('${m.id}', false)">It doesn't match</button>
-        <button class="btn-primary" onclick="DevDockViews.machines.confirm('${m.id}', true)">${ICON.check}It matches</button></div>`);
+      <div class="modal-footer"><button class="hbtn danger" onclick="HuntViews.machines.confirm('${m.id}', false)">It doesn't match</button>
+        <button class="btn-primary" onclick="HuntViews.machines.confirm('${m.id}', true)">${ICON.check}It matches</button></div>`);
     if (m && m.status !== 'pending') { // paired while the sheet was open
       return sheet('maddSheet', `<div class="mdone">${avatar(m, 64)}<div class="mdone-check">${ICON.check}</div>
         <h2>${esc(m.name)} is paired</h2><p>Only this Mac can talk to it, over an encrypted link, and it shares only what you picked.</p>
-        <button class="btn-primary" onclick="DevDockViews.machines.close();DevDockViews.machines.open('${m.id}')">Open ${esc(m.name)}</button></div>`);
+        <button class="btn-primary" onclick="HuntViews.machines.close();HuntViews.machines.open('${m.id}')">Open ${esc(m.name)}</button></div>`);
     }
     if (m) return installStep(m);
     wizard();
@@ -251,13 +251,13 @@
       master: `<div class="ta-master"><span class="ta-mac">${ICON.laptop}<i>${ICON.key}</i></span><span class="ta-x x1">${ICON.laptop}</span><span class="ta-x x2">${ICON.laptop}</span><span class="ta-srv">${ICON.server}</span><b class="ta-beam"></b></div>`,
       token: `<div class="ta-code">${[0, 1, 2, 3, 4, 5].map(i => `<span style="--i:${i}"></span>`).join('')}<em>used</em></div>`,
       scope: `<div class="ta-scope">${scopes}</div>`,
-      sandbox: `<div class="ta-box"><span class="ta-agent">${ICON.shield}</span><div class="ta-mem"><i></i><b>64 MB</b></div><small>user: devdock · no sudo</small></div>`,
+      sandbox: `<div class="ta-box"><span class="ta-agent">${ICON.shield}</span><div class="ta-mem"><i></i><b>64 MB</b></div><small>user: hunt · no sudo</small></div>`,
       key: `<div class="ta-keys"><code>${esc((m.keyCode || '7F3A 91C2 E04B').slice(0, 14))}</code><span>${ICON.check}</span><code>${esc((m.keyCode || '7F3A 91C2 E04B').slice(0, 14))}</code></div>`,
     }[k];
   }
   function installStep(m) {
     const f = adding, steps = `<ol class="mwz-steps">${STEPS.map((t, i) => `<li class="${i < 2 ? 'done' : 'on'}"><b>${i < 2 ? ICON.check : 3}</b>${t}</li>`).join('<i></i>')}</ol>`;
-    const head = `<div class="modal-header"><div class="modal-title">Install on ${esc(m.name)}</div><button class="modal-close" aria-label="Close" onclick="DevDockViews.machines.close()">&times;</button></div>${steps}`;
+    const head = `<div class="modal-header"><div class="modal-title">Install on ${esc(m.name)}</div><button class="modal-close" aria-label="Close" onclick="HuntViews.machines.close()">&times;</button></div>${steps}`;
     if (f.tour != null) {
       const [k, title, text, res] = TOUR[f.tour], last = f.tour === TOUR.length - 1;
       return sheet('maddSheet', `${head}
@@ -266,29 +266,29 @@
           <div class="mtour-n">${f.tour + 1} of ${TOUR.length}</div>
           <h3 class="mwz-q">${title}</h3><p class="mtour-p">${text}</p>
           <pre class="mtour-cmd">${marked(m.command, res)}</pre>
-          <div class="mtour-dots">${TOUR.map((_, i) => `<button aria-label="Step ${i + 1}" class="${i === f.tour ? 'on' : ''}" onclick="DevDockViews.machines.tourGo(${i})"></button>`).join('')}</div>
+          <div class="mtour-dots">${TOUR.map((_, i) => `<button aria-label="Step ${i + 1}" class="${i === f.tour ? 'on' : ''}" onclick="HuntViews.machines.tourGo(${i})"></button>`).join('')}</div>
         </div>
-        <div class="modal-footer"><button class="hbtn ghost" onclick="DevDockViews.machines.tourGo(${f.tour ? f.tour - 1 : null})">${f.tour ? 'Back' : 'Done'}</button>
-          <button class="btn-primary" onclick="DevDockViews.machines.tourGo(${last ? null : f.tour + 1})">${last ? 'Got It' : 'Next'}</button></div>`, true);
+        <div class="modal-footer"><button class="hbtn ghost" onclick="HuntViews.machines.tourGo(${f.tour ? f.tour - 1 : null})">${f.tour ? 'Back' : 'Done'}</button>
+          <button class="btn-primary" onclick="HuntViews.machines.tourGo(${last ? null : f.tour + 1})">${last ? 'Got It' : 'Next'}</button></div>`, true);
     }
     const how = f.how || 'ssh', orb = /\.orb\.local$/.test(m.host) && m.host.replace(/\.orb\.local$/, '');
     return sheet('maddSheet', `${head}
       <h3 class="mwz-q">How do you want to run it?</h3>
       <div class="mpresets">
-        <label class="mpreset"><input type="radio" name="how" value="ssh" ${how === 'ssh' ? 'checked' : ''} onchange="DevDockViews.machines.set('how', 'ssh')">
+        <label class="mpreset"><input type="radio" name="how" value="ssh" ${how === 'ssh' ? 'checked' : ''} onchange="HuntViews.machines.set('how', 'ssh')">
           <span class="mpreset-ic">${ICON.term}</span><span><b>Run it for me<em>Recommended</em></b><small>Hunt runs the installer over SSH. sudo or doas may ask for your password.</small></span></label>
-        <label class="mpreset"><input type="radio" name="how" value="paste" ${how === 'paste' ? 'checked' : ''} onchange="DevDockViews.machines.set('how', 'paste')">
+        <label class="mpreset"><input type="radio" name="how" value="paste" ${how === 'paste' ? 'checked' : ''} onchange="HuntViews.machines.set('how', 'paste')">
           <span class="mpreset-ic">${ICON.copy}</span><span><b>I'll paste it myself</b><small>Copy one command and run it in any terminal on ${esc(m.name)}.</small></span></label>
       </div>
-      ${how === 'ssh' ? `<label class="mfield"><span>Connect as</span><input name="ssh" value="${esc(f.ssh ?? m.ssh ?? '')}" placeholder="${esc(f.target || m.host)}" oninput="DevDockViews.machines.set('ssh', this.value)" spellcheck="false"><small>Use user@host or a ~/.ssh/config name.</small></label>
-        <div class="mrun"><button ${f.target ? '' : 'disabled'} class="btn-primary" onclick="DevDockViews.machines.ssh('${m.id}')">${ICON.play}Run on ${esc(m.name)}</button></div>`
+      ${how === 'ssh' ? `<label class="mfield"><span>Connect as</span><input name="ssh" value="${esc(f.ssh ?? m.ssh ?? '')}" placeholder="${esc(f.target || m.host)}" oninput="HuntViews.machines.set('ssh', this.value)" spellcheck="false"><small>Use user@host or a ~/.ssh/config name.</small></label>
+        <div class="mrun"><button ${f.target ? '' : 'disabled'} class="btn-primary" onclick="HuntViews.machines.ssh('${m.id}')">${ICON.play}Run on ${esc(m.name)}</button></div>`
         : `<ol class="mpaste">
           <li><b>1</b><span>Open a terminal on ${esc(m.name)}: <code>${orb ? `orb -m ${esc(orb)}` : `ssh ${esc(m.host)}`}</code>${orb ? ' (an OrbStack machine)' : ', or its own console'}</span></li>
           <li><b>2</b><span>Paste this and press Return</span></li></ol>
-          <div class="mcmd"><code>${esc(m.command)}</code><button class="hbtn" onclick="copyText(DevDockViews.machines.cmd('${m.id}'), 'Install command')">${ICON.copy}Copy</button></div>`}
+          <div class="mcmd"><code>${esc(m.command)}</code><button class="hbtn" onclick="copyText(HuntViews.machines.cmd('${m.id}'), 'Install command')">${ICON.copy}Copy</button></div>`}
       <div class="mwait"><div class="mradar small"><i></i><i></i><i></i></div><div><b>${esc(m.note || 'Waiting for the agent…')}</b><span>Checking ${esc(m.host)}:${m.port} every few seconds. The code in the command works once, for an hour.</span></div></div>
-      <button class="mtour-open" onclick="DevDockViews.machines.tourGo(0)">${ICON.shield}<span><b>What does the command do?</b><small>Six short steps, about a minute</small></span>${ICON.back}</button>
-      <div class="modal-footer"><button class="hbtn ghost" onclick="DevDockViews.machines.remove('${m.id}')">Cancel and Forget It</button></div>`, true);
+      <button class="mtour-open" onclick="HuntViews.machines.tourGo(0)">${ICON.shield}<span><b>What does the command do?</b><small>Six short steps, about a minute</small></span>${ICON.back}</button>
+      <div class="modal-footer"><button class="hbtn ghost" onclick="HuntViews.machines.remove('${m.id}')">Cancel and Forget It</button></div>`, true);
   }
 
   // ── The add flow: three short steps, choices instead of forms ─────
@@ -310,28 +310,28 @@
   function wizard() {
     const f = adding;
     const steps = `<ol class="mwz-steps">${STEPS.map((t, i) => `<li class="${i < f.step ? 'done' : i === f.step ? 'on' : ''}"><b>${i < f.step ? ICON.check : i + 1}</b>${t}</li>`).join('<i></i>')}</ol>`;
-    const head = `<div class="modal-header"><div class="modal-title">Add Machine</div><button class="modal-close" aria-label="Close" onclick="DevDockViews.machines.close()">&times;</button></div>${steps}`;
+    const head = `<div class="modal-header"><div class="modal-title">Add Machine</div><button class="modal-close" aria-label="Close" onclick="HuntViews.machines.close()">&times;</button></div>${steps}`;
     if (f.step === 0) {
       const sugg = (found || []).filter(x => !data().machines.some(m => m.host === x.host));
       return sheet('maddSheet', `${head}
       <h3 class="mwz-q">Where is it?</h3>
       <label class="mfield"><input name="host" value="${esc(f.host)}" placeholder="nas.local, 192.168.1.20 or a Tailscale name" autocomplete="off" spellcheck="false" autofocus
-        oninput="DevDockViews.machines.set('host', this.value)" onkeydown="if(event.key==='Enter')DevDockViews.machines.next()"></label>
-      ${found === null ? `<div class="mwz-found dim">Looking for machines nearby…</div>` : sugg.length ? `<div class="mwz-found"><span>Found on this Mac</span>${sugg.map(x => `<button class="mpick ${f.host === x.host ? 'on' : ''}" data-h="${esc(x.host)}" data-n="${esc(x.name)}" onclick="DevDockViews.machines.pickHost(this.dataset.h, this.dataset.n)" title="${esc(x.host)}">${ICON.server}<b>${esc(x.name)}</b><small>${esc(x.from)}</small></button>`).join('')}</div>` : ''}
+        oninput="HuntViews.machines.set('host', this.value)" onkeydown="if(event.key==='Enter')HuntViews.machines.next()"></label>
+      ${found === null ? `<div class="mwz-found dim">Looking for machines nearby…</div>` : sugg.length ? `<div class="mwz-found"><span>Found on this Mac</span>${sugg.map(x => `<button class="mpick ${f.host === x.host ? 'on' : ''}" data-h="${esc(x.host)}" data-n="${esc(x.name)}" onclick="HuntViews.machines.pickHost(this.dataset.h, this.dataset.n)" title="${esc(x.host)}">${ICON.server}<b>${esc(x.name)}</b><small>${esc(x.from)}</small></button>`).join('')}</div>` : ''}
       <details class="mwz-more" ${f.name || f.port !== '7337' ? 'open' : ''}><summary>Name and port</summary>
-        <div class="mfields2"><label class="mfield"><span>Name</span><input name="name" value="${esc(f.name)}" placeholder="${esc(defaultName(f.host.trim()) || 'optional')}" maxlength="40" oninput="DevDockViews.machines.set('name', this.value)"></label>
-          <label class="mfield"><span>Port</span><input name="port" value="${esc(f.port)}" inputmode="numeric" oninput="DevDockViews.machines.set('port', this.value)"></label></div></details>
-      <div class="modal-footer"><button class="hbtn ghost" onclick="DevDockViews.machines.close()">Cancel</button><button class="btn-primary" ${f.host.trim() ? '' : 'disabled'} onclick="DevDockViews.machines.next()">Continue</button></div>`, true);
+        <div class="mfields2"><label class="mfield"><span>Name</span><input name="name" value="${esc(f.name)}" placeholder="${esc(defaultName(f.host.trim()) || 'optional')}" maxlength="40" oninput="HuntViews.machines.set('name', this.value)"></label>
+          <label class="mfield"><span>Port</span><input name="port" value="${esc(f.port)}" inputmode="numeric" oninput="HuntViews.machines.set('port', this.value)"></label></div></details>
+      <div class="modal-footer"><button class="hbtn ghost" onclick="HuntViews.machines.close()">Cancel</button><button class="btn-primary" ${f.host.trim() ? '' : 'disabled'} onclick="HuntViews.machines.next()">Continue</button></div>`, true);
     }
     const custom = f.preset === 'custom';
     sheet('maddSheet', `${head}
       <h3 class="mwz-q">What may Hunt do on ${esc(f.name || f.host)}?</h3>
-      <div class="mpresets">${PRESETS.map(([k, ic, t, d]) => `<label class="mpreset"><input type="radio" name="preset" value="${k}" ${f.preset === k ? 'checked' : ''} onchange="DevDockViews.machines.set('preset', this.value)">
+      <div class="mpresets">${PRESETS.map(([k, ic, t, d]) => `<label class="mpreset"><input type="radio" name="preset" value="${k}" ${f.preset === k ? 'checked' : ''} onchange="HuntViews.machines.set('preset', this.value)">
         <span class="mpreset-ic">${ic}</span><span><b>${t}${k === 'watch' ? '<em>Recommended</em>' : ''}</b><small>${d}</small></span></label>`).join('')}</div>
-      ${custom ? `<div class="mscopes mcompact">${SCOPES.map(([k, label, hint]) => `<label class="mscope" title="${esc(hint)}"><input type="checkbox" ${f.scope[k] ? 'checked' : ''} onchange="DevDockViews.machines.scope('${k}', this.checked)"><span><b>${label}</b></span></label>`).join('')}</div>` : ''}
-      <div class="mwz-net"><span>Reachable from</span><div class="mseg" role="radiogroup">${[['private', 'Private networks'], ['any', 'Any network']].map(([v, t]) => `<button role="radio" aria-checked="${f.networks === v}" class="${f.networks === v ? 'on' : ''}" onclick="DevDockViews.machines.set('networks', '${v}')">${t}</button>`).join('')}</div>
+      ${custom ? `<div class="mscopes mcompact">${SCOPES.map(([k, label, hint]) => `<label class="mscope" title="${esc(hint)}"><input type="checkbox" ${f.scope[k] ? 'checked' : ''} onchange="HuntViews.machines.scope('${k}', this.checked)"><span><b>${label}</b></span></label>`).join('')}</div>` : ''}
+      <div class="mwz-net"><span>Reachable from</span><div class="mseg" role="radiogroup">${[['private', 'Private networks'], ['any', 'Any network']].map(([v, t]) => `<button role="radio" aria-checked="${f.networks === v}" class="${f.networks === v ? 'on' : ''}" onclick="HuntViews.machines.set('networks', '${v}')">${t}</button>`).join('')}</div>
         <small>${f.networks === 'private' ? 'Your LAN and Tailscale. Recommended.' : "Still only this Mac's key gets in, but the port answers from anywhere."}</small></div>
-      <div class="modal-footer"><button class="hbtn ghost" onclick="DevDockViews.machines.back1()">Back</button><button class="btn-primary" ${Object.values(f.scope).some(Boolean) ? '' : 'disabled'} onclick="DevDockViews.machines.create()">Create Install Command</button></div>`, true);
+      <div class="modal-footer"><button class="hbtn ghost" onclick="HuntViews.machines.back1()">Back</button><button class="btn-primary" ${Object.values(f.scope).some(Boolean) ? '' : 'disabled'} onclick="HuntViews.machines.create()">Create Install Command</button></div>`, true);
   }
 
   // ── The icon picker: brand icons, emoji, or your own picture ──────
@@ -355,7 +355,7 @@
         const hit = q ? ICONS.filter(i => i[0].includes(q.replace(/[^a-z0-9]/g, '')) || i[1].toLowerCase().includes(q) || i[4].toLowerCase().includes(q))
           .sort((a, b) => (b[1].toLowerCase().startsWith(q) - a[1].toLowerCase().startsWith(q)) || a[1].length - b[1].length).slice(0, 120)
           : PICKS.map(k => ICONS.find(i => i[0] === k)).filter(Boolean);
-        body = (q ? '' : '<div class="lk-cap">Popular on servers</div>') + (hit.length ? `<div class="lk-grid">${hit.map(i => `<button class="lk-tile${m.icon?.slug === i[0] ? ' on' : ''}" data-s="${i[0]}" title="${esc(i[1])}" onclick="DevDockViews.machines.useIcon(this.dataset.s)">${brand(i[2], i[3], 26)}<span>${esc(i[1])}</span></button>`).join('')}</div>`
+        body = (q ? '' : '<div class="lk-cap">Popular on servers</div>') + (hit.length ? `<div class="lk-grid">${hit.map(i => `<button class="lk-tile${m.icon?.slug === i[0] ? ' on' : ''}" data-s="${i[0]}" title="${esc(i[1])}" onclick="HuntViews.machines.useIcon(this.dataset.s)">${brand(i[2], i[3], 26)}<span>${esc(i[1])}</span></button>`).join('')}</div>`
           : `<div class="lk-empty">No icon called “${esc(look.q)}”. Try Emoji, or upload a picture.</div>`);
       }
     } else if (look.tab === 'emoji') {
@@ -363,20 +363,20 @@
       else {
         const list = q ? EMOJI.filter(e => e[1].includes(q)) : EMOJI;
         const groups = [...new Set(list.map(e => e[2]))];
-        body = list.length ? groups.map(g => `${q ? '' : `<div class="lk-cap">${esc(g)}</div>`}<div class="lk-emoji">${list.filter(e => e[2] === g).map(e => `<button title="${esc(e[1])}" data-e="${esc(e[0])}" onclick="DevDockViews.machines.useEmoji(this.dataset.e)">${e[0]}</button>`).join('')}</div>`).join('')
+        body = list.length ? groups.map(g => `${q ? '' : `<div class="lk-cap">${esc(g)}</div>`}<div class="lk-emoji">${list.filter(e => e[2] === g).map(e => `<button title="${esc(e[1])}" data-e="${esc(e[0])}" onclick="HuntViews.machines.useEmoji(this.dataset.e)">${e[0]}</button>`).join('')}</div>`).join('')
           : `<div class="lk-empty">No emoji for “${esc(look.q)}”.</div>`;
       }
     } else {
       body = `<label class="lk-drop" ondragover="event.preventDefault();this.classList.add('over')" ondragleave="this.classList.remove('over')"
-          ondrop="event.preventDefault();DevDockViews.machines.usePicture(event.dataTransfer.files[0])">
+          ondrop="event.preventDefault();HuntViews.machines.usePicture(event.dataTransfer.files[0])">
         ${m.picture ? avatar(m, 72) : ICON.image}<b>Drop a picture here</b><span>or click to choose one. PNG, JPEG or WebP; it's resized to 256 px.</span>
-        <input type="file" accept="image/png,image/jpeg,image/webp" onchange="DevDockViews.machines.usePicture(this.files[0])"></label>`;
+        <input type="file" accept="image/png,image/jpeg,image/webp" onchange="HuntViews.machines.usePicture(this.files[0])"></label>`;
     }
-    sheet('mlookSheet', `<div class="modal-header"><div class="modal-title">Icon for ${esc(m.name)}</div><button class="modal-close" aria-label="Close" onclick="DevDockViews.machines.close()">&times;</button></div>
-      <div class="lk-top"><div class="mseg" role="tablist">${tabs.map(([k, t]) => `<button role="tab" aria-selected="${look.tab === k}" class="${look.tab === k ? 'on' : ''}" onclick="DevDockViews.machines.lookTab('${k}')">${t}</button>`).join('')}</div>
-        ${look.tab === 'upload' ? '' : `<label class="lk-search">${ICON.search}<input name="lq" value="${esc(look.q)}" placeholder="${look.tab === 'icons' ? 'Search 3,400 brands: mongo, postgres, node…' : 'Search emoji: rocket, fire, cloud…'}" autocomplete="off" spellcheck="false" autofocus oninput="DevDockViews.machines.lookFind(this.value)"></label>`}</div>
+    sheet('mlookSheet', `<div class="modal-header"><div class="modal-title">Icon for ${esc(m.name)}</div><button class="modal-close" aria-label="Close" onclick="HuntViews.machines.close()">&times;</button></div>
+      <div class="lk-top"><div class="mseg" role="tablist">${tabs.map(([k, t]) => `<button role="tab" aria-selected="${look.tab === k}" class="${look.tab === k ? 'on' : ''}" onclick="HuntViews.machines.lookTab('${k}')">${t}</button>`).join('')}</div>
+        ${look.tab === 'upload' ? '' : `<label class="lk-search">${ICON.search}<input name="lq" value="${esc(look.q)}" placeholder="${look.tab === 'icons' ? 'Search 3,400 brands: mongo, postgres, node…' : 'Search emoji: rocket, fire, cloud…'}" autocomplete="off" spellcheck="false" autofocus oninput="HuntViews.machines.lookFind(this.value)"></label>`}</div>
       <div class="lk-body">${body}</div>
-      <div class="modal-footer lk-foot"><span class="dim small">${look.tab === 'icons' ? 'Brand icons from Simple Icons' : ''}</span><button class="hbtn ghost" onclick="DevDockViews.machines.lookReset('${m.id}')">Use Default</button></div>`, true).classList.add('lk-overlay');
+      <div class="modal-footer lk-foot"><span class="dim small">${look.tab === 'icons' ? 'Brand icons from Simple Icons' : ''}</span><button class="hbtn ghost" onclick="HuntViews.machines.lookReset('${m.id}')">Use Default</button></div>`, true).classList.add('lk-overlay');
   }
   async function lookLoad() {
     const picker = look;
@@ -405,7 +405,7 @@
     services: () => ICON.sliders, settings: () => navIcon('#settingsBtn svg'), processes: () => svg('<polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/>'),
   };
   let mtab = 'overview';
-  try { mtab = localStorage.getItem('devdock:machine-tab') || mtab; } catch {}
+  try { mtab = localStorage.getItem('hunt:machine-tab') || mtab; } catch {}
   const tabsOf = m => TABS.filter(([k, , need]) => k === 'services' ? (!m.snap?.host?.os || m.snap.host.os === 'linux') && m.snap?.services?.length : !need || m.scope?.[need]);
 
   const SEV = { critical: 'critical', warning: 'tidy', tidy: 'tidy', done: 'done' }; // reuse Home's colours and sections
@@ -413,7 +413,7 @@
   const LABEL = { offline: 'offline', cpu: 'runaway CPU', mem: 'memory leak', crash: 'crash loop', disk: 'disk filling', pressure: 'out of memory', busy: 'CPU saturated', finished: 'agent finished', 'idle-agent': 'idle agent', stopped: 'stopped containers' };
   // Snoozed card ids -> until (ms), per viewer like Home's
   let snoozed = {};
-  try { snoozed = JSON.parse(localStorage.getItem('devdock:machine-snooze')) || {}; } catch {}
+  try { snoozed = JSON.parse(localStorage.getItem('hunt:machine-snooze')) || {}; } catch {}
   const live = m => (m.items || []).filter(i => !(snoozed[i.id] > Date.now()));
   function badge() {
     const tab = document.querySelector('#tabs [data-tab="machines"]');
@@ -426,16 +426,16 @@
     tab.dataset.alert = critical ? 'critical' : '';
     tab.title = `Machines${critical ? ` · ${critical} ${critical === 1 ? 'needs' : 'need'} you` : ''}  ${tab.dataset.kbd}`;
   }
-  document.addEventListener('devdock:source', e => { if (e.detail === 'machines') badge(); });
+  document.addEventListener('hunt:source', e => { if (e.detail === 'machines') badge(); });
   const agentName = name => ({ claude: 'Claude Code', codex: 'Codex', gemini: 'Gemini', aider: 'Aider', amp: 'Amp', opencode: 'OpenCode', 'cursor-agent': 'Cursor' })[name] || name;
   const logo = name => agentHTML(agentName(name), agentName(name));
-  const snoozeBtn = (it, ms = 3600000, label = 'Snooze 1h') => `<button class="hbtn ghost" data-sid="${esc(it.id)}" onclick="DevDockViews.machines.snooze(this.dataset.sid, ${ms})">${label}</button>`;
+  const snoozeBtn = (it, ms = 3600000, label = 'Snooze 1h') => `<button class="hbtn ghost" data-sid="${esc(it.id)}" onclick="HuntViews.machines.snooze(this.dataset.sid, ${ms})">${label}</button>`;
   function issue(m, it, dockerMount) {
     const s = it.subject || {};
     const card = (kicker, title, viz, actions = '', meta = '') => `<article data-key="${esc(it.id)}" class="hcard sev-${SEV[it.severity]}"><div class="hcard-main">
       <div class="hcard-kicker">${ICON.warn}<span>${kicker}</span>${it.since ? `<em>for ${dur((Date.now() - it.since) / 1000)}</em>` : ''}</div>
       <div class="hcard-title">${title}</div>${meta}<div class="hcard-actions">${actions}${snoozeBtn(it)}</div></div>${viz ? `<div class="hcard-viz">${viz}</div>` : ''}</article>`;
-    const show = (mt, key) => `<button class="hbtn" data-mt="${mt}" data-key="${esc(key)}" onclick="DevDockViews.machines.showIssue(this.dataset.mt, this.dataset.key)">${ICON.jump}Show in ${mt === 'processes' ? 'Processes' : 'Containers'}</button>`;
+    const show = (mt, key) => `<button class="hbtn" data-mt="${mt}" data-key="${esc(key)}" onclick="HuntViews.machines.showIssue(this.dataset.mt, this.dataset.key)">${ICON.jump}Show in ${mt === 'processes' ? 'Processes' : 'Containers'}</button>`;
     const stop = (s.pid ? show('processes', `p:${s.pid}`) : '') + (m.scope?.actions ? actBtn(m, 'process-stop', s.pid, s.name, 'hbtn danger', `${ICON.stop}Stop`) : '');
     const line = (v, color, cap) => `<div class="hval">${v}</div>${sparkline(it.spark, { color, limit: it.type === 'cpu' ? 200 : undefined })}<div class="hcap">${cap}</div>`;
     switch (it.type) {
@@ -451,11 +451,11 @@
       case 'finished': return `<div data-key="${esc(it.id)}" class="hrow hdone sev-done${Date.now() - it.since < 120000 ? ' fresh' : ''}">
         <span class="hdone-ico">${logo(s.name)}<i>${ICON.check}</i></span><div class="hdone-main"><div class="hdone-top"><b>${esc(s.name)}</b><time>${timeAgo(it.since)}</time></div>
         <div class="hdone-meta">${esc(s.user)} · pid ${s.pid}</div></div><div class="hdone-actions"><span class="hdone-quiet">
-        <button class="hibtn" title="Go to agents" aria-label="Go to agents" onclick="DevDockViews.machines.showAgent(${s.pid})">${ICON.jump}</button>
-        <button class="hibtn" title="Dismiss" aria-label="Dismiss" data-sid="${esc(it.id)}" onclick="DevDockViews.machines.snooze(this.dataset.sid, 604800000)">${ICON.close}</button></span></div></div>`;
+        <button class="hibtn" title="Go to agents" aria-label="Go to agents" onclick="HuntViews.machines.showAgent(${s.pid})">${ICON.jump}</button>
+        <button class="hibtn" title="Dismiss" aria-label="Dismiss" data-sid="${esc(it.id)}" onclick="HuntViews.machines.snooze(this.dataset.sid, 604800000)">${ICON.close}</button></span></div></div>`;
       case 'idle-agent': return card('Idle agent', `<b>${esc(s.name)}</b> (${esc(s.user)}) has done nothing for ${dur((Date.now() - it.since) / 1000)}, holding ${bytes(s.mem)}`, '', stop);
       case 'stopped': return card('Stopped containers', `${it.subjects.length} container${it.subjects.length > 1 ? 's are' : ' is'} not running: ${it.subjects.slice(0, 4).map(c => `<b>${esc(c.name)}</b>`).join(', ')}${it.subjects.length > 4 ? '…' : ''}`, '',
-        `<button class="hbtn" onclick="DevDockViews.machines.tab('containers')">Show them</button>`);
+        `<button class="hbtn" onclick="HuntViews.machines.tab('containers')">Show them</button>`);
       case 'busy': return card('CPU saturated', `All cores have been over 90% busy for 5 minutes`, line(`${Math.round(it.value)}<small>%</small>`, 'var(--yellow)', 'last 5 min'));
     }
     return '';
@@ -519,7 +519,7 @@
     setViewResult(shown.length, all.length);
     const dockerMount = s?.dockerDisk && (s.disks || []).reduce((best, d) =>
       d.mount.length > best.length && '/var/lib/docker/'.startsWith(d.mount.endsWith('/') ? d.mount : d.mount + '/') ? d.mount : best, '');
-    const tile = metric => `data-metric="${metric}" role="button" tabindex="0" onclick="DevDockViews.machines.metric('${metric}')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();this.click()}"`;
+    const tile = metric => `data-metric="${metric}" role="button" tabindex="0" onclick="HuntViews.machines.metric('${metric}')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();this.click()}"`;
     const iface = (s?.net || []).find(i => i.addrs?.length) || s?.net?.[0];
     const networkFoot = [iface?.name, ...(iface?.addrs || []).map(a => a.split('/')[0])].filter(Boolean).join(' · ');
     const working = (m.agents || []).filter(a => a.state?.status === 'working').length;
@@ -538,7 +538,7 @@
         const list = shown.filter(it => SEV[it.severity] === sv);
         return list.length ? `<section class="hsec sev-${sv}"><header><h3>${title}</h3><span>${hint}</span></header><div class="${sv === 'done' ? 'hrows' : 'hgrid'}" ${regions.list(list.map(it => [it.id, issue(m, it, dockerMount)]).filter(([, html]) => html))}></div></section>` : '';
       }).join('')}
-      ${(m.items || []).length > all.length ? `<div class="hfoot">${m.items.length - all.length} snoozed · <button class="link-btn" onclick="DevDockViews.machines.snooze()">show them</button></div>` : ''}
+      ${(m.items || []).length > all.length ? `<div class="hfoot">${m.items.length - all.length} snoozed · <button class="link-btn" onclick="HuntViews.machines.snooze()">show them</button></div>` : ''}
       <div class="mcols2">
         ${s?.disks?.length ? `<section class="mgroup"><h4>Storage</h4>${s.disks.map(d => `<div class="mdisk"><span class="trunc">${esc(d.mount)}</span><span class="hbar"><i style="width:${pct(d.used, d.total).toFixed(1)}%;background:${pct(d.used, d.total) > 90 ? 'var(--red)' : '#34d399'}"></i></span><em>${bytes(d.total - d.used)} free</em></div>`).join('')}</section>` : ''}
       </div>
@@ -549,7 +549,7 @@
   // Machine data never goes inside inline JS: a process on a server can be named x');evil();('
   // and esc() quotes come back as quotes before an onclick runs. Values ride in data-*.
   const actBtn = (m, action, target, label, cls, content, title = '') => `<button class="${cls}" title="${esc(title)}" data-id="${m.id}" data-a="${action}"
-    data-t="${esc(String(target ?? ''))}" data-l="${esc(String(label ?? ''))}" onclick="DevDockViews.machines.act(this)">${content}</button>`;
+    data-t="${esc(String(target ?? ''))}" data-l="${esc(String(label ?? ''))}" onclick="HuntViews.machines.act(this)">${content}</button>`;
   // The row's ⋯ menu, shown on hover, the same as every other Hunt table
   const canAct = m => m.scope?.actions && m.status === 'online';
   function rowMenu(id, items) {
@@ -605,7 +605,7 @@
   const th = h => {
     if (!h[2]) return `<th class="${h[1] || ''}">${h[0]}</th>`;
     const st = msort[mtab], on = st?.k === h[2];
-    return `<th class="${h[1] || ''} sortable ${on ? `sorted ${st.dir > 0 ? 'asc' : 'desc'}` : ''}" onclick="DevDockViews.machines.sort('${h[2]}', ${h[1] === 'num'})">${h[0]}</th>`;
+    return `<th class="${h[1] || ''} sortable ${on ? `sorted ${st.dir > 0 ? 'asc' : 'desc'}` : ''}" onclick="HuntViews.machines.sort('${h[2]}', ${h[1] === 'num'})">${h[0]}</th>`;
   };
   const table = (regions, head, rows, empty, cls = 'mtable') => rows.length ? `<div class="scroll"><table class="${cls}"><thead><tr>${head.map(th).join('')}</tr></thead><tbody ${regions.list(rows)}></tbody></table></div>`
     : emptyHero({ title: empty });
@@ -625,16 +625,16 @@
   function chips(all) {
     const scope = `machines:${mtab}`, seen = new Set();
     // "book" as a project and as a name stem is one group, not two chips
-    const groups = DevDockPatterns.find(scope, all, MKEY[mtab], MPAT[mtab]).filter(g => !seen.has(g.keys.join()) && seen.add(g.keys.join()));
-    const pick = list => DevDockPatterns.filter(scope, list, MKEY[mtab]);
-    return { pick, html: groups.length ? `<div class="patterns mpatterns">${DevDockPatterns.html(scope, groups)}${DevDockPatterns.on(scope) ? `<span class="subbar-count">${pick(all).length} of ${all.length}</span>` : ''}</div>` : '' };
+    const groups = HuntPatterns.find(scope, all, MKEY[mtab], MPAT[mtab]).filter(g => !seen.has(g.keys.join()) && seen.add(g.keys.join()));
+    const pick = list => HuntPatterns.filter(scope, list, MKEY[mtab]);
+    return { pick, html: groups.length ? `<div class="patterns mpatterns">${HuntPatterns.html(scope, groups)}${HuntPatterns.on(scope) ? `<span class="subbar-count">${pick(all).length} of ${all.length}</span>` : ''}</div>` : '' };
   }
 
   // A button that opens a terminal over your SSH (docker exec, compose pull/up). Values ride in data-*.
-  const termItem = (m, kind, target, icon, text) => `<button data-id="${m.id}" data-k="${kind}" data-t="${esc(target)}" onclick="DevDockViews.machines.dockerTerm(this)">${icon}${text}</button>`;
+  const termItem = (m, kind, target, icon, text) => `<button data-id="${m.id}" data-k="${kind}" data-t="${esc(target)}" onclick="HuntViews.machines.dockerTerm(this)">${icon}${text}</button>`;
   // Containers and Stacks sub-tabs with All/Running/Stopped, like the desktop Containers tab
   let csub = { tab: 'containers', filter: 'all' };
-  try { csub = { ...csub, ...JSON.parse(localStorage.getItem('devdock:machine-ctr')) }; } catch {}
+  try { csub = { ...csub, ...JSON.parse(localStorage.getItem('hunt:machine-ctr')) }; } catch {}
   const CSUB = {
     containers: ['Containers', svg('<rect x="2" y="7" width="20" height="13" rx="2"/><path d="M6 7V4h12v3"/><line x1="7" y1="11" x2="7" y2="16"/><line x1="12" y1="11" x2="12" y2="16"/><line x1="17" y1="11" x2="17" y2="16"/>')],
     stacks: ['Stacks', svg('<rect x="3" y="3" width="8" height="8" rx="1.5"/><rect x="13" y="3" width="8" height="8" rx="1.5"/><rect x="3" y="13" width="8" height="8" rx="1.5"/><rect x="13" y="13" width="8" height="8" rx="1.5"/>')],
@@ -657,7 +657,7 @@
         <td class="code">${on ? pctText(cpu) : '—'}</td><td class="code">${on ? bytes(mem) : '—'}</td><td>${on ? runChip : '<span class="code">stopped</span>'}</td>
         ${rowMenu(`ms-${name}`, [on < list.length && signed(m, 'stack-start', name, name, ICON.play, 'Start'), on && signed(m, 'stack-restart', name, name, ICON.redo, 'Restart'),
           dir && termItem(m, 'stack-update', name, ICON.update, 'Update (pull and up)'), dir && copyItem(dir, 'folder'),
-          `<button data-v="${esc(name)}" onclick="closeAllMenus();DevDockViews.machines.onlyStack(this.dataset.v)">${ICON.eye}Show its containers</button>`,
+          `<button data-v="${esc(name)}" onclick="closeAllMenus();HuntViews.machines.onlyStack(this.dataset.v)">${ICON.eye}Show its containers</button>`,
           on && signed(m, 'stack-stop', name, name, ICON.stop, 'Stop', 'danger')])}</tr>`]);
     return table(regions, [['Stack', '', 'name'], ['Services'], ['CPU', '', 'cpu'], ['Memory', '', 'mem'], ['Last ran', '', 'on'], ['']], rows, 'No Docker Compose stacks match.', 'ctr-table stk-table mstk');
   }
@@ -694,7 +694,7 @@
     checks = null;
   }
   function visiblePortMachine() {
-    return DevDock.tab === 'machines' && mtab === 'ports' && !document.hidden && document.hasFocus() && openId && byId(openId)?.status === 'online' && openId;
+    return Hunt.tab === 'machines' && mtab === 'ports' && !document.hidden && document.hasFocus() && openId && byId(openId)?.status === 'online' && openId;
   }
   function syncPortChecks() {
     const id = visiblePortMachine();
@@ -749,7 +749,7 @@
       const list = processRows(ch.pick(s.processes).filter(p => matches(q, p.name, p.user, p.pid, [...(ports.get(p.pid) || [])].join(' '))));
       const started = list.some(p => p.start);
       const max = Math.max(100, ...list.map(p => p.cpu));
-      const rows = list.map(p => ['p:' + p.pid, `<tr class="${expanded.has(p.pid) ? 'is-open' : ''}" data-key="p:${p.pid}"><td style="padding-left:${8 + p.depth * 12}px">${p.children.length ? `<button class="app-twisty" aria-label="Toggle child processes" aria-expanded="${expanded.has(p.pid)}" onclick="DevDockViews.machines.toggleProcess(${p.pid})">›</button>` : ''}<b>${esc(p.name)}</b> ${[...(ports.get(p.pid) || [])].map(port => `<span class="chip">:${port}</span>`).join(' ')}</td><td>${esc(p.user)}</td><td class="num dim">${p.pid}</td>
+      const rows = list.map(p => ['p:' + p.pid, `<tr class="${expanded.has(p.pid) ? 'is-open' : ''}" data-key="p:${p.pid}"><td style="padding-left:${8 + p.depth * 12}px">${p.children.length ? `<button class="app-twisty" aria-label="Toggle child processes" aria-expanded="${expanded.has(p.pid)}" onclick="HuntViews.machines.toggleProcess(${p.pid})">›</button>` : ''}<b>${esc(p.name)}</b> ${[...(ports.get(p.pid) || [])].map(port => `<span class="chip">:${port}</span>`).join(' ')}</td><td>${esc(p.user)}</td><td class="num dim">${p.pid}</td>
         <td class="num"><span class="mcpu"><span class="mcpubar"><i style="width:${(p.cpu / max * 100).toFixed(1)}%"></i></span>${p.cpu.toFixed(1)}%</span></td>
         <td class="mspark">${sparkline(m.procSpark?.[p.pid], { color: 'var(--accent)', w: 80, h: 20 })}</td><td class="num code ${p.mem >= 1073741824 ? 'hot' : ''}">${bytes(p.mem)}</td>${started ? `<td class="num">${age(p.start)}</td>` : ''}${rowMenu(`mp-${p.pid}`, [copyItem(p.pid, 'PID'), reloadable.test(p.name) && names.get(p.ppid) !== p.name && signed(m, 'process-hup', p.pid, p.name, ICON.redo, 'Send reload signal (SIGHUP)'), signed(m, 'process-stop', p.pid, p.name, ICON.stop, 'Stop'), signed(m, 'process-kill', p.pid, p.name, ICON.close, 'Force quit', 'danger')])}</tr>`, p.ppid]);
       return ch.html + table(regions, [['Process', '', 'name'], ['User', '', 'user'], ['PID', 'num', 'pid'], ['CPU', 'num', 'cpu'], ['Last 15 min'], ['Memory', 'num', 'mem'], ...(started ? [['Started', 'num', 'start']] : []), ['']], rows, 'No processes match') + '<p class="hcap mnote">Top CPU and memory users plus coding agents, refreshed every 3 seconds.</p>';
@@ -760,13 +760,13 @@
     }
     if (mtab === 'agents') {
       if (!m.agents?.length) return emptyHero({ tab: 'coding', title: 'No coding agents running', text: 'Start an agent in a terminal on this server and enable process sharing.', hints: [['Claude Code', 'claude'], ['Codex', 'codex'], ['Gemini', 'gemini']] });
-      const filters = `<div class="subbar"><div class="seg">${['all', 'working', 'idle'].map(k => `<button class="${k === agentFilter ? 'active' : ''}" onclick="DevDockViews.machines.filterAgents('${k}')">${k[0].toUpperCase() + k.slice(1)}</button>`).join('')}</div></div>`;
+      const filters = `<div class="subbar"><div class="seg">${['all', 'working', 'idle'].map(k => `<button class="${k === agentFilter ? 'active' : ''}" onclick="HuntViews.machines.filterAgents('${k}')">${k[0].toUpperCase() + k.slice(1)}</button>`).join('')}</div></div>`;
       const list = sorted(m.agents).filter(a => (agentFilter === 'all' || a.state.status === agentFilter) && matches(q, a.name, a.user, a.pid, a.state.status));
       const started = list.some(a => a.start);
       const rows = list.map(a => ['g:' + a.pid, `<tr data-key="g:${a.pid}">
         <td class="col-name"><span class="path-cell">${logo(a.name)}<b>${esc(a.name)}</b></span></td><td>${agentStateHTML(a.state)}</td><td>${esc(a.user)}</td><td class="code dim">${a.pid}</td>
         <td><div class="ustat"><span class="code">${pctText(a.cpu)}</span>${sparkline(m.procSpark?.[a.pid], { color: 'var(--accent)', w: 54, h: 18 })}</div></td><td class="code">${bytes(a.mem)}</td>${started ? `<td class="num">${age(a.start)}</td>` : ''}
-        ${rowMenu(`mg-${a.pid}`, [`<button onclick="closeAllMenus();DevDockViews.machines.tab('sessions')">${ICON.term}Find its session</button>`, copyItem(a.pid, 'PID'),
+        ${rowMenu(`mg-${a.pid}`, [`<button onclick="closeAllMenus();HuntViews.machines.tab('sessions')">${ICON.term}Find its session</button>`, copyItem(a.pid, 'PID'),
           signed(m, 'process-stop', a.pid, a.name, ICON.stop, 'Stop'), signed(m, 'process-kill', a.pid, a.name, ICON.close, 'Force quit', 'danger')])}</tr>`]);
       return filters + table(regions, [['Agent', '', 'name'], ['State'], ['User', '', 'user'], ['PID', '', 'pid'], ['CPU', '', 'cpu'], ['Memory', '', 'mem'], ...(started ? [['Running for', 'num', 'start']] : []), ['']], rows,
         'No agents match.', 'mtable magents') + '<p class="hcap mnote">Working means it\'s using CPU. Over SSH Hunt can\'t tell when one is waiting on you.</p>';
@@ -811,7 +811,7 @@
           const title = !p.pinned ? 'Pin to check it from this Mac' : !reachable ? 'Only reachable on the machine' : probeTitle(up);
           const key = Object.keys(runtimeDefs).find(k => runtimeDefs[k].commands?.some(cmd => p.name.toLowerCase().startsWith(cmd.toLowerCase())));
           const rt = runtimeDefs[key], label = rt && p.name.toLowerCase() === key ? rt.name : p.name;
-          return [MKEY.ports(p), `<tr data-key="${esc(MKEY.ports(p))}"><td><button class="fav-btn ${p.pinned ? 'is-fav' : ''}" data-key="${esc(p.key)}" aria-label="${p.pinned ? 'Unpin' : 'Pin'} port ${p.port}" onclick="DevDockViews.machines.pinPort(this.dataset.key)">${p.pinned ? '★' : '☆'}</button></td>
+          return [MKEY.ports(p), `<tr data-key="${esc(MKEY.ports(p))}"><td><button class="fav-btn ${p.pinned ? 'is-fav' : ''}" data-key="${esc(p.key)}" aria-label="${p.pinned ? 'Unpin' : 'Pin'} port ${p.port}" onclick="HuntViews.machines.pinPort(this.dataset.key)">${p.pinned ? '★' : '☆'}</button></td>
             <td>${tcp ? `<span class="health-dot ${up ? 'healthy' : 'unknown'}" title="${title}" ${probe ? `data-machine-port="${p.port}"` : ''}></span>${reachable ? `<a class="code port-link" href="${url}" target="_blank">${p.port}</a>` : `<span class="code">${p.port}</span>`}` : `<span class="code">${p.port} UDP</span>`}</td>
             <td>${p.owners.map(x => `<span class="pid-copy" onclick="copyText('${x.pid}', 'PID')">${x.pid}</span>`).join(', ') || '—'}</td>
             <td class="started">${p.owners.map(x => x.start ? `<span title="${new Date(x.start * 1000).toLocaleString()}">${timeAgo(x.start * 1000)}</span>` : '—').join(', ') || '—'}</td>
@@ -835,8 +835,8 @@
       const stacks = stackList(s.containers), sub = csub.tab === 'stacks' && stacks.length ? 'stacks' : 'containers', f = csub.filter;
       const ch = chips(s.containers);
       const keep = x => f === 'all' || (f === 'running') === (sub === 'stacks' ? x.on > 0 : x.state === 'running');
-      const bar = `<div class="subbar">${stacks.length ? `<div class="subtabs" role="tablist">${Object.entries(CSUB).map(([k, [l, icon]]) => `<button role="tab" aria-selected="${k === sub}" aria-label="${l}" title="${l}" onclick="DevDockViews.machines.csub('tab', '${k}')">${icon}<span class="tab-label">${l}</span></button>`).join('')}</div>` : ''}
-        <div class="seg">${[['all', 'All'], ['running', 'Running'], ['stopped', 'Stopped']].map(([k, l]) => `<button class="${k === f ? 'active' : ''}" onclick="DevDockViews.machines.csub('filter', '${k}')">${l}</button>`).join('')}</div>
+      const bar = `<div class="subbar">${stacks.length ? `<div class="subtabs" role="tablist">${Object.entries(CSUB).map(([k, [l, icon]]) => `<button role="tab" aria-selected="${k === sub}" aria-label="${l}" title="${l}" onclick="HuntViews.machines.csub('tab', '${k}')">${icon}<span class="tab-label">${l}</span></button>`).join('')}</div>` : ''}
+        <div class="seg">${[['all', 'All'], ['running', 'Running'], ['stopped', 'Stopped']].map(([k, l]) => `<button class="${k === f ? 'active' : ''}" onclick="HuntViews.machines.csub('filter', '${k}')">${l}</button>`).join('')}</div>
         ${sub === 'containers' ? ch.html.replace('patterns mpatterns', 'patterns') : ''}</div>`;
       return bar + (sub === 'stacks' ? stacksBody(m, sorted(stacks.filter(keep)), q, regions) : containersBody(m, sorted(ch.pick(s.containers)).filter(keep), q, regions));
     }
@@ -846,14 +846,14 @@
   // Terminal: your own SSH from this Mac, in Hunt's terminal. The agent plays no part.
   function termHTML(m, regions) {
     const x = muxes[m.id] || {};
-    const rows = (x.sessions || []).map(t => [JSON.stringify([t.mux, t.name]), `<button class="mrowbtn" data-id="${m.id}" data-mux="${esc(t.mux)}" data-s="${esc(t.name)}" onclick="DevDockViews.machines.attach(this.dataset.id, this.dataset.mux, this.dataset.s)">
+    const rows = (x.sessions || []).map(t => [JSON.stringify([t.mux, t.name]), `<button class="mrowbtn" data-id="${m.id}" data-mux="${esc(t.mux)}" data-s="${esc(t.name)}" onclick="HuntViews.machines.attach(this.dataset.id, this.dataset.mux, this.dataset.s)">
       <span class="mmux">${esc(t.mux)}</span><b>${esc(t.name)}</b><em>${t.windows} window${t.windows > 1 ? 's' : ''}${t.attached ? ' · attached elsewhere' : ''}</em><span class="link">Attach ›</span></button>`]);
-    return `<section class="mgroup"><h4>Sessions <button class="link-btn" onclick="DevDockViews.machines.sessions('${m.id}')">Refresh</button></h4>
+    return `<section class="mgroup"><h4>Sessions <button class="link-btn" onclick="HuntViews.machines.sessions('${m.id}')">Refresh</button></h4>
         <div class="mlist">${x.loading ? '<div class="mlistrow hcap">Looking for tmux and zellij sessions…</div>' : x.error ? `<div class="mlistrow hcap">${esc(x.error)}</div>`
           : rows.length ? `<div ${regions.list(rows)}></div>` : (x.sessions ? '<div class="mlistrow hcap">No tmux or zellij sessions</div>' : '')}
-          ${(h => `<button class="mrowbtn" onclick="DevDockViews.machines.shell('${m.id}')" title="${h.title}"><span class="mmux">ssh</span><b>New shell</b><em>${esc(m.ssh || m.host)}${h.why}</em><span class="link">Open ›</span></button>`)(shellHint(m))}</div></section>
+          ${(h => `<button class="mrowbtn" onclick="HuntViews.machines.shell('${m.id}')" title="${h.title}"><span class="mmux">ssh</span><b>New shell</b><em>${esc(m.ssh || m.host)}${h.why}</em><span class="link">Open ›</span></button>`)(shellHint(m))}</div></section>
       <section class="mgroup"><h4>Connect as</h4><div class="mlist"><label class="mlistrow"><input name="ssh" class="minline" value="${esc(m.ssh || '')}" placeholder="${esc(m.host)}" spellcheck="false"
-        onchange="DevDockViews.machines.customize('${m.id}', {ssh: this.value.trim()}, this).then(() => DevDockViews.machines.sessions('${m.id}'))"></label></div>
+        onchange="HuntViews.machines.customize('${m.id}', {ssh: this.value.trim()}, this).then(() => HuntViews.machines.sessions('${m.id}'))"></label></div>
         <p class="hcap mnote">Your own SSH from this Mac: user@host or a name from ~/.ssh/config. The agent can't open shells, so it can't be turned into one.</p></section>`;
   }
 
@@ -886,6 +886,8 @@
     return 0;
   }
 
+  // Older agents did not advertise their installed binary name.
+  const agentBinary = m => m.snap && !m.snap.huntAgent ? 'devdock-agent' : 'hunt-agent';
   let updateTimer;
   function agentRow(m) {
     const s = m.snap;
@@ -902,10 +904,14 @@
       }
       else {
         status = request ? "Update didn't finish" : 'Update available';
-        if (request && s.host?.os === 'linux') status += ' · <code>journalctl -u devdock-agent-update</code>';
+        if (request && s.host?.os === 'linux') status += ` · <code>journalctl -u ${agentBinary(m)}-update</code>`;
         status += s.updater && canAct(m) ? ' ' + signed(m, 'agent-update', '', '', ICON.update, 'Update agent', 'link-btn')
-          : ' · <code>sudo /usr/local/bin/devdock-agent update</code> ' + copyItem('sudo /usr/local/bin/devdock-agent update', 'command');
+          : ` · <code>sudo /usr/local/bin/${agentBinary(m)} update</code> ` + copyItem(`sudo /usr/local/bin/${agentBinary(m)} update`, 'command');
       }
+    }
+    if (s.pendingRename) {
+      const command = `sudo /usr/local/bin/${agentBinary(m)} install-updater`;
+      status += `${status ? ' · ' : ''}Service rename pending · <code>${command}</code> ` + copyItem(command, 'command');
     }
     return `<dt>Agent</dt><dd>v${esc(s.version)}${status ? ' · ' + status : ''}</dd>`;
   }
@@ -919,18 +925,18 @@
     return `${about.length ? `<section class="mgroup"><h4>About</h4><dl class="mfacts">${about.map(([k, v]) => `<dt>${k}</dt><dd>${esc(String(v))}</dd>`).join('')}${agentRow(m)}${ips.length ? `<dt>Addresses</dt><dd>${ips.join('<br>')}</dd>` : ''}</dl></section>` : ''}
       <div class="mcols2"><div>
       <section class="mgroup"><h4>Appearance</h4><div class="mlist">
-        <div class="mlistrow mlook"><button class="mdpic" title="Change icon" onclick="DevDockViews.machines.lookOpen('${m.id}')">${avatar(m, 56)}<i>${ICON.edit}</i></button>
-          <div><input name="mname" class="minline big" value="${esc(m.name)}" maxlength="40" onchange="DevDockViews.machines.customize('${m.id}', {name: this.value}, this)">
-          <span class="hcap"><button class="link-btn" onclick="DevDockViews.machines.lookOpen('${m.id}')">Change icon</button>${m.picture || m.icon || m.emoji ? ` · <button class="link-btn" onclick="DevDockViews.machines.lookReset('${m.id}')">Use default</button>` : ''}</span></div></div>
-        <div class="mlistrow"><span>Colour</span><span class="mswatches">${COLORS.map(c => `<button class="mswatch${c === m.color ? ' on' : ''}" style="background:${c}" aria-label="${c}" onclick="DevDockViews.machines.customize('${m.id}', {color: '${c}'})"></button>`).join('')}</span></div>
+        <div class="mlistrow mlook"><button class="mdpic" title="Change icon" onclick="HuntViews.machines.lookOpen('${m.id}')">${avatar(m, 56)}<i>${ICON.edit}</i></button>
+          <div><input name="mname" class="minline big" value="${esc(m.name)}" maxlength="40" onchange="HuntViews.machines.customize('${m.id}', {name: this.value}, this)">
+          <span class="hcap"><button class="link-btn" onclick="HuntViews.machines.lookOpen('${m.id}')">Change icon</button>${m.picture || m.icon || m.emoji ? ` · <button class="link-btn" onclick="HuntViews.machines.lookReset('${m.id}')">Use default</button>` : ''}</span></div></div>
+        <div class="mlistrow"><span>Colour</span><span class="mswatches">${COLORS.map(c => `<button class="mswatch${c === m.color ? ' on' : ''}" style="background:${c}" aria-label="${c}" onclick="HuntViews.machines.customize('${m.id}', {color: '${c}'})"></button>`).join('')}</span></div>
       </div></section>
       <section class="mgroup"><h4>Connection</h4><div class="mlist">
         <div class="mlistrow"><span>Address</span><span class="dim mono">${esc(m.host)}:${m.port}</span></div>
         <div class="mlistrow"><span>Paired</span><span class="dim">${m.pairedAt ? new Date(m.pairedAt).toLocaleDateString() : '–'}</span></div>
-        <label class="mlistrow"><span>SSH target</span><input class="minline right mono" value="${esc(m.ssh || '')}" placeholder="Automatic" onchange="DevDockViews.machines.customize('${m.id}', {ssh: this.value.trim()}, this)"></label>
-        <label class="mlistrow"><span>Pair again</span><input name="repair" class="minline right mono" placeholder="code from sudo /usr/local/bin/devdock-agent pair" spellcheck="false"><button class="link-btn" onclick="DevDockViews.machines.repair('${m.id}')">Pair</button></label>
+        <label class="mlistrow"><span>SSH target</span><input class="minline right mono" value="${esc(m.ssh || '')}" placeholder="Automatic" onchange="HuntViews.machines.customize('${m.id}', {ssh: this.value.trim()}, this)"></label>
+        <label class="mlistrow"><span>Pair again</span><input name="repair" class="minline right mono" placeholder="code from sudo /usr/local/bin/hunt-agent pair" spellcheck="false"><button class="link-btn" onclick="HuntViews.machines.repair('${m.id}')">Pair</button></label>
       </div></section>
-      <section class="mgroup"><div class="mlist"><button class="mrowbtn danger" onclick="DevDockViews.machines.remove('${m.id}')">${ICON.trash}<b>Remove from Hunt</b></button></div></section>
+      <section class="mgroup"><div class="mlist"><button class="mrowbtn danger" onclick="HuntViews.machines.remove('${m.id}')">${ICON.trash}<b>Remove from Hunt</b></button></div></section>
     </div><div>${securityHTML(m)}</div></div>`;
   }
 
@@ -941,7 +947,7 @@
   }
   function shellBtn(m) {
     const h = shellHint(m);
-    return `<button class="btn-primary mshell" onclick="DevDockViews.machines.shell('${m.id}')" title="${h.title}">${ICON.term}Open Shell${h.why}</button>`;
+    return `<button class="btn-primary mshell" onclick="HuntViews.machines.shell('${m.id}')" title="${h.title}">${ICON.term}Open Shell${h.why}</button>`;
   }
 
   function page(m, regions) {
@@ -951,12 +957,12 @@
     const count = { overview: live(m).filter(i => i.severity !== 'done').length || '', processes: s?.processes?.length, agents: m.agents?.length, services: s?.services?.length, ports: new Set((s?.ports || []).map(p => `${p.port}/${p.proto}`)).size, containers: s?.containers?.length };
     return `<div class="mpage" style="--mc:${m.color}">
       <header class="mphead">
-        <button class="mback" onclick="DevDockViews.machines.back()" title="All machines  Esc">${ICON.back}Machines</button>
+        <button class="mback" onclick="HuntViews.machines.back()" title="All machines  Esc">${ICON.back}Machines</button>
         <div class="mpid">${avatar(m, 44)}<div class="mtitle"><b>${esc(m.name)}</b><span>${esc(h?.hostname || m.host)}${h?.distro ? ` · ${esc(h.distro)}` : ''}${s ? ` · up ${dur(s.uptime)}` : ''}</span></div>${statusPill(m)}</div>
         ${shellBtn(m)}
       </header>
-      ${m.status === 'untrusted' ? `<div class="malert">${ICON.warn}<div><b>This machine's key changed.</b> Hunt stopped talking to it. If you reinstalled the agent, run <code>sudo /usr/local/bin/devdock-agent pair</code> there and paste the code in Settings. If you didn't, someone may be posing as it.</div></div>` : ''}
-      <nav class="subtabs mtabs" role="tablist">${tabs.map(([k, l], i) => `<button role="tab" aria-selected="${k === mtab}" aria-label="${l}" title="${l}${count[k] ? ` · ${count[k]}` : ''}" onclick="DevDockViews.machines.tab('${k}')">${TAB_ICON[k]()}<span class="tab-label">${l}</span>${count[k] ? `<span class="${k === 'overview' ? 'malertn' : 'mcount'}">${count[k]}</span>` : ''}</button>`).join('')}</nav>
+      ${m.status === 'untrusted' ? `<div class="malert">${ICON.warn}<div><b>This machine's key changed.</b> Hunt stopped talking to it. If you reinstalled the agent, run <code>sudo /usr/local/bin/${agentBinary(m)} pair</code> there and paste the code in Settings. If you didn't, someone may be posing as it.</div></div>` : ''}
+      <nav class="subtabs mtabs" role="tablist">${tabs.map(([k, l], i) => `<button role="tab" aria-selected="${k === mtab}" aria-label="${l}" title="${l}${count[k] ? ` · ${count[k]}` : ''}" onclick="HuntViews.machines.tab('${k}')">${TAB_ICON[k]()}<span class="tab-label">${l}</span>${count[k] ? `<span class="${k === 'overview' ? 'malertn' : 'mcount'}">${count[k]}</span>` : ''}</button>`).join('')}</nav>
       <div class="mpbody">${tabBody(m, q, regions)}</div>
     </div>`;
   }
@@ -977,7 +983,7 @@
     });
   }
 
-  DevDockViews.machines = {
+  HuntViews.machines = {
     exportRows() {
       if (openId) return null; // a machine's page: its tables export like any other
       const list = data().machines || [];
@@ -999,18 +1005,18 @@
         if (!m) return;
         const r = await sourceAction('machines', 'pinPort', { id, key, pinned: !m.portPins?.includes(key) });
         if (r && byId(id)) byId(id).portPins = r.portPins;
-        if (DevDock.tab === 'machines' && openId === id) render();
+        if (Hunt.tab === 'machines' && openId === id) render();
       });
     },
     snooze(id, ms) {
       if (id) snoozed[id] = Date.now() + ms; else snoozed = {};
       for (const [k, t] of Object.entries(snoozed)) if (t < Date.now()) delete snoozed[k];
-      try { localStorage.setItem('devdock:machine-snooze', JSON.stringify(snoozed)); } catch {}
+      try { localStorage.setItem('hunt:machine-snooze', JSON.stringify(snoozed)); } catch {}
       badge(); render();
     },
     metric(k) {
       if (!this.panel) this.panel = vitalsPanel({
-        visible: () => DevDock.tab === 'machines' && mtab === 'overview' && !!openId,
+        visible: () => Hunt.tab === 'machines' && mtab === 'overview' && !!openId,
         stamp: () => { const m = byId(openId); return m && `${m.lastSeen}/${m.status}/${canAct(m)}/${currentSettings.usageDays}`; },
         procs: g => (byId(openId)?.snap?.processes || []).filter(p => p.name === g.name).map(p => ({ ...p, mem: p.mem / 1048576 })),
         cores: () => byId(openId)?.snap?.host?.cores || 1,
@@ -1043,11 +1049,11 @@
     back() { this.panel?.close(); openId = null; searchInput.value = ''; render(); },
     tab(k) {
       this.panel?.close(); mtab = k;
-      try { localStorage.setItem('devdock:machine-tab', k); } catch {}
+      try { localStorage.setItem('hunt:machine-tab', k); } catch {}
       render();
     },
     async sessions(id) {
-      if (DevDock.tab !== 'machines' || openId !== id) return;
+      if (Hunt.tab !== 'machines' || openId !== id) return;
       const pending = muxes[id] = { ...muxes[id], loading: true };
       render();
       const r = await sourceAction('machines', 'sessions', { id });
@@ -1061,7 +1067,7 @@
       const r = await sourceAction('machines', 'sshCheck', { id }, () => {});
       if (reach[id] !== pending) return; // the target changed meanwhile
       reach[id] = { reason: r ? r.reason : null };
-      if (DevDock.tab === 'machines' && openId === id) render();
+      if (Hunt.tab === 'machines' && openId === id) render();
     },
     dockerTerm(btn) {
       closeAllMenus();
@@ -1094,7 +1100,7 @@
     next() { if (adding.host.trim()) { adding.step = 1; renderAdd(); } },
     back1() { adding.step = 0; renderAdd(); },
     onlyStack(name) { csub.tab = 'containers'; this.csub('filter', 'all'); searchInput.value = name; searchInput.dispatchEvent(new Event('input')); },
-    csub(k, v) { csub[k] = v; try { localStorage.setItem('devdock:machine-ctr', JSON.stringify(csub)); } catch {} render(); },
+    csub(k, v) { csub[k] = v; try { localStorage.setItem('hunt:machine-ctr', JSON.stringify(csub)); } catch {} render(); },
     tourGo(i) { adding.tour = i; renderAdd(); },
     lookOpen(id) { look = { id, tab: 'icons', q: '' }; lookHTML(); lookLoad(); },
     lookTab(tab) { look.tab = tab; look.q = ''; lookHTML(); lookLoad(); },
@@ -1109,10 +1115,10 @@
       const id = look.id;
       if (await sourceAction('machines', 'customize', { id, emoji: e })) { Object.assign(byId(id), { emoji: e, icon: null, picture: null }); close(); render(); }
     },
-    async usePicture(file) { const id = look.id; close(); await DevDockViews.machines.pic(id, file); },
+    async usePicture(file) { const id = look.id; close(); await HuntViews.machines.pic(id, file); },
     async lookReset(id) {
       const m = byId(id);
-      if (m.picture) await DevDockViews.machines.pic(id, null);
+      if (m.picture) await HuntViews.machines.pic(id, null);
       if (await sourceAction('machines', 'customize', { id, icon: null, emoji: '' })) { Object.assign(m, { emoji: '', icon: null, picture: null }); close(); render(); }
     },
     cmd: id => byId(id)?.command || '',
@@ -1122,7 +1128,7 @@
       const r = await sourceAction('machines', 'add', { host: f.host.trim(), name: f.name.trim(), port: f.port, scope, networks: f.networks });
       if (!r) return;
       // show the command right away; the next scan fills in the waiting state
-      DevDock.sourceData.machines.machines.push({ id: r.id, name: f.name.trim() || defaultName(f.host.trim()), host: f.host.trim(), port: +f.port, color: COLORS[0], status: 'pending', command: r.command, scope, networks: f.networks });
+      Hunt.sourceData.machines.machines.push({ id: r.id, name: f.name.trim() || defaultName(f.host.trim()), host: f.host.trim(), port: +f.port, color: COLORS[0], status: 'pending', command: r.command, scope, networks: f.networks });
       if (adding !== f) return;
       adding = { id: r.id, how: 'ssh', tour: null };
       el?.remove();
@@ -1159,7 +1165,7 @@
       btn.classList.remove('busy');
       if (r && action === 'agent-update') {
         updateRequests.set(id, { targetVersion, startedAt: Date.now() });
-        if (DevDock.tab === 'machines' && openId === id) render();
+        if (Hunt.tab === 'machines' && openId === id) render();
       } else if (r) showToast(`Done: ${label}`, 'success');
     },
     async customize(id, patch, input) {
@@ -1179,7 +1185,7 @@
     },
     async remove(id) {
       const m = byId(id);
-      if (!m || !await confirmDialog(`Remove ${m.name}?`, 'Hunt forgets it and its key. The agent keeps running there until you run sudo /usr/local/bin/devdock-agent uninstall on it.', 'Remove')) return;
+      if (!m || !await confirmDialog(`Remove ${m.name}?`, `Hunt forgets it and its key. The agent keeps running there until you run sudo /usr/local/bin/${agentBinary(m)} uninstall on it.`, 'Remove')) return;
       if (await sourceAction('machines', 'remove', { id })) { close(); openId = null; render(); showToast(`Removed ${m.name}`); }
     },
   };

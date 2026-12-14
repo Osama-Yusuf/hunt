@@ -1,5 +1,5 @@
     // View state survives refresh (per-window convenience, so localStorage)
-    const VIEW_KEY = 'devdock:view';
+    const VIEW_KEY = 'hunt:view';
     let savedView = {};
     try { savedView = JSON.parse(localStorage.getItem(VIEW_KEY)) || {}; } catch {}
     let sortColumn = savedView.sortColumn || 'port';
@@ -61,7 +61,7 @@
       }
     }
 
-    document.addEventListener('devdock:theme', updateThemeIcon);
+    document.addEventListener('hunt:theme', updateThemeIcon);
     updateThemeIcon();
     $('themeToggle').addEventListener('click', () => saveAppearance('theme', nextTheme[preferredTheme]));
 
@@ -230,14 +230,14 @@
 
     function notify(title, body) {
       // in the app Hunt posts these natively itself, even with the window closed
-      if (!window.__DEVDOCK_APP__ && window.Notification?.permission === 'granted') {
+      if (!window.__HUNT_APP__ && window.Notification?.permission === 'granted') {
         new Notification(title, { body, icon: '/lock/icon.png' });
       }
       showToast(`${title}: ${body}`, 'info');
     }
 
     async function requestNotificationPermission() {
-      if (!window.__DEVDOCK_APP__ && 'Notification' in window && Notification.permission === 'default') {
+      if (!window.__HUNT_APP__ && 'Notification' in window && Notification.permission === 'default') {
         await Notification.requestPermission();
       }
     }
@@ -251,25 +251,25 @@
     // What the current tab shows, as columns and rows. Servers knows its ports; a view can
     // say its own (exportRows); otherwise the biggest table on screen, minus action columns.
     function exportData(countOnly = false) {
-      if (DevDock.tab === 'servers') {
+      if (Hunt.tab === 'servers') {
         if (countOnly && !portsLoaded) return 0;
         const ports = getFilteredAndSortedPorts();
         if (countOnly) return ports.length;
         return { name: 'servers', cols: ['Port', 'PID', 'User', 'Process', 'Runtime', 'Path'],
           rows: ports.map(p => [p.port || '', p.pid, p.user || '', p.command, p.runtimeName, p.scriptPath || '']) };
       }
-      const own = DevDockViews[DevDock.tab]?.exportRows?.(countOnly);
+      const own = HuntViews[Hunt.tab]?.exportRows?.(countOnly);
       if (countOnly && typeof own === 'number') return own;
-      if (own) return countOnly ? own.rows.length : { name: DevDock.tab, ...own };
-      const t = [...document.querySelectorAll(`#${DevDock.tab}View table`)].filter(t => t.offsetParent)
+      if (own) return countOnly ? own.rows.length : { name: Hunt.tab, ...own };
+      const t = [...document.querySelectorAll(`#${Hunt.tab}View table`)].filter(t => t.offsetParent)
         .sort((a, b) => b.tBodies[0]?.rows.length - a.tBodies[0]?.rows.length)[0];
-      if (!t?.tHead?.rows.length || !t.tBodies.length) return countOnly ? 0 : { name: DevDock.tab, cols: [], rows: [] };
+      if (!t?.tHead?.rows.length || !t.tBodies.length) return countOnly ? 0 : { name: Hunt.tab, cols: [], rows: [] };
       const head = [...t.tHead.rows[0].cells].map(c => c.textContent.trim());
       const keep = head.map((h, i) => h ? i : -1).filter(i => i >= 0);
       const rows = [...t.tBodies[0].rows].filter(r => r.offsetParent && r.cells.length >= keep.length);
       if (countOnly) return rows.length;
       const text = c => c ? c.innerText.split('\n').map(x => x.trim()).filter(Boolean).join(' · ') : '';
-      return { name: DevDock.tab, cols: keep.map(i => head[i]),
+      return { name: Hunt.tab, cols: keep.map(i => head[i]),
         rows: rows.map(r => keep.map(i => text(r.cells[i]))) };
     }
     // Enabled only when there's something to export, like a toolbar item on the Mac
@@ -356,7 +356,7 @@
     updateClearBtn();
 
     searchInput.addEventListener('input', () => {
-      if (DevDock.tab === 'servers') renderTable(); else renderActiveView();
+      if (Hunt.tab === 'servers') renderTable(); else renderActiveView();
       updateClearBtn();
     });
     $('idleBtn').addEventListener('click', () => {
@@ -375,7 +375,7 @@
     runtimeFilter.addEventListener('change', () => { renderTable(); updateClearBtn(); });
     clearBtn.addEventListener('click', () => {
       searchInput.value = '';
-      if (DevDock.tab === 'servers') { runtimeFilter.value = 'all'; renderTable(); } else renderActiveView();
+      if (Hunt.tab === 'servers') { runtimeFilter.value = 'all'; renderTable(); } else renderActiveView();
       updateClearBtn();
     });
 
@@ -400,13 +400,13 @@
         return;
       }
       switch (e.key) {
-        case '?': if (!e.metaKey && !e.ctrlKey) window.devdockCommand('help'); break; // like GitHub, Gmail
+        case '?': if (!e.metaKey && !e.ctrlKey) window.huntCommand('help'); break; // like GitHub, Gmail
         case 'Escape': closeSettings(); $('helpModal').style.display = 'none'; $('exportMenu').classList.remove('open'); break;
       }
     });
 
     // Menu bar and ⌘ shortcuts (see shortcuts.js)
-    window.devdockCommand = (cmd) => {
+    window.huntCommand = (cmd) => {
       if (window.Onboarding?.isOpen()) return; // the menu bar waits until onboarding is done
       switch (cmd) {
         case 'settings': openSettings(); break;
@@ -437,11 +437,21 @@
       document.documentElement.dataset.tabs = currentSettings.tabLabels || 'both';
       // read before applyTabs: its fallback to Home would overwrite a saved tab that is still on
       let savedTab = null;
-      try { savedTab = localStorage.getItem('devdock:tab'); } catch {}
-      DevDock.applyTabs(currentSettings.hiddenTabs);
+      try { savedTab = localStorage.getItem('hunt:tab'); } catch {}
+      Hunt.applyTabs(currentSettings.hiddenTabs);
 
       setInitialTab(savedTab);
       loadPorts();
       connectWebSocket();
+      if (currentSettings.upgradeNeedsFda || currentSettings.reviewLogin) {
+        if (currentSettings.upgradeNeedsFda && await confirmDialog('Grant Full Disk Access to Hunt?',
+          'macOS requires a new grant after this update. Restart Hunt after adding it in Privacy & Security.', 'Open Privacy Settings')) {
+          sourceAction('storage', 'fda');
+        }
+        if (currentSettings.reviewLogin) {
+          await confirmDialog('Review Launch at Startup', 'If you used this setting, turn it on in Hunt’s menu bar menu and review the old entry in System Settings → Login Items.', 'Done');
+        }
+        await fetch('/api/settings', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ reviewedUpgrade: true }) });
+      }
       if (TabPrefs.needsOnboarding(currentSettings)) Onboarding.open(currentSettings);
     });

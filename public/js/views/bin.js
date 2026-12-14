@@ -11,7 +11,7 @@
   const CAN = `<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
     <g class="bin-lid"><path d="M3 6h18"/><path d="M9 6V4.5A1.5 1.5 0 0 1 10.5 3h3A1.5 1.5 0 0 1 15 4.5V6"/></g>
     <path d="M5 6l1 14a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2l1-14"/><path d="M10 11v6M14 11v6"/></svg>`;
-  const reviewer = () => { const d = DevDock.sourceData.agents, l = d?.enabled ? d.agents.filter(x => x.installed) : []; return l.find(x => x.id === 'claude') || l[0]; };
+  const reviewer = () => { const d = Hunt.sourceData.agents, l = d?.enabled ? d.agents.filter(x => x.installed) : []; return l.find(x => x.id === 'claude') || l[0]; };
 
   function paint(changed = true) {
     if (!el) return;
@@ -19,7 +19,7 @@
     el.classList.toggle('has', n > 0);
     el.querySelector('.bin-info').html = n ? `<b>${n} item${n === 1 ? '' : 's'}</b><span>${fmtBytes(total())}</span>` : '<b>Drop to collect</b><span>Nothing moves until you review</span>';
     el.querySelector('.bin-n').textContent = n || '';
-    if (changed) window.dispatchEvent(new Event('devdock-bin-change')); // the map leaves out what's in here
+    if (changed) window.dispatchEvent(new Event('hunt-bin-change')); // the map leaves out what's in here
   }
 
   // the pointer is over the bin, the whole of it with room to spare: it grows as a drag starts,
@@ -57,7 +57,7 @@
       const hit = !lost && over(ev.clientX, ev.clientY);
       el.classList.remove('dragging', 'over');
       document.body.classList.remove('bin-dragging');
-      window.dispatchEvent(new Event('devdock-bin-end')); // the map lets go of what it kept lit
+      window.dispatchEvent(new Event('hunt-bin-end')); // the map lets go of what it kept lit
       hit ? drop(item, ghost) : (ghost.classList.add('gone'), cleanup.after(() => ghost.remove(), 220));
     };
     cancelDrag = () => {
@@ -102,7 +102,7 @@
       <div class="un-rv-head"><span class="un-ico un-ico-none">${CAN}</span><div><h3>Move to the Trash</h3><span>What you dropped in the bin. Take out anything you're not sure of</span></div><b class="un-rv-total" id="binTotal">${fmtBytes(total())}</b></div>
       <div class="st-plan bin-plan"><ul>${rows()}</ul></div>
       <p class="st-fine">Everything goes to the Trash: Put Back undoes it, and the space comes back when you empty it.</p>
-      <div class="st-review-btns">${r0 ? `<button class="sel-ask ask-${esc(r0.id)} st-ask" id="binAsk" title="${esc(r0.label)} looks inside each and flags anything that isn't safe to lose. Read-only.">${window.DevDockGlyph?.(r0.id) || ''}<span>Ask ${esc(r0.label)}</span></button>` : ''}<button class="hbtn" id="binCancel">Cancel</button><button class="un-danger" id="binGo">Move to the Trash · ${fmtBytes(total())}</button></div>
+      <div class="st-review-btns">${r0 ? `<button class="sel-ask ask-${esc(r0.id)} st-ask" id="binAsk" title="${esc(r0.label)} looks inside each and flags anything that isn't safe to lose. Read-only.">${window.HuntGlyph?.(r0.id) || ''}<span>Ask ${esc(r0.label)}</span></button>` : ''}<button class="hbtn" id="binCancel">Cancel</button><button class="un-danger" id="binGo">Move to the Trash · ${fmtBytes(total())}</button></div>
     </div>`;
     document.body.appendChild(ov);
     requestAnimationFrame(() => ov.classList.add('in'));
@@ -129,7 +129,7 @@
         items: shown.slice(0, 40).map(i => ({ kind: 'folder', name: tilde(i.path), facts: { path: i.path, size: fmtBytes(i.size) } })) });
       if (!res) { $('#binAsk').disabled = false; return; }
       close();
-      window.DevDockAgents?.show(res.id, { agent: r0.id, label: r0.label, request, readOnly: true });
+      window.HuntAgents?.show(res.id, { agent: r0.id, label: r0.label, request, readOnly: true });
     };
     $('#binGo').onclick = async () => {
       ov.dataset.running = '1';
@@ -148,14 +148,14 @@
       $('.un-rv-head h3').textContent = 'In the Trash';
       $('.st-review-btns').innerHTML = `${failed ? `<span class="st-fail">${failed} stayed in the bin</span>` : ''}<button class="st-go" id="binDone">Done</button>`;
       $('#binDone').onclick = close; $('#binDone').focus();
-      if (!onDone) window.dispatchEvent(new Event('devdock-bin-stale')); // Storage was left meanwhile
+      if (!onDone) window.dispatchEvent(new Event('hunt-bin-stale')); // Storage was left meanwhile
       await onDone?.(); // the fresh tree first, so what just moved doesn't flash back in at full size
       paint();
     };
     $('#binGo').focus();
   }
 
-  window.DevDockBin = {
+  window.HuntBin = {
     // once, into the Map pane: it hides with the pane
     mount(host, opts) {
       onDone = opts?.onDone;

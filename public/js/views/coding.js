@@ -14,15 +14,15 @@
   const FILTERS = [['all', 'All'], ['working', 'Working'], ['needs-you', 'Needs you'], ['idle', 'Idle'], ['worktrees', 'Worktrees']];
   const WT_ICON = svg('<circle cx="6" cy="5" r="2.2"/><circle cx="6" cy="19" r="2.2"/><circle cx="18" cy="7" r="2.2"/><path d="M6 7.2v9.6"/><path d="M18 9.2c0 5-6 3.8-11 7.6"/>', 13);
   let filter = 'all';
-  try { filter = localStorage.getItem('devdock:coding-filter') || 'all'; } catch {}
+  try { filter = localStorage.getItem('hunt:coding-filter') || 'all'; } catch {}
 
-  const data = () => DevDock.sourceData.coding || { agents: [] };
+  const data = () => Hunt.sourceData.coding || { agents: [] };
   const RANK = { 'needs-you': 3, working: 2, idle: 1 };
   // needs you first, then working, then most recently changed
   const order = (a, b) => (RANK[b.state?.status] || 0) - (RANK[a.state?.status] || 0) || (b.state?.since || b.startedAt || 0) - (a.state?.since || a.startedAt || 0);
   // Click a header to sort by it, again to flip; State goes back to the default order
   let sort = null;
-  try { sort = JSON.parse(localStorage.getItem('devdock:coding-sort')); } catch {}
+  try { sort = JSON.parse(localStorage.getItem('hunt:coding-sort')); } catch {}
   const COLS = { name: a => a.name, folder: a => a.cwd || '', ports: a => a.ports[0] ?? Infinity, mem: a => a.memMB, started: a => a.startedAt || 0 };
   const sorter = () => {
     const get = sort && COLS[sort.k];
@@ -31,10 +31,10 @@
   };
   const th = (label, k, cls = '', num = false) => {
     const on = k === 'state' ? !sort : sort?.k === k;
-    return `<th class="${cls} sortable ${on ? `sorted ${k === 'state' ? 'desc' : sort.dir > 0 ? 'asc' : 'desc'}` : ''}" onclick="DevDockViews.coding.sort('${k}', ${num})">${label}</th>`;
+    return `<th class="${cls} sortable ${on ? `sorted ${k === 'state' ? 'desc' : sort.dir > 0 ? 'asc' : 'desc'}` : ''}" onclick="HuntViews.coding.sort('${k}', ${num})">${label}</th>`;
   };
   const hit = (q, a) => !q || q.split(/\s+/).every(w => [a.name, a.agent, a.cwd, a.branch, a.pid, whereText(a), a.state?.status, ...a.ports].join(' ').toLowerCase().includes(w));
-  const muxLabel = m => DevDock.sourceData.sessions?.muxes?.find(x => x.mux === m)?.label || m;
+  const muxLabel = m => Hunt.sourceData.sessions?.muxes?.find(x => x.mux === m)?.label || m;
 
   function whereText(a) {
     const w = a.where || {};
@@ -51,7 +51,7 @@
     return !!w?.app;
   }
 
-  // Pattern chips (DevDockPatterns in js/selection.js)
+  // Pattern chips (HuntPatterns in js/selection.js)
   const PATTERNS = [
     a => ({ id: `agent:${a.agent}`, label: a.agent, title: `${a.agent} sessions` }),
     a => a.cwd && { id: `cwd:${a.cwd}`, label: a.cwd.split('/').pop(), title: `Agents in ${a.cwd}` },
@@ -62,17 +62,17 @@
 
   function rowHTML(a) {
     const menu = [
-      canJump(a) && `<button onclick="DevDockViews.coding.jump('${a.pid}')">${ICON.jump}Jump to it</button>`,
-      canOpenHere(a) && `<button onclick="DevDockViews.coding.openHere('${a.pid}')">${ICON.term}Open here</button>`,
+      canJump(a) && `<button onclick="HuntViews.coding.jump('${a.pid}')">${ICON.jump}Jump to it</button>`,
+      canOpenHere(a) && `<button onclick="HuntViews.coding.openHere('${a.pid}')">${ICON.term}Open here</button>`,
       a.cwd && `<button onclick="openEditor(this.dataset.path)" data-path="${esc(a.cwd)}">${ICON.code}Open in ${esc(editorName())}</button>`,
       a.sessionId && `<button onclick="copyText(this.dataset.v, 'Resume command')" data-v="${esc(`cd ${a.cwd} && claude --resume ${a.sessionId}`)}">${ICON.copy}Copy resume command</button>`,
       '<div class="actions-divider"></div>',
-      `<button class="danger" onclick="DevDockViews.coding.stop('${a.pid}', false)">${ICON.stop}Stop</button>`,
-      `<button class="danger" onclick="DevDockViews.coding.stop('${a.pid}', true)">${ICON.force}Force stop</button>`,
+      `<button class="danger" onclick="HuntViews.coding.stop('${a.pid}', false)">${ICON.stop}Stop</button>`,
+      `<button class="danger" onclick="HuntViews.coding.stop('${a.pid}', true)">${ICON.force}Force stop</button>`,
     ].filter(Boolean).join('');
     return `<tr data-key="g:${a.pid}">
       <td class="col-name"><span class="path-cell">${agentHTML(a.agent, a.agent)}${canJump(a)
-        ? `<button class="link-btn trunc" onclick="DevDockViews.coding.jump('${a.pid}')" title="Jump to it: ${esc(whereText(a))}">${esc(a.name)}</button>`
+        ? `<button class="link-btn trunc" onclick="HuntViews.coding.jump('${a.pid}')" title="Jump to it: ${esc(whereText(a))}">${esc(a.name)}</button>`
         : `<span class="trunc" title="${esc(whereText(a))}">${esc(a.name)}</span>`}</span></td>
       <td>${a.state ? agentStateHTML(a.state) : `<span class="code" title="${esc(a.agent)} doesn't report what it's doing">—</span>`}</td>
       <td class="col-path"><span class="path-cell">${a.cwd
@@ -87,7 +87,7 @@
   // Plan limits (src-tauri/src/sources/limits.rs): per tool its logo and a ring per window, % used inside.
   // Plan, window and reset live in the tooltips so the strip fits beside the filters.
   function limitsHTML() {
-    const tools = DevDock.sourceData.limits?.tools || [];
+    const tools = Hunt.sourceData.limits?.tools || [];
     if (!tools.length) return '';
     const left = ms => { const m = Math.max(0, Math.round(ms / 60000)); return m < 60 ? `${m}m` : m < 2880 ? `${Math.floor(m / 60)}h ${m % 60}m` : `${Math.floor(m / 1440)}d`; };
     const C = 2 * Math.PI * 15;
@@ -109,7 +109,7 @@
   const MAX_CACHED_ITEMS = 256; // worktrees plus their listed ignored paths
   let wt = null, wtAt = 0, wtBusy = false, wtGeneration = 0;
   async function loadWt(fresh) {
-    if (wtBusy || DevDock.tab !== 'coding') return;
+    if (wtBusy || Hunt.tab !== 'coding') return;
     const current = wtGeneration;
     wtBusy = true;
     const r = await sourceAction('coding', 'worktrees', { fresh: !!fresh });
@@ -142,15 +142,15 @@
     const done = list.filter(w => w.state === 'merged' && canRemove(w));
     const repos = [...new Set(list.map(w => w.repo))];
     return `<div class="wt-bar"><span>${plural(list.length, 'worktree')} in ${plural(repos.length, 'repo')}</span>
-        <button class="hbtn" onclick="DevDockViews.coding.wtRefresh()">Refresh</button>
-        ${done.length ? `<button class="hbtn wt-all" onclick="DevDockViews.coding.wtRemoveMerged()">Remove ${done.length} already in main</button>` : ''}</div>
+        <button class="hbtn" onclick="HuntViews.coding.wtRefresh()">Refresh</button>
+        ${done.length ? `<button class="hbtn wt-all" onclick="HuntViews.coding.wtRemoveMerged()">Remove ${done.length} already in main</button>` : ''}</div>
       <div class="scroll"><table class="coding-table wt-table"><tbody ${regions.list(repos.flatMap(r => [
         ['repo:' + r, `<tr class="wt-repo"><td colspan="4">${esc(tildify(r))}</td></tr>`],
         ...list.filter(w => w.repo === r).map(w => [w.path, `<tr>
           <td class="wt-name"><b title="${esc(w.path)}">${esc(wtName(w))}</b><span>${esc(w.branch || `detached at ${w.head}`)}</span></td>
           <td><span class="wt-st wt-${w.state}">${WT_STATE[w.state]}</span></td>
           <td class="wt-what">${esc(wtWhat(w))}<span>${w.last ? esc(timeAgo(w.last)) : ''}</span></td>
-          <td class="wt-acts">${canRemove(w) ? `<button class="hbtn" data-path="${esc(w.path)}" onclick="DevDockViews.coding.wtRemove(this.dataset.path)">Remove</button>` : `<button class="hbtn" disabled title="${esc(wtWhy(w))}">Remove</button>`}</td>
+          <td class="wt-acts">${canRemove(w) ? `<button class="hbtn" data-path="${esc(w.path)}" onclick="HuntViews.coding.wtRemove(this.dataset.path)">Remove</button>` : `<button class="hbtn" disabled title="${esc(wtWhy(w))}">Remove</button>`}</td>
         </tr>`]),
       ]))}></tbody></table></div>`;
   }
@@ -195,7 +195,7 @@
   }
 
   function render() {
-    if (DevDock.tab !== 'coding') return;
+    if (Hunt.tab !== 'coding') return;
     const d = data();
     const q = searchInput.value.trim().toLowerCase();
     const count = k => d.agents.filter(a => a.state?.status === k).length;
@@ -206,20 +206,20 @@
     const f = FILTERS.some(([k]) => k === filter) ? filter : 'all';
     if (f === 'worktrees' && !wtBusy && (!wt || Date.now() - wtAt > 30_000)) loadWt();
     const base = d.agents.filter(a => f === 'all' || a.state?.status === f);
-    const patterns = DevDockPatterns.find('coding', base, a => `g:${a.pid}`, PATTERNS);
-    const list = DevDockPatterns.filter('coding', base.filter(a => hit(q, a)), a => `g:${a.pid}`).sort(sorter());
+    const patterns = HuntPatterns.find('coding', base, a => `g:${a.pid}`, PATTERNS);
+    const list = HuntPatterns.filter('coding', base.filter(a => hit(q, a)), a => `g:${a.pid}`).sort(sorter());
     setViewResult(list.length, base.length);
     const regions = Live.regions();
     regions.render(view, `
       <div class="subbar">
-        <div class="subtabs" role="tablist">${FILTERS.map(([k, label], i) => `<button role="tab" aria-selected="${k === f}" aria-label="${label}" title="${label}${k === 'all' ? ` \u00B7 ${d.agents.length}` : k === 'worktrees' ? (wt ? ` \u00B7 ${wt.length}` : '') : ` \u00B7 ${count(k)}`}  \u2325${i + 1}" onclick="DevDockViews.coding.setFilter('${k}')">${k === 'all' ? STATE_ALL : k === 'worktrees' ? WT_ICON : STATE_ICON[k]}<span class="tab-label">${label}</span></button>`).join('')}</div>
-        ${patterns.length ? `<div class="patterns">${DevDockPatterns.html('coding', patterns)}</div>` : ''}
+        <div class="subtabs" role="tablist">${FILTERS.map(([k, label], i) => `<button role="tab" aria-selected="${k === f}" aria-label="${label}" title="${label}${k === 'all' ? ` \u00B7 ${d.agents.length}` : k === 'worktrees' ? (wt ? ` \u00B7 ${wt.length}` : '') : ` \u00B7 ${count(k)}`}  \u2325${i + 1}" onclick="HuntViews.coding.setFilter('${k}')">${k === 'all' ? STATE_ALL : k === 'worktrees' ? WT_ICON : STATE_ICON[k]}<span class="tab-label">${label}</span></button>`).join('')}</div>
+        ${patterns.length ? `<div class="patterns">${HuntPatterns.html('coding', patterns)}</div>` : ''}
         ${limitsHTML()}
       </div>
       ${f === 'worktrees' ? worktreesHTML(q, regions) : list.length ? `<div class="scroll"><table class="coding-table">
         <thead><tr>${th('Agent', 'name')}${th('State', 'state')}${th('Folder', 'folder')}${th('Ports', 'ports', '', true)}${th('Memory', 'mem', 'col-user', true)}${th('Started', 'started', 'col-user', true)}<th></th></tr></thead>
         <tbody ${regions.list(list.map(a => [a.pid, rowHTML(a)]))}></tbody>
-      </table></div>` : !DevDock.sourceData.coding ? '<div class="empty-view">Looking for agents…</div>' : q ? emptyMatch('agents') : f !== 'all' ? emptyMatch('agents', 'Show all', "DevDockViews.coding.setFilter('all')")
+      </table></div>` : !Hunt.sourceData.coding ? '<div class="empty-view">Looking for agents…</div>' : q ? emptyMatch('agents') : f !== 'all' ? emptyMatch('agents', 'Show all', "HuntViews.coding.setFilter('all')")
         : emptyHero({ title: 'No coding agents running', text: 'Start one in any terminal and it shows up here with its folder, branch, ports and whether it needs you.', hints: [['Claude Code', 'claude'], ['Codex', 'codex'], ['Gemini', 'gemini']] })}`);
   }
 
@@ -248,7 +248,7 @@
     return true;
   }
 
-  DevDockViews.coding = {
+  HuntViews.coding = {
     render, jump, openHere,
     leave() {
       wtGeneration++;
@@ -259,10 +259,10 @@
     canJump: pid => { const a = byPid(String(pid)) || byPid(+pid); return !!a && canJump(a); },
     sort(k, num) {
       sort = k === 'state' ? null : { k, dir: sort?.k === k ? -sort.dir : num ? -1 : 1 };
-      try { localStorage.setItem('devdock:coding-sort', JSON.stringify(sort)); } catch {}
+      try { localStorage.setItem('hunt:coding-sort', JSON.stringify(sort)); } catch {}
       render();
     },
-    setFilter(k) { filter = k; try { localStorage.setItem('devdock:coding-filter', k); } catch {} render(); },
+    setFilter(k) { filter = k; try { localStorage.setItem('hunt:coding-filter', k); } catch {} render(); },
     wtRefresh: () => loadWt(true),
     wtRemove(path) { const w = wt?.find(x => x.path === path); if (w) reviewWt([w]); },
     wtRemoveMerged() { reviewWt((wt || []).filter(w => w.state === 'merged' && canRemove(w))); },

@@ -9,7 +9,7 @@ function applyAppearance(theme, palette) {
   const root = document.documentElement;
   const effective = theme === 'system' ? (systemLight.matches ? 'light' : 'dark') : theme;
   if (root.getAttribute('data-theme') === effective && root.getAttribute('data-palette') === palette) {
-    if (preferenceChanged) document.dispatchEvent(new Event('devdock:theme'));
+    if (preferenceChanged) document.dispatchEvent(new Event('hunt:theme'));
     return;
   }
   root.classList.add('theme-switching');
@@ -17,7 +17,7 @@ function applyAppearance(theme, palette) {
   root.setAttribute('data-palette', palette);
   void root.offsetWidth;
   requestAnimationFrame(() => requestAnimationFrame(() => root.classList.remove('theme-switching')));
-  document.dispatchEvent(new Event('devdock:theme'));
+  document.dispatchEvent(new Event('hunt:theme'));
 }
 
 function applySystemAppearance() {

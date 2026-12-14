@@ -1,4 +1,4 @@
-// Dashboard globals: $, AGENT_ICONS, DevDock, Live, RUNTIME_ICONS, closeAllMenus,
+// Dashboard globals: $, AGENT_ICONS, Hunt, Live, RUNTIME_ICONS, closeAllMenus,
 // currentSettings, esc, showToast.
 // Shared markup, formatting and actions used by dashboard views.
 // Sparkline with a soft area under it, and a dashed line where the alarm starts (Home, Containers)
@@ -108,7 +108,7 @@ function agentStateHTML(st, compact) {
 
 // a coding agent's own name (Claude's session name, else its folder) says more than "claude"
 function agentNames(match) {
-  return (DevDock.sourceData.coding?.agents || []).filter(match).map(a => a.name);
+  return (Hunt.sourceData.coding?.agents || []).filter(match).map(a => a.name);
 }
 function agentHTML(name, title) {
   const ico = AGENT_ICONS[name];

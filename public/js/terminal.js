@@ -13,7 +13,7 @@ function fitTerm() {
 // params: { mux, id, target? } as the sessions source lists them
 // source: which sources/ module turns params into a command (agents runs a step's command)
 function openSession(params, title, source = 'sessions') {
-  if (source === 'sessions' && (currentSettings.tmuxOpen || 'devdock') === 'terminal') return openSessionInTerminal(params, title);
+  if (source === 'sessions' && (currentSettings.tmuxOpen || 'hunt') === 'terminal') return openSessionInTerminal(params, title);
   if (!connection.isConnected()) return showToast('Not connected', 'warn');
   closeTerm();
   termSource = source;
@@ -69,10 +69,10 @@ $('termClose').addEventListener('click', closeTerm);
 function growTerm(on = !document.querySelector('.term-modal').classList.contains('max')) {
   document.querySelector('.term-modal').classList.toggle('max', on);
   $('termGrow').title = on ? 'Back to normal size  \u2318\u21E7\u21B5' : 'Fill the window  \u2318\u21E7\u21B5';
-  try { localStorage.setItem('devdock:term-max', on ? '1' : ''); } catch {}
+  try { localStorage.setItem('hunt:term-max', on ? '1' : ''); } catch {}
   requestAnimationFrame(() => term && fitTerm());
 }
-try { growTerm(localStorage.getItem('devdock:term-max') === '1'); } catch {}
+try { growTerm(localStorage.getItem('hunt:term-max') === '1'); } catch {}
 $('termGrow').addEventListener('click', () => { growTerm(); term?.focus(); });
 $('termModal').addEventListener('keydown', e => { if (e.metaKey && e.shiftKey && e.key === 'Enter') { e.preventDefault(); growTerm(); } }, true);
 // Every key belongs to the session (Esc included, for vim); only ⌘. closes.

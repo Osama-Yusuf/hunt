@@ -5,8 +5,8 @@
 function vitalsPanel(source) {
   const EVERY = 2000, EVERY_PAST = 30000, SHOWN = 10;
   const PERIODS = [['live', 'Live'], [5, '5 min'], [60, '1 hour'], [1440, '24 hours'], [10080, '7 days']];
-  const periodKey = source ? 'devdock:machine-vitals-period' : 'devdock:vitals-period';
-  const V = source ? 'DevDockViews.machines.panel' : 'DevDockViews.vitals';
+  const periodKey = source ? 'hunt:machine-vitals-period' : 'hunt:vitals-period';
+  const V = source ? 'HuntViews.machines.panel' : 'HuntViews.vitals';
   let period = 'live';
   try { period = JSON.parse(localStorage.getItem(periodKey)) ?? 'live'; } catch {}
   if (!PERIODS.some(p => p[0] === period)) period = 'live';
@@ -50,7 +50,7 @@ function vitalsPanel(source) {
 
   // a string for an inline handler: JSON quoting, then HTML escaping for the attribute
   const js = v => esc(JSON.stringify(String(v)));
-  const homeShown = () => (source ? source.visible() : DevDock.tab === 'home') && !document.hidden;
+  const homeShown = () => (source ? source.visible() : Hunt.tab === 'home') && !document.hidden;
   const value = g => METRIC[open].of(g);
 
   async function poll() {
@@ -95,7 +95,7 @@ function vitalsPanel(source) {
 
   function icon(g) {
     // a period's app may not run now: its icon comes from the running copy, if any
-    const pid = g.pid ?? (g.kind === 'app' && (DevDock.sourceData.apps?.apps || []).find(a => a.path === g.path)?.pid);
+    const pid = g.pid ?? (g.kind === 'app' && (Hunt.sourceData.apps?.apps || []).find(a => a.path === g.path)?.pid);
     if (g.kind === 'app' && g.hasIcon && pid) return `<img class="tp-icon" src="/api/app-icon/${esc(pid)}" alt="">`;
     if (g.kind === 'server') return `<span class="tp-icon">${runtimeIconHTML(g.runtime, g.runtimeColor, '', 18)}</span>`;
     if (g.kind === 'agent') return `<span class="tp-icon">${agentHTML(g.agent, g.agent)}</span>`;
@@ -129,7 +129,7 @@ function vitalsPanel(source) {
       server: [g.ports?.length && item('Open in browser', `window.open('http://localhost:${g.ports[0]}')`),
         tabShown('servers') && item('Show in Ports', `revealRow('servers','${g.pid}:',${name})`),
         '<div class="actions-divider"></div>', item('Stop', `${V}.kill('${g.pid}',false,${name})`, 'danger')],
-      agent: [DevDockViews.coding?.canJump(g.pid) && item('Jump to it', `DevDockViews.coding.jump('${g.pid}')`),
+      agent: [HuntViews.coding?.canJump(g.pid) && item('Jump to it', `HuntViews.coding.jump('${g.pid}')`),
         tabShown('coding') && item('Show in Coding agents', `revealRow('coding','g:${g.pid}',${name})`),
         '<div class="actions-divider"></div>', item('Stop', `${V}.stopAgent('${g.pid}',${name},${g.startedAt ?? 'null'})`, 'danger')],
       process: [g.path?.startsWith('/') && item('Show in Finder', `${V}.reveal('${g.pid}')`),
@@ -150,7 +150,7 @@ function vitalsPanel(source) {
     const previous = [...parent.children].map(node => node._liveKey);
     const list = held(previous, source ? source.procs(g) : g.procs, p => p.pid);
     const rows = list.map(p => [p.pid, `<div class="tp-proc"><code>${esc(p.pid)}</code><span class="trunc">${esc(p.name)}</span>
-      <em>${m.show(m.of(p))}</em><span>${source ? source.stop(p) : p.mine && g.kind !== 'system' ? `<button onclick="DevDockViews.vitals.kill('${p.pid}',false,${js(p.name)},${p.started ?? 'null'})" title="SIGTERM: ask it to stop">Quit</button><button class="danger" onclick="DevDockViews.vitals.kill('${p.pid}',true,${js(p.name)},${p.started ?? 'null'})" title="SIGKILL: stop it now">Force</button>` : ''}</span></div>`]);
+      <em>${m.show(m.of(p))}</em><span>${source ? source.stop(p) : p.mine && g.kind !== 'system' ? `<button onclick="HuntViews.vitals.kill('${p.pid}',false,${js(p.name)},${p.started ?? 'null'})" title="SIGTERM: ask it to stop">Quit</button><button class="danger" onclick="HuntViews.vitals.kill('${p.pid}',true,${js(p.name)},${p.started ?? 'null'})" title="SIGKILL: stop it now">Force</button>` : ''}</span></div>`]);
     if (g.count > list.length) rows.push(['more', `<div class="tp-more">and ${g.count - list.length} more</div>`]);
     Live.reconcile(parent, rows, Live.markup);
   }
@@ -164,7 +164,7 @@ function vitalsPanel(source) {
       if (open === 'disk') return data.diskAvailable ? `Read <b>${rate(t.diskR)}</b> · Write <b>${rate(t.diskW)}</b>${suffix}` : '';
       return `↓ <b>${rate(t.rx)}</b> · ↑ <b>${rate(t.tx)}</b>${suffix}`;
     }
-    const v = DevDock.sourceData.home?.vitals || {}, mc = v.machine || {};
+    const v = Hunt.sourceData.home?.vitals || {}, mc = v.machine || {};
     if (!live()) {
       const t = data?.total || {};
       if (!data?.groups?.length) return '';
@@ -201,8 +201,8 @@ function vitalsPanel(source) {
     if (!data || data.by !== open) return 'Measuring…';
     if (source && open === 'disk' && (live() || data.covered)) return data.diskAvailable ? 'Per-process disk usage is unavailable remotely.' : 'This agent does not report disk I/O.';
     if (live()) return `Nothing is using the ${m.label.toLowerCase()} right now.`;
-    if (!data.on) return 'App usage isn\'t being recorded. <button class="link-btn" onclick="DevDockViews.vitals.settings()">Turn it on in Settings</button>';
-    if (!source && open === 'net' && !data.netCovered) return '<span class="tp-rec"><i></i>Recording per-app traffic now.</span> The first minute shows up here in about 2 minutes, and it keeps recording while this view is open. <button class="link-btn" onclick="DevDockViews.vitals.period(\'live\')">Watch it live</button>';
+    if (!data.on) return 'App usage isn\'t being recorded. <button class="link-btn" onclick="HuntViews.vitals.settings()">Turn it on in Settings</button>';
+    if (!source && open === 'net' && !data.netCovered) return '<span class="tp-rec"><i></i>Recording per-app traffic now.</span> The first minute shows up here in about 2 minutes, and it keeps recording while this view is open. <button class="link-btn" onclick="HuntViews.vitals.period(\'live\')">Watch it live</button>';
     return data.covered ? `Nothing used the ${m.label.toLowerCase()} in this period.` : 'Nothing recorded yet. Hunt records once a minute: check back in a couple of minutes.';
   }
 
@@ -265,7 +265,7 @@ function vitalsPanel(source) {
   // Disk: what fills it (the Storage tab's last scan) above who's reading and writing now
   let spaceAt = 0, spaceKids = null;
   function space() {
-    const st = DevDock.sourceData.storage || {}, d = st.disk, at = st.scan?.at;
+    const st = Hunt.sourceData.storage || {}, d = st.disk, at = st.scan?.at;
     if (at && at !== spaceAt) {
       spaceAt = at;
       const seq = generation;
@@ -275,7 +275,7 @@ function vitalsPanel(source) {
         if (open === 'disk') render();
       });
     }
-    const go = `<button class="hbtn" onclick="devdockCommand('tab-storage')">Open Storage</button>`;
+    const go = `<button class="hbtn" onclick="huntCommand('tab-storage')">Open Storage</button>`;
     if (!d?.total) return '';
     const used = d.total - d.free;
     if (!at || !spaceKids) return `<div class="tp-space"><div class="tp-space-line"><span><b>${gb(d.free)}</b> free of ${gb(d.total)}</span><span class="tp-space-hint">Scan in Storage to see which folders fill it</span>${go}</div></div>`;
@@ -298,7 +298,7 @@ function vitalsPanel(source) {
     expanded.clear();
     panelElement().replaceChildren(); // while still suspended, so it re-adds the listeners
     suspended = false;
-    if (source) { source.mount(el); lastSample = source.stamp(); } else DevDockViews.home.render();
+    if (source) { source.mount(el); lastSample = source.stamp(); } else HuntViews.home.render();
     render();
     poll();
   }
@@ -387,4 +387,4 @@ function vitalsPanel(source) {
     },
   };
 }
-DevDockViews.vitals = vitalsPanel();
+HuntViews.vitals = vitalsPanel();

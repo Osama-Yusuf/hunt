@@ -4,7 +4,7 @@ let settings = {};
 let groupingDepth = 1;
 
 // View state survives refresh, same as the dashboard
-const VIEW_KEY = 'devdock:history-view';
+const VIEW_KEY = 'hunt:history-view';
 let view = {};
 try { view = JSON.parse(localStorage.getItem(VIEW_KEY)) || {}; } catch {}
 let groupBy = view.groupBy === 'project' ? 'project' : 'none';
@@ -309,7 +309,7 @@ document.addEventListener('keydown', (e) => {
   }
 });
 
-window.devdockCommand = (cmd) => {
+window.huntCommand = (cmd) => {
   switch (cmd) {
     case 'find': $('searchInput').focus(); $('searchInput').select(); break;
     case 'back': window.location.href = '/'; break;

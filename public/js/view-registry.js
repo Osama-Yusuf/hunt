@@ -1,12 +1,12 @@
-// Dashboard globals: $, DevDock, DevDockViews, Live, TabPrefs, closeAllMenus,
+// Dashboard globals: $, Hunt, HuntViews, Live, TabPrefs, closeAllMenus,
 // currentSettings, esc, refreshExport, resultInfo, searchInput,
 // tabIcon, tabShown, tableBody, updateClearBtn.
 /**
- * Each view registers under its tab ID in window.DevDockViews.
+ * Each view registers under its tab ID in window.HuntViews.
  * render(fromData) mounts on first use and reconciles subsequent renders with
- * DevDock.sourceData. A source refresh passes true. Returning to a cached tab
- * restores its header and search before rendering, then emits devdock:enter.
- * On departure, devdock:leave fires before the optional leave() hook. Suspend
+ * Hunt.sourceData. A source refresh passes true. Returning to a cached tab
+ * restores its header and search before rendering, then emits hunt:enter.
+ * On departure, hunt:leave fires before the optional leave() hook. Suspend
  * timers and listeners there. The tab normally retains its DOM for the next visit.
  * release() drops view-owned resources before the registry discards a cached
  * section. The next render must be able to rebuild it from the latest snapshot.
@@ -53,11 +53,11 @@ const SEARCH_HINTS = {
   storage: 'Search folders and what can go\u2026',
   jobs: 'Search jobs, programs, schedules\u2026',
 };
-window.DevDockViews = {};
-window.DevDock = { sourceData: {}, tab: 'servers' };
+window.HuntViews = {};
+window.Hunt = { sourceData: {}, tab: 'servers' };
 // One empty screen for every tab: the tab's own icon in soft rings, what goes here, and how to get it there.
 // hints are [label, command] chips that copy on click; act is [label, onclick JS]
-window.emptyHero = ({ tab = DevDock.tab, title, text = '', hints = [], act, tone = 'accent', icon: own }) => {
+window.emptyHero = ({ tab = Hunt.tab, title, text = '', hints = [], act, tone = 'accent', icon: own }) => {
   const icon = own || tabIcon(tab, 26);
   return `<section class="ehero ehero-${tone}">
         <div class="ehero-art" aria-hidden="true"><i></i><i></i><i></i><b>${icon}</b></div>
@@ -78,7 +78,7 @@ const tabState = Object.fromEntries(TABS.map(tab => [tab, {
 const sharedHeader = [$('viewStats'), $('viewTools')];
 const viewElements = document.querySelectorAll('[data-view]');
 function releaseTab(tab, state) {
-  DevDockViews[tab]?.release?.();
+  HuntViews[tab]?.release?.();
   if (tab !== 'servers') state.root.replaceChildren();
   state.header = null;
   state.focus = null;
@@ -94,20 +94,20 @@ let revealTimer;
 // Tabs turned off (Settings, Tabs; onboarding) leave the nav and never render
 let hiddenTabs = [];
 const shownButtons = () => tabButtons.filter(b => !b.hidden);
-DevDock.applyTabs = hidden => {
+Hunt.applyTabs = hidden => {
   hiddenTabs = TabPrefs.clean(hidden);
   currentSettings.hiddenTabs = hiddenTabs;
   for (const b of tabButtons) b.hidden = hiddenTabs.includes(b.dataset.tab);
-  if (hiddenTabs.includes(DevDock.tab)) setTab('home'); // leave it first, then let it go
+  if (hiddenTabs.includes(Hunt.tab)) setTab('home'); // leave it first, then let it go
   // cached views may link into a tab that just went: let them go (never the one on screen),
   // and redraw the one on screen, whose links check tabShown()
-  for (const tab of TABS) if (tab !== 'servers' && tab !== DevDock.tab && tabState[tab].root.childElementCount) releaseTab(tab, tabState[tab]);
-  if (DevDock.tab !== 'servers') renderActiveView(true);
+  for (const tab of TABS) if (tab !== 'servers' && tab !== Hunt.tab && tabState[tab].root.childElementCount) releaseTab(tab, tabState[tab]);
+  if (Hunt.tab !== 'servers') renderActiveView(true);
   positionTabIndicator();
 };
 // links into a tab (Home's "Show in …", vitals menus) only show while that tab does
 window.tabShown = tab => !!TabPrefs.shortcutTab(tab, hiddenTabs);
-DevDock.hiddenTabs = () => hiddenTabs;
+Hunt.hiddenTabs = () => hiddenTabs;
 function setTab(next, active = document.activeElement, keepTabFocus = false) {
   if (!TabPrefs.shortcutTab(next, hiddenTabs)) return;
   const button = tabButtons.find(b => b.dataset.tab === next);
@@ -123,7 +123,7 @@ function setTab(next, active = document.activeElement, keepTabFocus = false) {
       tab.tabIndex = tab === button ? 0 : -1;
     }
   }
-  const previous = DevDock.tab;
+  const previous = Hunt.tab;
   if (previous !== next) {
     const now = Date.now(), state = tabState[previous];
     state.search = searchInput.value;
@@ -132,13 +132,13 @@ function setTab(next, active = document.activeElement, keepTabFocus = false) {
     state.focus = active === searchInput || active?.closest('[data-view]') ? active : null;
     state.caret = active === searchInput ? [active.selectionStart, active.selectionEnd, active.selectionDirection] : null;
     if (state.focus) state.focus.blur();
-    DevDock.tab = next;
+    Hunt.tab = next;
     clearTimeout(catchUpTimer);
     held = false;
     clearInterval(revealTimer);
     state.root.querySelectorAll('tr.row-hit').forEach(row => row.classList.remove('row-hit'));
-    document.dispatchEvent(new CustomEvent('devdock:leave', { detail: previous }));
-    DevDockViews[previous]?.leave?.();
+    document.dispatchEvent(new CustomEvent('hunt:leave', { detail: previous }));
+    HuntViews[previous]?.leave?.();
     state.header = sharedHeader.map(host => Array.from(host.childNodes));
     state.hiddenAt = now;
     if (state.root.getElementsByTagName('*').length > MAX_TAB_ELEMENTS) releaseTab(previous, state);
@@ -152,14 +152,14 @@ function setTab(next, active = document.activeElement, keepTabFocus = false) {
   viewElements.forEach(el => { el.hidden = !el.dataset.view.split(' ').includes(next); });
   searchInput.placeholder = `${SEARCH_HINTS[next]}  \u2318F`;
   closeAllMenus();
-  try { localStorage.setItem('devdock:tab', next); } catch {}
+  try { localStorage.setItem('hunt:tab', next); } catch {}
   resultInfo.textContent = '';
   if (next !== 'servers') renderActiveView();
-  else if (DevDock.portCount?.() !== undefined) DevDockViews.servers.render();
+  else if (Hunt.portCount?.() !== undefined) HuntViews.servers.render();
   else window.refreshExport?.();
   updateClearBtn();
   if (previous !== next) {
-    document.dispatchEvent(new CustomEvent('devdock:enter', { detail: next }));
+    document.dispatchEvent(new CustomEvent('hunt:enter', { detail: next }));
     const state = tabState[next];
     const focused = document.activeElement;
     const tabFocused = tabList.contains(focused);
@@ -180,7 +180,7 @@ function setTab(next, active = document.activeElement, keepTabFocus = false) {
 // A key ending in ':' matches as a prefix (Servers rows are pid:port).
 window.revealRow = (tab, key, name, then) => {
   if (!tabShown(tab)) return;
-  if (DevDock.tab !== tab) { tabState[tab].search = ''; setTab(tab); }
+  if (Hunt.tab !== tab) { tabState[tab].search = ''; setTab(tab); }
   then?.();
   const root = tabState[tab].root;
   const find = () => [...root.querySelectorAll('tr[data-key]')].find(r => r.offsetParent && (r.dataset.key === key || (key.endsWith(':') && r.dataset.key.startsWith(key))));
@@ -189,7 +189,7 @@ window.revealRow = (tab, key, name, then) => {
   root.querySelectorAll('tr.row-hit').forEach(r => r.classList.remove('row-hit'));
   revealTimer = setInterval(() => {
     const row = find();
-    if (!row && !searched && ++n > 6 && name && DevDock.tab === tab) { searched = true; searchInput.value = name; searchInput.dispatchEvent(new Event('input')); }
+    if (!row && !searched && ++n > 6 && name && Hunt.tab === tab) { searched = true; searchInput.value = name; searchInput.dispatchEvent(new Event('input')); }
     if (row) { row.classList.add('row-hit'); if (!scrolled) { scrolled = true; row.scrollIntoView({ block: 'center', behavior: 'smooth' }); } }
     if (++n > 22) { clearInterval(revealTimer); root.querySelectorAll('tr.row-hit').forEach(r => r.classList.remove('row-hit')); }
   }, 150);
@@ -199,7 +199,7 @@ window.revealRow = (tab, key, name, then) => {
 // A hidden window doesn't redraw at all (each redraw leaves memory behind); it catches up on show.
 let pressing = false, held = false, catchUpTimer;
 document.addEventListener('pointerdown', () => { pressing = true; }, true);
-const catchUp = () => { held = false; if (DevDock.tab === 'servers') DevDockViews.servers?.render(); else renderActiveView(true); };
+const catchUp = () => { held = false; if (Hunt.tab === 'servers') HuntViews.servers?.render(); else renderActiveView(true); };
 const release = () => {
   pressing = false;
   if (held) {
@@ -216,7 +216,7 @@ document.addEventListener('pointermove', (e) => { if (pressing && !e.buttons) re
 document.addEventListener('visibilitychange', () => { if (!document.hidden && !pressing && held) catchUp(); });
 function renderActiveView(fromData) {
   if (fromData && (pressing || document.hidden)) { held = true; return; }
-  if (DevDock.tab !== 'servers') DevDockViews[DevDock.tab]?.render(fromData);
+  if (Hunt.tab !== 'servers') HuntViews[Hunt.tab]?.render(fromData);
   window.refreshExport?.();
 }
 // Views report what the search left, same wording as Servers
@@ -249,7 +249,7 @@ tabList.addEventListener('keydown', e => {
 });
 
 function refreshPortsView() {
-  if (document.hidden || pressing) held = true; else DevDockViews.servers?.render();
+  if (document.hidden || pressing) held = true; else HuntViews.servers?.render();
 }
 
 function setInitialTab(savedTab) {
@@ -259,18 +259,18 @@ function setInitialTab(savedTab) {
   const initialTab = ok(params.get('tab')) ? params.get('tab') : ok(savedTab) ? savedTab : ok('servers') ? 'servers' : 'home';
   if (q) {
     tabState[initialTab].search = q;
-    if (initialTab === DevDock.tab) searchInput.value = q;
+    if (initialTab === Hunt.tab) searchInput.value = q;
   }
   setTab(initialTab);
 }
 
 function handleSourceData(m) {
-  DevDock.sourceData[m.id] = m.data;
+  Hunt.sourceData[m.id] = m.data;
   // k8s data belongs to the Containers tab's Kubernetes mode
-  if (m.id === DevDock.tab || m.id === 'k8s' && DevDock.tab === 'containers' && DevDockViews.containers?.k8sMode()) renderActiveView(true);
-  document.dispatchEvent(new CustomEvent('devdock:source', { detail: m.id }));
+  if (m.id === Hunt.tab || m.id === 'k8s' && Hunt.tab === 'containers' && HuntViews.containers?.k8sMode()) renderActiveView(true);
+  document.dispatchEvent(new CustomEvent('hunt:source', { detail: m.id }));
 }
 
 function updateClearBtn() {
-  clearBtn.style.display = (searchInput.value || (DevDock.tab === 'servers' && runtimeFilter.value !== 'all')) ? '' : 'none';
+  clearBtn.style.display = (searchInput.value || (Hunt.tab === 'servers' && runtimeFilter.value !== 'all')) ? '' : 'none';
 }

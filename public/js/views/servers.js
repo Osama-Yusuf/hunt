@@ -1,4 +1,4 @@
-// Dashboard globals: $, DevDock, DevDockPatterns, Live, agentNames, checkNotifications,
+// Dashboard globals: $, Hunt, HuntPatterns, Live, agentNames, checkNotifications,
 // chipsHTML, collapsedGroups, contextLine, countEl, cpuClass, currentSettings, editorName,
 // emptyHero, emptyMatch, emptyStateEl, esc, formatMem, groupBy, groupingDepth, isAnyMenuOpen,
 // killPids, lastInfo, notifiedPorts, notify, notifyReady, pathChip, processCell,
@@ -10,13 +10,13 @@ let allPorts = [], portsLoaded = false;
 const GROUP_MODES = ['none', 'project', 'session'];
 
 (function () {
-  DevDock.portCount = () => portsLoaded ? allPorts.length : undefined;
+  Hunt.portCount = () => portsLoaded ? allPorts.length : undefined;
   let healthMap = {};
 
   // ── Filter & sort ────────────────────────────────────────────────
   const NUMERIC_COLUMNS = new Set(['port', 'pid', 'cpu', 'memMB', 'startedAt']);
 
-  // Pattern chips (DevDockPatterns in js/selection.js): one folder's servers, one agent's,
+  // Pattern chips (HuntPatterns in js/selection.js): one folder's servers, one agent's,
   // orphans, idle ones, everything in one tmux session
   const SERVER_PATTERNS = [
     p => hasProject(p) && { id: `dir:${p.scriptPath}`, label: p.scriptPath.replace(/\/$/, '').split('/').pop(), title: `Servers from ${tildify(p.scriptPath)}` },
@@ -27,8 +27,8 @@ const GROUP_MODES = ['none', 'project', 'session'];
   ];
   let patternSig = '';
   function renderServerPatterns() {
-    const found = DevDockPatterns.find('servers', allPorts, rowKey, SERVER_PATTERNS);
-    const html = DevDockPatterns.html('servers', found);
+    const found = HuntPatterns.find('servers', allPorts, rowKey, SERVER_PATTERNS);
+    const html = HuntPatterns.html('servers', found);
     if (html === patternSig) return;
     patternSig = html;
     $('serverPatterns').querySelector('.patterns').innerHTML = html;
@@ -52,7 +52,7 @@ const GROUP_MODES = ['none', 'project', 'session'];
       const matchesRuntime = rtFilter === 'all' || p.runtime === rtFilter;
       return matchesSearch && matchesRuntime;
     });
-    filtered = DevDockPatterns.filter('servers', filtered, rowKey);
+    filtered = HuntPatterns.filter('servers', filtered, rowKey);
 
     // Favorites first, then sort
     filtered.sort((a, b) => {
@@ -297,7 +297,7 @@ const GROUP_MODES = ['none', 'project', 'session'];
   let portLayout = '';
 
   function renderTable() {
-    if (DevDock.tab !== 'servers' || !portsLoaded) return;
+    if (Hunt.tab !== 'servers' || !portsLoaded) return;
     Live.text(countEl, allPorts.length);
     updateTransient();
     updateFilters();
@@ -308,7 +308,7 @@ const GROUP_MODES = ['none', 'project', 'session'];
     renderServerPatterns();
     const filtered = getFilteredAndSortedPorts();
 
-    const filtering = searchInput.value || runtimeFilter.value !== 'all' || DevDockPatterns.on('servers');
+    const filtering = searchInput.value || runtimeFilter.value !== 'all' || HuntPatterns.on('servers');
     const killBtn = $('killFilteredBtn');
     killBtn.style.display = filtering && filtered.length ? '' : 'none';
     Live.text(killBtn, `\u2715 Kill ${filtered.length} matching`);
@@ -408,7 +408,7 @@ const GROUP_MODES = ['none', 'project', 'session'];
 
   // ── Load ports ───────────────────────────────────────────────────
   function handlePortsData(data, fromWS) {
-    if (DevDock.tab === 'servers' && isAnyMenuOpen()) return;
+    if (Hunt.tab === 'servers' && isAnyMenuOpen()) return;
 
     allPorts = data.ports || [];
     portsLoaded = true;
@@ -420,7 +420,7 @@ const GROUP_MODES = ['none', 'project', 'session'];
     // Only check notifications on WebSocket updates (not initial HTTP load)
     if (fromWS) checkNotifications();
 
-    if (DevDock.tab === 'servers') refreshPortsView();
+    if (Hunt.tab === 'servers') refreshPortsView();
   }
 
   async function loadPorts(force) {
@@ -449,7 +449,7 @@ const GROUP_MODES = ['none', 'project', 'session'];
     if (render) renderTable();
   }
   // Selection (js/selection.js) asks each tab what a row is and what it can do to many
-  DevDockViews.servers = {
+  HuntViews.servers = {
     render: renderTable,
     release() {
       if (portsLoaded) tableBody.replaceChildren();

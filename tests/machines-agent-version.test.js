@@ -20,11 +20,11 @@ function openMachineSettings(machine, latestAgentVersion, globals = {}) {
   const source = { machines: [machine], latestAgentVersion };
   const read = f => readFileSync(require.resolve(f), 'utf8');
   runDashboardScript(read('../public/js/live.js') + '\nthis.Live = Live;\n' + read('../public/js/views/machines.js'), {
-    DevDock: { tab: 'machines', sourceData: { machines: source } },
-    DevDockViews: views,
+    Hunt: { tab: 'machines', sourceData: { machines: source } },
+    HuntViews: views,
     document: { getElementById: id => elements[id], querySelector: () => null, addEventListener() {} },
     window: { addEventListener() {}, scrollTo() {} },
-    localStorage: { getItem: key => key === 'devdock:machine-tab' ? 'settings' : null },
+    localStorage: { getItem: key => key === 'hunt:machine-tab' ? 'settings' : null },
     esc: String,
     timeAgo: String,
     setViewResult() {},

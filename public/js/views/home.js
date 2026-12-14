@@ -32,16 +32,16 @@
 
   // Snoozed card ids -> until (ms). Per viewer, so localStorage.
   let snoozed = {};
-  try { snoozed = JSON.parse(localStorage.getItem('devdock:home-snooze') || '{}'); } catch {}
+  try { snoozed = JSON.parse(localStorage.getItem('hunt:home-snooze') || '{}'); } catch {}
   const isSnoozed = it => snoozed[it.id] > Date.now();
   function snooze(id, ms) {
     snoozed[id] = Date.now() + ms;
     for (const [k, t] of Object.entries(snoozed)) if (t < Date.now()) delete snoozed[k];
-    try { localStorage.setItem('devdock:home-snooze', JSON.stringify(snoozed)); } catch {}
+    try { localStorage.setItem('hunt:home-snooze', JSON.stringify(snoozed)); } catch {}
     render(); badge();
   }
 
-  const data = () => DevDock.sourceData.home;
+  const data = () => Hunt.sourceData.home;
   const visibleItems = () => (data()?.items || []).filter(it => !isSnoozed(it));
   const dur = ms => { const m = Math.max(0, Math.round(ms / 60000)); return m < 1 ? 'now' : m < 60 ? `${m}m` : m < 1440 ? `${Math.floor(m / 60)}h` : `${Math.floor(m / 1440)}d`; };
   const cores = pct => `${(pct / 100).toFixed(1)} cores`;
@@ -55,15 +55,15 @@
     s.branch && `<span class="branch trunc">⎇ ${esc(s.branch)}</span>`,
   ].filter(Boolean).join('');
   const btn = (label, onclick, icon = '', cls = '') => `<button class="hbtn ${cls}" onclick="${onclick}">${icon}${label}</button>`;
-  const snoozeBtn = (it, ms = 3600000, label = 'Snooze 1h') => `<button class="hbtn ghost" title="Hide this for ${label === 'Dismiss' ? 'good' : 'an hour'}" onclick="DevDockViews.home.snooze('${esc(it.id)}', ${ms})">${label === 'Dismiss' ? '' : ICON.snooze}${label}</button>`;
-  const jumpBtn = s => DevDockViews.coding?.canJump(s.pid) ? btn('Jump to it', `DevDockViews.coding.jump('${s.pid}')`, ICON.jump, 'primary') : '';
+  const snoozeBtn = (it, ms = 3600000, label = 'Snooze 1h') => `<button class="hbtn ghost" title="Hide this for ${label === 'Dismiss' ? 'good' : 'an hour'}" onclick="HuntViews.home.snooze('${esc(it.id)}', ${ms})">${label === 'Dismiss' ? '' : ICON.snooze}${label}</button>`;
+  const jumpBtn = s => HuntViews.coding?.canJump(s.pid) ? btn('Jump to it', `HuntViews.coding.jump('${s.pid}')`, ICON.jump, 'primary') : '';
   // an agent's way to its row: a quiet link under Jump, not a second button
-  const agentLink = s => `${DevDockViews.coding?.canOpenHere(s.pid) ? `<button class="link-btn hgo" onclick="DevDockViews.coding.openHere('${s.pid}')">Open here</button>` : ''}${!tabShown('coding') ? '' : `<button class="link-btn hgo" data-key="g:${s.pid}" data-name="${esc(s.name || '')}" onclick="revealRow('coding', this.dataset.key, this.dataset.name)">Go to agents</button>`}`;
+  const agentLink = s => `${HuntViews.coding?.canOpenHere(s.pid) ? `<button class="link-btn hgo" onclick="HuntViews.coding.openHere('${s.pid}')">Open here</button>` : ''}${!tabShown('coding') ? '' : `<button class="link-btn hgo" data-key="g:${s.pid}" data-name="${esc(s.name || '')}" onclick="revealRow('coding', this.dataset.key, this.dataset.name)">Go to agents</button>`}`;
   // where the alert comes from, and a way there with the row lit up
   const SRC = { server: ['servers', 'Ports', s => `${s.pid}:`], agent: ['coding', 'Coding agents', s => `g:${s.pid}`], container: ['containers', 'Containers', s => `c:${s.id}`] };
   const showBtn = s => { const src = SRC[s?.kind]; return src && tabShown(src[0]) ? `<button class="hbtn" data-tab="${src[0]}" data-key="${esc(src[2](s))}" data-name="${esc(s.name || '')}"
     onclick="revealRow(this.dataset.tab, this.dataset.key, this.dataset.name)">${ICON.jump}Show in ${src[1]}</button>` : ''; };
-  const stopBtn = (subjects, label = 'Stop', cls = 'danger') => btn(label, `DevDockViews.home.stop('${subjects.map(s => `${s.kind[0]}${s.pid}${s.startedAt == null ? '' : `:${s.startedAt}`}`).join(',')}')`, ICON.stop, cls);
+  const stopBtn = (subjects, label = 'Stop', cls = 'danger') => btn(label, `HuntViews.home.stop('${subjects.map(s => `${s.kind[0]}${s.pid}${s.startedAt == null ? '' : `:${s.startedAt}`}`).join(',')}')`, ICON.stop, cls);
 
   function card(it) {
     const s = it.subject;
@@ -95,7 +95,7 @@
             ${kicker('Crash loop')}
             <div class="hcard-title"><b>${esc(s.name)}</b> keeps crashing and restarting</div>
             <div class="hcard-meta"><span class="trunc">${esc(s.pod ? `pod ${s.pod} · ${s.namespace}` : s.image)}</span><span class="trunc">${esc(s.status)}</span></div>
-            <div class="hcard-actions">${showBtn(s)}${s.pod ? '' : btn('Stop', `DevDockViews.home.stopContainer('${s.id}', '${esc(s.name)}')`, ICON.stop, 'danger')}${snoozeBtn(it)}</div>
+            <div class="hcard-actions">${showBtn(s)}${s.pod ? '' : btn('Stop', `HuntViews.home.stopContainer('${s.id}', '${esc(s.name)}')`, ICON.stop, 'danger')}${snoozeBtn(it)}</div>
           </div>
           <div class="hcard-viz"><div class="hval"><span></span><small> restarts</small></div>
             <div class="hdots"></div></div>
@@ -116,7 +116,7 @@
             ${kicker('Plan limit', '<em></em>')}
             <div class="hcard-title">${agentHTML(it.tool, it.tool)}<b>${esc(it.tool)}</b> has <span class="hnumber"></span>% of its ${esc(it.label.toLowerCase())} limit left</div>
             <div class="hcard-meta">${it.plan ? `<span>${esc(it.plan)} plan</span>` : ''}${it.resetsAt ? `<span>resets ${esc(new Date(it.resetsAt).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' }))}</span>` : ''}</div>
-            <div class="hcard-actions">${tabShown('coding') ? '<button class="link-btn hgo" onclick="setTab(\'coding\')">See all limits</button>' : ''}<button class="hbtn ghost" title="Hide this for good" data-id="${esc(it.id)}" onclick="DevDockViews.home.dismissLimit(this.dataset.id)">Dismiss</button></div>
+            <div class="hcard-actions">${tabShown('coding') ? '<button class="link-btn hgo" onclick="setTab(\'coding\')">See all limits</button>' : ''}<button class="hbtn ghost" title="Hide this for good" data-id="${esc(it.id)}" onclick="HuntViews.home.dismissLimit(this.dataset.id)">Dismiss</button></div>
           </div>
           <div class="hcard-viz"><div class="hval"><span></span><small>% left</small></div><div class="hmeter"><i></i></div><div class="hcap"></div></div>
         </article>`;
@@ -134,11 +134,11 @@
           </div>
           <div class="hdone-actions">
             <span class="hdone-quiet">
-              ${DevDockViews.coding?.canOpenHere(s.pid) ? ibtn('Open here', `DevDockViews.coding.openHere('${s.pid}')`, ICON.term) : ''}
+              ${HuntViews.coding?.canOpenHere(s.pid) ? ibtn('Open here', `HuntViews.coding.openHere('${s.pid}')`, ICON.term) : ''}
               ${!tabShown('coding') ? '' : ibtn('Go to agents', `revealRow('coding', this.dataset.key, this.dataset.name)`, ICON.list, `data-key="g:${s.pid}" data-name="${esc(s.name || '')}"`)}
-              ${ibtn('Dismiss', `DevDockViews.home.snooze('${esc(it.id)}', ${7 * 86400000})`, ICON.x)}
+              ${ibtn('Dismiss', `HuntViews.home.snooze('${esc(it.id)}', ${7 * 86400000})`, ICON.x)}
             </span>
-            ${DevDockViews.coding?.canJump(s.pid) ? `<button class="hjump" onclick="DevDockViews.coding.jump('${s.pid}')">Jump to it${ICON.jump}</button>` : ''}
+            ${HuntViews.coding?.canJump(s.pid) ? `<button class="hjump" onclick="HuntViews.coding.jump('${s.pid}')">Jump to it${ICON.jump}</button>` : ''}
           </div>
         </div>`;
       }
@@ -189,7 +189,7 @@
     // Subject identity and actions determine the card structure. Samples update its fields below.
     const shape = JSON.stringify([type, subject, subjects?.map(({ memMB, idleSince, ...identity }) => identity),
       it.name, it.cwd, it.tool, it.plan, it.label, it.resetsAt, type === 'finished' && since,
-      agent && DevDockViews.coding?.canJump(subject.pid), agent && DevDockViews.coding?.canOpenHere(subject.pid)]);
+      agent && HuntViews.coding?.canJump(subject.pid), agent && HuntViews.coding?.canOpenHere(subject.pid)]);
     if (!node || node._shape !== shape) {
       node = Live.markup(node, card(it));
       node._shape = shape;
@@ -253,11 +253,11 @@
       ${metric('net', 'Network', "Click for who's using it")}</div></section><div id="hpanelSlot"></div>
       ${SECTIONS.map(([sev, title, hint]) => `<section class="hsec sev-${sev}" hidden><header><h3>${title}</h3><span>${hint}</span></header>
         <div class="${sev === 'done' ? 'hrows' : 'hgrid'}"></div></section>`).join('')}
-      <div class="hfoot" hidden><span></span> snoozed · <button class="link-btn" onclick="DevDockViews.home.unsnooze()">show them</button></div></div>`;
+      <div class="hfoot" hidden><span></span> snoozed · <button class="link-btn" onclick="HuntViews.home.unsnooze()">show them</button></div></div>`;
     const tiles = view.querySelector('.hvitals');
     tiles.onclick = e => {
       const tile = e.target.closest('[data-metric]');
-      if (tile) DevDockViews.vitals.tile(tile.dataset.metric);
+      if (tile) HuntViews.vitals.tile(tile.dataset.metric);
     };
     tiles.onkeydown = e => {
       if (e.target.dataset.metric && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); e.target.click(); }
@@ -331,7 +331,7 @@
   }
 
   function render() {
-    if (DevDock.tab !== 'home') return;
+    if (Hunt.tab !== 'home') return;
     const d = data();
     if (!d) { view.html = '<div class="empty-view">Taking a first look…</div>'; return; }
     const q = searchInput.value.trim().toLowerCase();
@@ -352,7 +352,7 @@
     const foot = view.querySelector('.hfoot');
     Live.hidden(foot, !snoozedCount);
     Live.text(foot.firstElementChild, snoozedCount);
-    DevDockViews.vitals?.mount();
+    HuntViews.vitals?.mount();
   }
 
   // The Home tab's dot: red for critical, amber for waiting, nothing otherwise
@@ -367,7 +367,7 @@
   // One notification per plan window running low (the item id carries the window's reset time)
   let told = {};
   let toldDirty = false;
-  try { told = JSON.parse(localStorage.getItem('devdock:limit-told') || '{}'); } catch {}
+  try { told = JSON.parse(localStorage.getItem('hunt:limit-told') || '{}'); } catch {}
   function tellLimits() {
     if (!currentSettings?.notifications) return;
     for (const it of data()?.items || []) {
@@ -378,10 +378,10 @@
     }
     for (const k in told) if (told[k] < Date.now()) { delete told[k]; toldDirty = true; }
     if (toldDirty) {
-      try { localStorage.setItem('devdock:limit-told', JSON.stringify(told)); toldDirty = false; } catch {}
+      try { localStorage.setItem('hunt:limit-told', JSON.stringify(told)); toldDirty = false; } catch {}
     }
   }
-  document.addEventListener('devdock:source', e => { if (e.detail === 'home') { badge(); tellLimits(); } });
+  document.addEventListener('hunt:source', e => { if (e.detail === 'home') { badge(); tellLimits(); } });
 
   async function stop(refs) {
     closeAllMenus();
@@ -398,15 +398,15 @@
     showToast(ok === list.length ? `Stopped ${what}` : `Stopped ${ok} of ${list.length}`, ok === list.length ? undefined : 'warn');
   }
 
-  DevDockViews.home = {
+  HuntViews.home = {
     render, snooze, stop,
     dismissLimit(id) {
       const it = data()?.items.find(item => item.id === id);
       if (it) snooze(id, Math.max(3600000, (it.resetsAt || 0) - Date.now()));
     },
-    leave() { DevDockViews.vitals?.suspend(); },
-    release() { DevDockViews.vitals?.release(); },
-    unsnooze() { snoozed = {}; try { localStorage.removeItem('devdock:home-snooze'); } catch {} render(); badge(); },
+    leave() { HuntViews.vitals?.suspend(); },
+    release() { HuntViews.vitals?.release(); },
+    unsnooze() { snoozed = {}; try { localStorage.removeItem('hunt:home-snooze'); } catch {} render(); badge(); },
     async stopContainer(id, name) {
       if (!await confirmDialog(`Stop container ${name}?`, 'It stays on disk; start it again from Containers.', 'Stop')) return;
       if (await sourceAction('containers', 'stop', { id })) showToast(`Stopped ${name}`);
