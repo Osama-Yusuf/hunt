@@ -6,6 +6,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"os/exec"
@@ -19,17 +20,32 @@ import (
 
 func doctor(fix bool) int {
 	p := paths()
+	managed := false
+	root := -1 // an unprivileged trial owns its config
+	if agentEnv("AGENT_HOME") == "" {
+		var err error
+		managed, err = managedInstall(p)
+		if err != nil {
+			fmt.Println("Cannot identify installed service:", err)
+			return 1
+		}
+		root = 0
+	}
+	return diagnose(p, fix, managed, root, os.Stdout)
+}
+
+func diagnose(p Paths, fix, managed bool, root int, out io.Writer) int {
 	bad := 0
-	ok := func(msg string) { fmt.Println("  ✓", msg) }
-	warn := func(msg string) { fmt.Println("  !", msg) }
+	ok := func(msg string) { fmt.Fprintln(out, "  ✓", msg) }
+	warn := func(msg string) { fmt.Fprintln(out, "  !", msg) }
 	fail := func(msg, hint string) {
 		bad++
-		fmt.Println("  ✗", msg)
+		fmt.Fprintln(out, "  ✗", msg)
 		if hint != "" {
-			fmt.Println("     →", hint)
+			fmt.Fprintln(out, "     →", hint)
 		}
 	}
-	fmt.Printf("hunt-agent %s doctor\n", version)
+	fmt.Fprintf(out, "hunt-agent %s doctor\n", version)
 
 	cfg, err := loadConfig(p.Config)
 	if err != nil {
@@ -37,8 +53,8 @@ func doctor(fix bool) int {
 		return 1
 	}
 	ok("config readable")
-	var u svcUser
-	if agentEnv("AGENT_HOME") == "" {
+	u := svcUser{uid: -1, gid: -1} // an external supervisor chooses the state owner
+	if managed {
 		u, err = installedUser(p, cfg.Scope)
 		var missing user.UnknownUserError
 		if errors.As(err, &missing) && fix && !isDarwin() && p.serviceName() != oldAgent {
@@ -80,15 +96,8 @@ func doctor(fix bool) int {
 		}
 		fail(fmt.Sprintf("%s is %o, owner %d", what, st.Mode().Perm(), sys.Uid), "run `"+p.commandHint("doctor --fix")+"`")
 	}
-	root := 0
-	if agentEnv("AGENT_HOME") != "" {
-		root = -1 // trial setup in a folder: ownership isn't ours to judge
-	}
 	checkMode(p.Config, 0o640, root, u.gid, "config")
 	agentUID := u.uid
-	if root < 0 {
-		agentUID = -1
-	}
 	if fix && agentUID >= 0 {
 		chownR(p.State, agentUID, u.gid) // everything in it belongs to the agent
 	}
@@ -109,8 +118,11 @@ func doctor(fix bool) int {
 		warn("accepts connections from any network; `private` is safer unless you need it")
 	}
 
-	init := initSystem()
-	if init != "none" && agentEnv("AGENT_HOME") == "" {
+	init := "none"
+	if managed {
+		init = initSystem()
+	}
+	if init != "none" {
 		if serviceRunning(p) {
 			ok("service running (" + init + ")")
 		} else if fix {
@@ -159,7 +171,7 @@ func doctor(fix bool) int {
 		}
 	}
 
-	if rss := agentRSS(p); rss > 0 {
+	if rss := agentRSS(p, init); rss > 0 {
 		msg := fmt.Sprintf("memory in use: %.1f MB", float64(rss)/1048576)
 		if rss > 48<<20 {
 			warn(msg + " (more than expected)")
@@ -167,18 +179,17 @@ func doctor(fix bool) int {
 			ok(msg)
 		}
 	}
-
 	if bad == 0 {
-		fmt.Println("\nAll good.")
+		fmt.Fprintln(out, "\nAll good.")
 		return 0
 	}
-	fmt.Printf("\n%d problem(s).\n", bad)
+	fmt.Fprintf(out, "\n%d problem(s).\n", bad)
 	return 1
 }
 
 // agentRSS is the running service's resident memory, when we can find it
-func agentRSS(p Paths) int64 {
-	switch initSystem() {
+func agentRSS(p Paths, manager string) int64 {
+	switch manager {
 	case "systemd":
 		out, _ := exec.Command("systemctl", "show", "-p", "MainPID", "--value", p.serviceName()).Output()
 		pid := strings.TrimSpace(string(out))

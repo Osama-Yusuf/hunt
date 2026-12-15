@@ -685,3 +685,31 @@ func TestPruneReplies(t *testing.T) {
 		}
 	}
 }
+
+func TestDoctorChecksExternallySupervisedAgent(t *testing.T) {
+	root := t.TempDir()
+	p := Paths{filepath.Join(root, "config.json"), filepath.Join(root, "state"), filepath.Join(root, "hunt-agent")}
+	// Port zero has no listener: a supervised agent should reach that diagnostic.
+	if err := writeJSON(p.Config, &Config{MasterFP: strings.Repeat("a", 64), Listen: ":0", ServiceMode: "unmanaged"}, 0640); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(p.State, 0700); err != nil {
+		t.Fatal(err)
+	}
+	key := filepath.Join(p.State, "key.pem")
+	fixtureFile(t, key, "private", 0600)
+	if err := savePairing(p.State, &Pairing{Paired: true}); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HUNT_AGENT_HOME", "")
+	t.Setenv("PATH", root)
+	var report strings.Builder
+	if code := diagnose(p, true, false, os.Geteuid(), &report); code != 1 {
+		t.Fatalf("expected one listener failure: %s", report.String())
+	}
+	for _, expected := range []string{"private key permissions", "paired with Hunt", "nothing listening on port 0", "1 problem(s)"} {
+		if !strings.Contains(report.String(), expected) {
+			t.Fatalf("missing %q: %s", expected, report.String())
+		}
+	}
+}
