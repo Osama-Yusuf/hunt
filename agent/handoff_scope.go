@@ -155,8 +155,9 @@ func (h *handoff) replaceInstalled(file handoffStep) error {
 		return nil
 	}
 	st := info.Sys().(*syscall.Stat_t)
-	file.Mode, file.UID, file.GID = info.Mode().Perm(), int(st.Uid), int(st.Gid)
+	file.Mode, file.UID, file.GID = info.Mode()&accessMode, int(st.Uid), int(st.Gid)
 	park := parkStep(file.Path, st)
+	file.Source = park.Stage
 	h.Prepare = append(h.Prepare, handoffStep{Kind: "check", Source: file.Path, Digest: digest}, park, file)
 	park.Kind = "purge"
 	h.Retire = append(h.Retire, park)

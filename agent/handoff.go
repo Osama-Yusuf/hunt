@@ -212,13 +212,18 @@ func (s handoffStep) publish() error {
 			return err
 		}
 		src = io.NewSectionReader(s.image, 0, info.Size())
-	} else if s.Source != "" && s.Body == nil {
+	}
+	var original *os.File
+	if s.Source != "" {
 		f, _, err := plainFile(s.Source)
 		if err != nil {
 			return err
 		}
 		defer f.Close()
-		src = f
+		original = f
+		if s.Body == nil && s.image == nil {
+			src = f
+		}
 	}
 	f, err := os.OpenFile(s.Stage, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0600)
 	if err != nil {
@@ -241,6 +246,11 @@ func (s handoffStep) publish() error {
 	}
 	if err := f.Chmod(s.Mode); err != nil {
 		return err
+	}
+	if original != nil {
+		if err := transferAccess(original, f, true); err != nil {
+			return err
+		}
 	}
 	if err := f.Sync(); err != nil {
 		return err
@@ -273,7 +283,13 @@ func runStep(s handoffStep, undo bool) error {
 		if err := os.Chown(s.Path, s.UID, s.GID); err != nil {
 			return err
 		}
-		return os.Chmod(s.Path, s.Mode)
+		if err := os.Chmod(s.Path, s.Mode); err != nil {
+			return err
+		}
+		if s.Source != "" {
+			return checkAccessPaths(s.Source, s.Path, true)
+		}
+		return nil
 	case "file":
 		if undo {
 			return s.discardCopy()
@@ -305,6 +321,11 @@ func runStep(s handoffStep, undo bool) error {
 			return fmt.Errorf("%s changed during handoff", s.Source)
 		}
 		return nil
+	case "check-access":
+		if undo {
+			return nil
+		}
+		return checkAccessPaths(s.Source, s.Path, false)
 	case "inventory":
 		if undo {
 			return nil
@@ -488,6 +509,11 @@ func (h *handoff) quarantineOriginals(next Paths) error {
 		}
 		h.Prepare = append(h.Prepare, handoffStep{Kind: "inventory", Path: dir, Args: names})
 	}
+	for _, s := range h.Prepare {
+		if (s.Kind == "file" || s.Kind == "dir") && s.Source != "" {
+			h.Prepare = append(h.Prepare, handoffStep{Kind: "check-access", Source: s.Source, Path: s.Path})
+		}
+	}
 	for _, src := range originals {
 		if dirs[filepath.Dir(src)] {
 			continue
@@ -595,7 +621,7 @@ func (h *handoff) file(src, dst string, body []byte, uid, gid int, retire bool) 
 	if err != nil {
 		return err
 	}
-	h.Prepare = append(h.Prepare, handoffStep{Kind: "file", Source: src, Path: dst, Digest: digest, Mode: info.Mode().Perm(), Body: body, UID: uid, GID: gid})
+	h.Prepare = append(h.Prepare, handoffStep{Kind: "file", Source: src, Path: dst, Digest: digest, Mode: info.Mode() & accessMode, Body: body, UID: uid, GID: gid})
 	if retire {
 		h.Retire = append(h.Retire, handoffStep{Kind: "remove", Path: src, Digest: digest})
 	}
@@ -613,7 +639,7 @@ func (h *handoff) directory(src, dst string, uid, gid int) error {
 	if !info.IsDir() {
 		return fmt.Errorf("unexpected directory %s", src)
 	}
-	h.Prepare = append(h.Prepare, handoffStep{Kind: "dir", Path: dst, Mode: info.Mode().Perm(), UID: uid, GID: gid})
+	h.Prepare = append(h.Prepare, handoffStep{Kind: "dir", Source: src, Path: dst, Mode: info.Mode() & accessMode, UID: uid, GID: gid})
 	return nil
 }
 
@@ -733,6 +759,9 @@ func planHandoff(manager string, old, next Paths, requested *Config, pairing *Pa
 	if requested != nil {
 		fmt.Printf("Pair the replacement in Hunt on %s. Agent key: %s\n", requested.Listen, keyCode(fingerprint(cert.Certificate[0])))
 	}
+	// The upgrade supplies new executable bytes. Verify that retiring the
+	// previous binary also preserves its access controls.
+	h.Prepare = append(h.Prepare, handoffStep{Kind: "check-access", Source: old.Bin, Path: next.Bin})
 	return h, h.quarantineOriginals(next)
 }
 
