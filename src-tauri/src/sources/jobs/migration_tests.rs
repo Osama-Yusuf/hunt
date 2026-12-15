@@ -226,8 +226,9 @@ fn migration_keeps_live_writes_through_deferred_log_handoff() {
     let mut dict = plist::Dictionary::new();
     dict.insert("Label".into(), "dev.devdock.sync".into());
     dict.insert("RunAtLoad".into(), true.into());
+    dict.insert("WorkingDirectory".into(), old.to_str().unwrap().into());
     for field in ["StandardOutPath", "StandardErrorPath"] {
-        dict.insert(field.into(), old.join("combined").to_str().unwrap().into());
+        dict.insert(field.into(), "combined".into());
     }
     plist::to_file_xml(dir.join("dev.devdock.sync.plist"), &dict).unwrap();
     jobs.migrate(&data);
@@ -242,7 +243,8 @@ fn migration_keeps_live_writes_through_deferred_log_handoff() {
     jobs.migrate(&data);
     log.write_all(b"after").unwrap();
     assert_eq!(fs::read(new.join("combined")).unwrap(), b"before during after");
-    assert!(!old.exists() && data.join(".hunt-jobs-migrated").is_file());
+    assert!(old.is_dir() && !old.join("combined").exists(), "the job still uses its working directory");
+    assert!(data.join(".hunt-jobs-migrated").is_file());
     assert!(!calls.lock().unwrap().iter().any(|c| c.contains(" bootstrap ") || c.contains(" kickstart ")));
     fs::remove_dir_all(data.parent().unwrap()).unwrap();
 }

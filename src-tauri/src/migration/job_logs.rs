@@ -12,6 +12,11 @@ pub(crate) struct JobLogs {
     files: Vec<PathBuf>,
 }
 
+// launchd resolves relative paths from the job's working directory.
+fn working_directory(dict: &plist::Dictionary) -> &Path {
+    Path::new(dict.get("WorkingDirectory").and_then(plist::Value::as_string).unwrap_or("/"))
+}
+
 impl JobLogs {
     pub(crate) fn rewrite(home: &Path, dict: &mut plist::Dictionary) -> Self {
         let old = home.join("Library/Logs/DevDock");
@@ -21,7 +26,8 @@ impl JobLogs {
             let Some(path) = dict.get(field).and_then(plist::Value::as_string) else {
                 continue;
             };
-            let Ok(rel) = Path::new(path).strip_prefix(&old) else {
+            let resolved = working_directory(dict).join(path);
+            let Ok(rel) = resolved.strip_prefix(&old) else {
                 continue;
             };
             if rel.as_os_str().is_empty()
@@ -119,7 +125,7 @@ impl JobLogs {
                 let plist = plist::Value::from_file(&path)
                     .map_err(|e| io::Error::other(format!("Could not check log references in {}: {e}", path.display())))?;
                 if let Some(dict) = plist.as_dictionary() {
-                    let cwd = Path::new(dict.get("WorkingDirectory").and_then(plist::Value::as_string).unwrap_or("/"));
+                    let cwd = working_directory(dict);
                     paths.push(cwd.canonicalize().unwrap_or_else(|_| cwd.to_owned()));
                     for field in ["StandardOutPath", "StandardErrorPath"] {
                         if let Some(value) = dict.get(field).and_then(plist::Value::as_string) {
