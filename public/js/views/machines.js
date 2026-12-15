@@ -214,8 +214,8 @@
       <p class="msub">An agent answered with the pairing code. The install on ${esc(m.host)} printed its key as it finished: pair only if it's this one.</p>
       <div class="mkey big">${esc(m.keyCode)}</div>
       <p class="msub">If it differs, something else on the network or on that machine answered first. Hunt forgets it, and you can start over.</p>
-      <div class="modal-footer"><button class="hbtn danger" onclick="HuntViews.machines.confirm('${m.id}', false)">It doesn't match</button>
-        <button class="btn-primary" onclick="HuntViews.machines.confirm('${m.id}', true)">${ICON.check}It matches</button></div>`);
+      <div class="modal-footer"><button class="hbtn danger" onclick="HuntViews.machines.confirm('${m.id}', false, '${esc(m.keyCode)}')">It doesn't match</button>
+        <button class="btn-primary" onclick="HuntViews.machines.confirm('${m.id}', true, '${esc(m.keyCode)}')">${ICON.check}It matches</button></div>`);
     if (m && m.status !== 'pending') { // paired while the sheet was open
       return sheet('maddSheet', `<div class="mdone">${avatar(m, 64)}<div class="mdone-check">${ICON.check}</div>
         <h2>${esc(m.name)} is paired</h2><p>Only this Mac can talk to it, over an encrypted link, and it shares only what you picked.</p>
@@ -1140,9 +1140,11 @@
       renderAdd();
       this.previewTarget(r.id);
     },
-    async confirm(id, matches) {
-      if (!await sourceAction('machines', 'confirm', { id, matches })) return;
+    async confirm(id, matches, keyCode) {
+      const result = await sourceAction('machines', 'confirm', { id, matches, keyCode });
+      if (!result) return;
       if (!matches) { close(); showToast('Forgot it. Add the machine again to start over.'); }
+      else if (result.provisional) { close(); showToast('Key confirmed. Waiting for the agent.'); }
       else { const m = byId(id); if (m) m.status = 'online'; renderAdd(); }
       render();
     },

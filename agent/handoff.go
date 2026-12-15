@@ -24,9 +24,10 @@ import (
 // the replacement, recovery undoes the attempted prefix in reverse order.
 // After commit, only idempotent retirement actions remain.
 type handoffStep struct {
-	MasterFP, AgentFP                 string `json:",omitempty"`
-	ServiceScope                      *Scope `json:",omitempty"`
-	Published                         bool   // durable before the candidate can consume a staged pairing token
+	PairExpires                       time.Time `json:",omitzero"`
+	MasterFP, AgentFP                 string    `json:",omitempty"`
+	ServiceScope                      *Scope    `json:",omitempty"`
+	Published                         bool      // durable before the candidate can consume a staged pairing token
 	Device, Inode                     uint64
 	image                             *os.File // held across rollback if this command runs from the staged binary
 	Kind, Path, Source, Digest, Stage string
@@ -381,7 +382,13 @@ func runStep(s handoffStep, undo bool) error {
 		if undo {
 			return nil
 		}
-		for end := time.Now().Add(45 * time.Second); time.Now().Before(end); {
+		// A reinstall allows the full pairing window for manual confirmation.
+		// An unattended migration restores the legacy listener if Hunt is offline.
+		end := s.PairExpires
+		if end.IsZero() {
+			end = time.Now().Add(time.Minute)
+		}
+		for time.Now().Before(end) {
 			if s.masterConfirmed() {
 				return nil
 			}
@@ -670,6 +677,9 @@ func planHandoff(manager string, old, next Paths, requested *Config, pairing *Pa
 	}
 	for i := range h.Prepare {
 		if h.Prepare[i].Kind == "verified" {
+			if pairing != nil {
+				h.Prepare[i].PairExpires = pairing.Expires
+			}
 			h.Prepare[i].MasterFP = masterFP
 			h.Prepare[i].AgentFP = fingerprint(cert.Certificate[0])
 		}

@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func fixtureDir(t *testing.T) string {
@@ -592,14 +593,14 @@ func TestPendingJournalIsVisibleDuringPairingProbe(t *testing.T) {
 	fixtureFile(t, handoffJournal(p), "pending", 0600)
 	a := Agent{p: p}
 	snap := &Snapshot{}
-	a.migrationStatus(snap, p)
+	a.migrationStatus(snap, p, "")
 	if snap.Migration != nonce || !snap.PendingRename {
 		t.Fatalf("%+v", snap)
 	}
 	if err := os.Remove(handoffJournal(p)); err != nil {
 		t.Fatal(err)
 	}
-	a.migrationStatus(snap, p)
+	a.migrationStatus(snap, p, "")
 	if snap.Migration != nonce || snap.PendingRename {
 		t.Fatalf("%+v", snap)
 	}
@@ -654,6 +655,69 @@ func TestManualRetryOfFailedUpdater(t *testing.T) {
 		err := s.inspectActivity(map[string]string{"ActiveState": tc.state, "InvocationID": tc.invocation, "Type": tc.unitType})
 		if (err == nil) != tc.ok || s.active {
 			t.Fatalf("%+v: active=%v err=%v", tc, s.active, err)
+		}
+	}
+}
+
+func TestMigrationPairRetryWaitsForRootCommit(t *testing.T) {
+	root := fixtureDir(t)
+	dir := filepath.Join(root, "candidate")
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	a := Agent{p: Paths{filepath.Join(dir, "config"), dir, filepath.Join(root, "hunt-agent")}, agentFP: newToken(), cfg: &Config{MasterFP: newToken()}}
+	token := newToken()
+	pair := func() map[string]string {
+		rec := httptest.NewRecorder()
+		a.pair(rec, httptest.NewRequest("POST", "/v1/pair", strings.NewReader(fmt.Sprintf(`{"tokenHint":%q}`, token[:8]))))
+		var reply map[string]string
+		if err := json.Unmarshal(rec.Body.Bytes(), &reply); err != nil {
+			t.Fatal(err)
+		}
+		return reply
+	}
+	for _, commit := range []bool{false, true} {
+		nonce := newToken()
+		probe := filepath.Join(dir, probeFile)
+		journal := handoffJournal(a.p)
+		fixtureFile(t, probe, nonce, 0444)
+		fixtureFile(t, journal, "pending", 0600)
+		if err := savePairing(dir, &Pairing{Token: token, Expires: time.Now().Add(time.Hour)}); err != nil {
+			t.Fatal(err)
+		}
+		for i := 0; i < 2; i++ { // first reply was lost
+			reply := pair()
+			if reply["migration"] != nonce || reply["proof"] != pairProof(token, a.agentFP, a.cfg.MasterFP) {
+				t.Fatal(reply)
+			}
+		}
+		for _, query := range []string{"", newToken(), nonce} {
+			snap := &Snapshot{}
+			a.migrationStatus(snap, a.p, query)
+			if (snap.Migration == nonce) != (query == nonce) {
+				t.Fatal("unrelated poll could confirm this attempt")
+			}
+		}
+		pr := loadPairing(dir)
+		if !pr.Paired || pr.Token != "" || a.committedMigration(pr) != "" {
+			t.Fatal("premature commit")
+		}
+		if !commit {
+			if err := os.Remove(filepath.Join(dir, "pairing.json")); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := os.Remove(probe); err != nil {
+			t.Fatal(err)
+		}
+		if a.committedMigration(loadPairing(dir)) != "" {
+			t.Fatal("unfinished journal")
+		}
+		if err := os.Remove(journal); err != nil {
+			t.Fatal(err)
+		}
+		if got := a.committedMigration(loadPairing(dir)); (got == nonce) != commit {
+			t.Fatal(got)
 		}
 	}
 }

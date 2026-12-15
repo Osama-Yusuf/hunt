@@ -185,13 +185,13 @@ func (a *Agent) routes() http.Handler {
 	mux.HandleFunc("GET /v1/info", func(w http.ResponseWriter, r *http.Request) {
 		p := loadPairing(a.p.State)
 		reply(w, 200, map[string]any{"version": version, "agentFp": a.agentFP, "scope": a.cfg.Scope, "paired": p.Paired, "networks": a.cfg.Networks,
-			"started": a.started.Unix()})
+			"started": a.started.Unix(), "committedMigration": a.committedMigration(p)})
 	})
 	mux.HandleFunc("GET /v1/snapshot", func(w http.ResponseWriter, r *http.Request) {
 		snap := a.collect.Snapshot(a.cfg.Scope)
 		snap.Updater = updaterInstalled(a.p)
 		snap.Binary = filepath.Base(a.p.Bin)
-		a.migrationStatus(snap, defaultPaths())
+		a.migrationStatus(snap, defaultPaths(), r.URL.Query().Get("migration"))
 		reply(w, 200, snap)
 	})
 	mux.HandleFunc("POST /v1/migration", a.confirmMigration)
@@ -203,19 +203,43 @@ func (a *Agent) routes() http.Handler {
 const probeFile = ".hunt-pairing-probe"
 const ackFile = ".hunt-pairing-confirmed"
 
-func (a *Agent) migrationStatus(snap *Snapshot, installed Paths) {
-	snap.Migration = a.migrationProbe()
+func (a *Agent) migrationStatus(snap *Snapshot, installed Paths, requested string) {
+	p := loadPairing(a.p.State)
+	// A background poll for an older entry may pin the same agent certificate.
+	// Only the new pairing flow knows which attempt the user has confirmed.
+	if p.Paired && (p.Migration == "" || p.Migration == requested) {
+		snap.Migration = a.handoffNonce()
+	}
 	if a.p.Config == installed.Config {
 		snap.PendingRename, _ = present(handoffJournal(a.p))
 	}
 }
 
+func (a *Agent) committedMigration(p *Pairing) string {
+	if p.Paired && p.Migration != "" {
+		// Retirement removes the probe and then the root-owned journal.
+		_, probeErr := os.Lstat(filepath.Join(filepath.Dir(a.p.Config), probeFile))
+		_, journalErr := os.Lstat(handoffJournal(a.p))
+		if os.IsNotExist(probeErr) && os.IsNotExist(journalErr) {
+			return p.Migration
+		}
+	}
+	return ""
+}
+
 func (a *Agent) migrationProbe() string {
+	if !loadPairing(a.p.State).Paired {
+		return ""
+	}
+	return a.handoffNonce()
+}
+
+func (a *Agent) handoffNonce() string {
 	if filepath.Base(a.p.Bin) != "hunt-agent" {
 		return ""
 	}
 	b, err := os.ReadFile(filepath.Join(filepath.Dir(a.p.Config), probeFile))
-	if err != nil || len(b) != 64 || !loadPairing(a.p.State).Paired {
+	if err != nil || len(b) != 64 {
 		return ""
 	}
 	return string(b)
@@ -255,6 +279,15 @@ func (a *Agent) pair(w http.ResponseWriter, r *http.Request) {
 	a.pairMu.Lock()
 	defer a.pairMu.Unlock()
 	p := loadPairing(a.p.State)
+	var body struct {
+		TokenHint string `json:"tokenHint"` // first 8 chars, so a stale command fails clearly
+	}
+	_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&body)
+	probe := a.handoffNonce()
+	if p.Paired && probe != "" && p.Migration == probe && p.Proof != "" && body.TokenHint == p.TokenHint {
+		reply(w, 200, map[string]any{"agentFp": a.agentFP, "proof": p.Proof, "migration": probe, "version": version})
+		return
+	}
 	if p.Paired {
 		reply(w, 409, map[string]any{"error": "already paired; run `" + a.p.commandHint("pair") + "` on this machine to pair again"})
 		return
@@ -263,21 +296,21 @@ func (a *Agent) pair(w http.ResponseWriter, r *http.Request) {
 		reply(w, 410, map[string]any{"error": "pairing code expired; run `" + a.p.commandHint("pair") + "` on this machine for a new one"})
 		return
 	}
-	var body struct {
-		TokenHint string `json:"tokenHint"` // first 8 chars, so a stale command fails clearly
-	}
-	_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&body)
 	if subtle.ConstantTimeCompare([]byte(body.TokenHint), []byte(p.Token[:8])) != 1 {
 		reply(w, 403, map[string]any{"error": "this machine was set up with a different pairing code"})
 		return
 	}
 	proof := pairProof(p.Token, a.agentFP, a.cfg.MasterFP)
-	if err := savePairing(a.p.State, &Pairing{Paired: true, At: time.Now()}); err != nil {
+	paired := &Pairing{Paired: true, At: time.Now()}
+	if probe != "" {
+		paired.Migration, paired.Proof, paired.TokenHint = probe, proof, body.TokenHint
+	}
+	if err := savePairing(a.p.State, paired); err != nil {
 		reply(w, 500, map[string]any{"error": "could not save pairing: " + err.Error()})
 		return
 	}
 	log.Printf("paired with master %s…", a.cfg.MasterFP[:12])
-	reply(w, 200, map[string]any{"agentFp": a.agentFP, "proof": proof, "version": version})
+	reply(w, 200, map[string]any{"agentFp": a.agentFP, "proof": proof, "migration": probe, "version": version})
 }
 
 func reply(w http.ResponseWriter, code int, v any) {

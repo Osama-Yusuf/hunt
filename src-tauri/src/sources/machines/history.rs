@@ -98,7 +98,7 @@ impl Machines {
                     if !still_paired(paired.as_deref()?, m) { return None; }
                     self.client(&master, m).ok()?
                 };
-                Self::snapshot(&master, &client, m).await.ok()
+                Self::snapshot(&master, &client, m, None).await.ok()
             }).await;
             let machine = m.clone();
             let id = id.to_owned();
