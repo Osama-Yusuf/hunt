@@ -8,6 +8,15 @@ const tauri = path.join(__dirname, '../src-tauri');
 const resources = require('../src-tauri/tauri.conf.json').bundle.resources;
 const compat = require('../src-tauri/tauri.macos.conf.json').bundle.macOS.files;
 
+let app = process.env.HUNT_TEST_APP;
+if (process.env.HUNT_TEST_ARCHIVE) {
+  const dir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'hunt updater '));
+  test.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  execFileSync('/usr/bin/tar', ['-xzf', path.resolve(process.env.HUNT_TEST_ARCHIVE), '-C', dir]);
+  app = path.join(dir, 'Hunt.app');
+}
+const packaged = file => path.resolve(app, 'Contents', file);
+
 test('a swapped bundle serves the same signed helper to both processes', () => {
   const source = Object.keys(resources).find(file => resources[file] === 'native/hunt-key');
   const previous = compat['Resources/native/devdock-key'];
@@ -58,15 +67,34 @@ test('the previous executable resolves to the main binary inside the same bundle
 });
 
 test('the packaged previous entry point runs a v1.9.27 agent spec', {
-  skip: !process.env.HUNT_TEST_APP,
+  skip: !app,
 }, t => {
   const dir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'hunt runner '));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   fs.writeFileSync(path.join(dir, 'spec.json'), JSON.stringify({
     agent: 'codex', bin: '/usr/bin/true', cwd: dir, request: 'fixture', prompt: 'fixture',
   }));
-  const exe = path.resolve(process.env.HUNT_TEST_APP, 'Contents/MacOS/DevDock');
+  const exe = packaged('MacOS/DevDock');
   execFileSync(exe, ['run-agent', dir], { timeout: 5000 });
   assert.ok(fs.existsSync(path.join(dir, 'raw.jsonl')));
   assert.match(fs.readFileSync(path.join(dir, 'events.jsonl'), 'utf8'), /"t":"done"/);
+});
+
+test('navigation spanning a swap reloads into a single generation of scripts', () => {
+  const read = (target, suffix = '') => fs.readFileSync(app ? packaged(target + suffix)
+    : path.join(tauri, compat[target], suffix), 'utf8');
+  for (const file of ['public/index.html', 'views/history.html']) {
+    const html = fs.readFileSync(path.resolve(tauri, '..', file), 'utf8');
+    const page = read('Resources/' + file);
+    for (const [, script] of html.matchAll(/src="\/js\/([^"]+)"/g)) {
+      assert.ok(page.includes(`src="/ui/${script}"`), script);
+      assert.equal(read('Resources/public/ui', '/' + script),
+        fs.readFileSync(path.resolve(tauri, '../public/js', script), 'utf8'));
+      let reloads = 0;
+      require('node:vm').runInNewContext(read('Resources/public/js', '/' + script), {
+        location: { reload() { reloads++; } },
+      });
+      assert.equal(reloads, 1, script);
+    }
+  }
 });
