@@ -380,6 +380,11 @@ func runStep(s handoffStep, undo bool) error {
 			return nil
 		}
 		return sh(args[0], args[1:]...)
+	case "listener":
+		if undo {
+			return nil
+		}
+		return verifyScopeListener(s.Path, s.AgentFP)
 	case "verified":
 		if undo {
 			return nil

@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/http/httptest"
 	"os"
 	"os/user"
@@ -834,6 +835,83 @@ echo "CapabilityBoundingSet=cap_kill"
 					t.Fatal("custom unit changed")
 				}
 			})
+		}
+	}
+}
+
+func TestScopeRestartCommitsOnlyForThePinnedListener(t *testing.T) {
+	check := func(t *testing.T, addr, fp string, match bool) {
+		t.Helper()
+		root := fixtureDir(t)
+		t.Setenv("PATH", root)
+		t.Setenv("ROOT", root)
+		fixtureFile(t, filepath.Join(root, "systemctl"), `#!/bin/sh
+case "$1" in
+start) echo active > "$ROOT/status"; /bin/cat "$ROOT/config" >> "$ROOT/starts";;
+stop) echo inactive > "$ROOT/status";;
+show) /bin/cat "$ROOT/status";;
+esac
+`, 0755)
+		fixtureFile(t, filepath.Join(root, "status"), "active", 0644)
+		h := &handoff{Prepare: []handoffStep{stateStep("running", "systemd", "unit", "off", "on", "")}}
+		for _, name := range []string{"config", "pairing.json"} {
+			path := filepath.Join(root, name)
+			fixtureFile(t, path, "original", 0600)
+			if err := h.replaceInstalled(handoffStep{Kind: "file", Path: path, Body: []byte("replacement")}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		// The installer writes the wildcard form to the requested config.
+		h.startScopeListener("systemd", "unit", strings.TrimPrefix(addr, "127.0.0.1"), fp)
+		err := h.perform(filepath.Join(root, "journal"), runStep)
+		if (err == nil) != match || h.Committed != match {
+			t.Fatalf("match=%v: %v", match, err)
+		}
+		want, starts := "replacement", "replacement"
+		if !match {
+			want, starts = "original", "replacementoriginal"
+		}
+		for name, expected := range map[string]string{"config": want, "pairing.json": want, "starts": starts, "status": "active\n"} {
+			got, err := os.ReadFile(filepath.Join(root, name))
+			if err != nil || string(got) != expected {
+				t.Fatalf("%s: %q, %v", name, got, err)
+			}
+		}
+	}
+	t.Run("unavailable", func(t *testing.T) {
+		// A successful manager start without a reachable listener must roll back.
+		check(t, ":0", newToken(), false)
+	})
+	t.Run("listening", func(t *testing.T) {
+		addr, master, agent, _ := startAgent(t, RecommendedScope())
+		check(t, addr, fingerprint(master.Certificate[0]), false)
+		check(t, addr, agent.agentFP, true)
+	})
+}
+
+func TestScopeListenerChecksIdentityBeforeClientAuthentication(t *testing.T) {
+	cert, err := loadOrCreateIdentity(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	expected := fingerprint(cert.Certificate[0])
+	for _, pin := range []string{newToken(), expected} {
+		left, right := net.Pipe()
+		deadline := time.Now().Add(2 * time.Second)
+		left.SetDeadline(deadline)
+		right.SetDeadline(deadline)
+		serverResult := make(chan error, 1)
+		go func() {
+			defer right.Close()
+			serverResult <- tls.Server(right, serverTLS(cert, newToken())).Handshake()
+		}()
+		err := tls.Client(left, scopeListenerTLS(pin)).Handshake()
+		left.Close()
+		if pin == expected && err != nil || pin != expected && !errors.Is(err, errListenerIdentity) {
+			t.Fatalf("pin match=%v: %v", pin == expected, err)
+		}
+		if <-serverResult == nil {
+			t.Fatal("probe was authenticated as master")
 		}
 	}
 }

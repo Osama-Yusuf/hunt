@@ -7,12 +7,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"os/user"
 	"path/filepath"
 	"slices"
 	"strings"
 	"syscall"
+	"time"
 )
 
 // Reinstalling a migrated service keeps its boot links, account and identity.
@@ -83,13 +85,65 @@ func reinstallMigratedScope(manager string, p Paths, cfg *Config, pairing *Pairi
 		}
 	}
 	if !down {
-		h.Prepare = append(h.Prepare, stateStep("running", manager, unit, "on", "off", ""))
+		h.startScopeListener(manager, unit, cfg.Listen, fingerprint(cert.Certificate[0]))
 	}
 	if err := h.perform(handoffJournal(p), runStep); err != nil {
 		return true, err
 	}
 	fmt.Printf("Saved the new sharing scope. Agent key: %s\n", keyCode(fingerprint(cert.Certificate[0])))
 	return true, nil
+}
+
+func (h *handoff) startScopeListener(manager, unit, listen, fp string) {
+	h.Prepare = append(h.Prepare, stateStep("running", manager, unit, "on", "off", ""),
+		handoffStep{Kind: "listener", Path: listen, AgentFP: fp})
+}
+
+var errListenerIdentity = errors.New("unexpected replacement listener identity")
+
+func scopeListenerTLS(fp string) *tls.Config {
+	return &tls.Config{
+		MinVersion:         tls.VersionTLS13,
+		InsecureSkipVerify: true, // The installed certificate is pinned below.
+		VerifyConnection: func(c tls.ConnectionState) error {
+			if len(c.PeerCertificates) == 0 || fingerprint(c.PeerCertificates[0].Raw) != fp {
+				return errListenerIdentity
+			}
+			return nil
+		},
+	}
+}
+
+// The installer verifies the server's TLS 1.3 handshake without sending a
+// master credential or an HTTP request.
+func verifyScopeListener(listen, fp string) error {
+	host, port, err := net.SplitHostPort(listen)
+	if err != nil {
+		return err
+	}
+	switch host {
+	case "", "0.0.0.0":
+		host = "127.0.0.1"
+	case "::":
+		host = "::1"
+	}
+	address := net.JoinHostPort(host, port)
+	config := scopeListenerTLS(fp)
+	end := time.Now().Add(10 * time.Second)
+	for time.Now().Before(end) {
+		dialer := &net.Dialer{Timeout: time.Second, Deadline: end}
+		var conn *tls.Conn
+		conn, err = tls.DialWithDialer(dialer, "tcp", address, config)
+		if err == nil {
+			conn.Close()
+			return nil
+		}
+		if errors.Is(err, errListenerIdentity) {
+			break
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+	return fmt.Errorf("could not verify replacement listener at %s: %w", address, err)
 }
 
 func (h *handoff) replaceInstalled(file handoffStep) error {
