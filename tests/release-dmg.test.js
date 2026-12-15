@@ -20,6 +20,13 @@ test('release seals and verifies the volume icon before signing and notarizing',
   write('package.json', '{"version":"1"}');
   write('src-tauri/icons/icon.icns', 'fixture app icon');
   const bundle = 'src-tauri/target/release/bundle/';
+  // The mocked bundler emits a placeholder. Check that the release runs
+  // archive verification against the artifact that will be published.
+  write('tests/update-migration.test.js', `
+    const fs = require('node:fs');
+    require('node:assert/strict').equal(fs.readFileSync(process.env.HUNT_TEST_ARCHIVE, 'utf8'), 'updater');
+    fs.appendFileSync(process.env.LOG, 'verified updater\\n');
+  `);
   write(bundle + 'macos/Hunt.app.tar.gz', 'updater');
   write(bundle + 'macos/Hunt.app.tar.gz.sig', 'signature');
   write(bundle + 'dmg/Hunt_1_aarch64.dmg', 'original layout');
@@ -54,6 +61,7 @@ esac`);
   } });
   const dmg = 'dist/app/Hunt-1-arm64.dmg';
   const commands = fs.readFileSync(log, 'utf8').trim().split('\n');
+  assert.ok(commands.includes('verified updater'));
   assert.deepEqual(commands.slice(-8), ['UDRW', '-readwrite', 'UDZO', '-readonly',
     'codesign --force --timestamp -s Developer ID Application: Fixture ' + dmg,
     'codesign --verify ' + dmg, 'notarytool submit ' + dmg, 'stapler staple ' + dmg]);

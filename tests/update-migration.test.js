@@ -75,7 +75,7 @@ test('the packaged previous entry point runs a v1.9.27 agent spec', {
     agent: 'codex', bin: '/usr/bin/true', cwd: dir, request: 'fixture', prompt: 'fixture',
   }));
   const exe = packaged('MacOS/DevDock');
-  execFileSync(exe, ['run-agent', dir], { timeout: 5000 });
+  execFileSync(exe, ['run-agent', dir], { timeout: 5000, env: { HOME: dir, TMPDIR: dir, PATH: '/usr/bin:/bin' } });
   assert.ok(fs.existsSync(path.join(dir, 'raw.jsonl')));
   assert.match(fs.readFileSync(path.join(dir, 'events.jsonl'), 'utf8'), /"t":"done"/);
 });
@@ -97,4 +97,19 @@ test('navigation spanning a swap reloads into a single generation of scripts', (
       assert.equal(reloads, 1, script);
     }
   }
+});
+
+test('the updater archive contains the tagged runtime resource inventory', { skip: !app }, () => {
+  const files = fs.readFileSync(path.join(tauri, 'migration/v1.9.27/resources.txt'), 'utf8').trim().split('\n');
+  for (const name of files) {
+    const bytes = fs.readFileSync(packaged('Resources/' + name));
+    assert.ok(bytes.length, name);
+    if (name.endsWith('.json.gz')) assert.ok(JSON.parse(require('node:zlib').gunzipSync(bytes)).length, name);
+  }
+  const previous = packaged('Resources/native/devdock-key');
+  assert.deepEqual(fs.readFileSync(previous), fs.readFileSync(packaged('Resources/native/hunt-key')));
+  execFileSync('/usr/bin/codesign', ['--verify', '--strict', previous]);
+  assert.deepEqual(fs.readFileSync(packaged('Resources/agent/install-agent.sh')),
+    fs.readFileSync(path.join(tauri, 'migration/v1.9.27/install-agent.sh')));
+  assert.equal(fs.readlinkSync(packaged('MacOS/DevDock')), 'Hunt');
 });

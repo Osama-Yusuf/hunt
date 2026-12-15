@@ -44,6 +44,7 @@ if [ -n "$ID" ]; then
 fi
 [ "$(uname -m)" = arm64 ] || { echo "Build on Apple silicon: the release is arm64"; exit 1; }
 (cd src-tauri && cargo tauri build --bundles app,dmg)
+HUNT_TEST_ARCHIVE="$T/macos/Hunt.app.tar.gz" node --test tests/update-migration.test.js
 
 rm -rf "$OUT"; mkdir -p "$OUT"
 # Tauri names build outputs after productName. Keep the published download names stable.
