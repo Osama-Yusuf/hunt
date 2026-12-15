@@ -331,6 +331,28 @@ fn pending_handoff(dir: &Path, data: &Path, label: &str) -> std::io::Result<bool
         (data.join(format!(".handoff-{old}")).try_exists()? && dir.join(format!("{old}.plist")).try_exists()?))
 }
 
+fn handoff_labels<'a>(list: &'a str, old: &str, new: &str) -> ApiResult<(Option<&'a str>, bool)> {
+    let mut lines = list.lines();
+    if lines.next() != Some("PID\tStatus\tLabel") {
+        return Err(ApiErr::bad("Could not determine launchd job state"));
+    }
+    let pid = |name: &str| lines.clone().find_map(|line| {
+        let (pid, rest) = line.split_once('\t')?;
+        let (_, job) = rest.split_once('\t')?;
+        (job == name).then_some(pid)
+    });
+    Ok((pid(old), pid(new).is_some()))
+}
+
+fn write_handoff_intent(pending: &Path, intent: (bool, bool, bool), replace: bool) -> ApiResult<()> {
+    let dir = pending.parent().unwrap();
+    let mut file = tempfile::NamedTempFile::new_in(dir).map_err(io)?;
+    serde_json::to_writer(&mut file, &intent).map_err(|e| ApiErr::bad(e.to_string()))?;
+    file.as_file().sync_all().map_err(io)?;
+    if replace { file.persist(pending) } else { file.persist_noclobber(pending) }.map_err(|e| io(e.error))?;
+    std::fs::File::open(dir).and_then(|f| f.sync_all()).map_err(io)
+}
+
 fn guard_handoff(dir: &Path, data: &Path, label: &str) -> ApiResult<()> {
     if pending_handoff(dir, data, label).map_err(io)? {
         return Err(ApiErr::new(409, "Job rename pending. Log out and reopen Hunt after signing in."));
@@ -817,17 +839,7 @@ impl Jobs {
             }
         };
         let list = self.call(LAUNCHCTL, &["list"], None)?;
-        let mut lines = list.stdout.lines();
-        if lines.next() != Some("PID\tStatus\tLabel") {
-            return Err(ApiErr::bad("Could not determine launchd job state"));
-        }
-        let pid = |name: &str| lines.clone().find_map(|line| {
-            let (pid, rest) = line.split_once('\t')?;
-            let (_, job) = rest.split_once('\t')?;
-            (job == name).then_some(pid)
-        });
-        let old_pid = pid(label);
-        let new_loaded = pid(new).is_some();
+        let (old_pid, new_loaded) = handoff_labels(&list.stdout, label, new)?;
         let check_owner = |name: &str, expected: &Path| -> ApiResult<()> {
             let job = self.call(LAUNCHCTL, &["print", &format!("{}/{name}", domain())], None)?;
             let source = job.stdout.lines().find_map(|l| l.trim().strip_prefix("path = "));
@@ -861,11 +873,7 @@ impl Jobs {
             let off = disabled(label)?;
             let intent = (off, !passive || off || old_pid.is_some_and(|p| p != "-"), old_pid.is_some());
             backup(data, &format!("migration.{new}"), &original_bytes)?;
-            let mut file = tempfile::NamedTempFile::new_in(data).map_err(io)?;
-            serde_json::to_writer(&mut file, &intent).map_err(|e| ApiErr::bad(e.to_string()))?;
-            file.as_file().sync_all().map_err(io)?;
-            file.persist_noclobber(&pending).map_err(|e| io(e.error))?;
-            std::fs::File::open(data).and_then(|f| f.sync_all()).map_err(io)?;
+            write_handoff_intent(&pending, intent, false)?;
             intent
         };
         let wait_for_login = was_loaded && deferred && (old_pid.is_some() || !(new_loaded || new_disabled));
@@ -884,7 +892,18 @@ impl Jobs {
         }
         std::fs::File::open(dest.parent().unwrap()).and_then(|f| f.sync_all()).map_err(io)?;
         if wait_for_login { return Ok(false); }
-        if old_pid.is_some() { self.unload(label)?; }
+        if old_pid.is_some() {
+            let current = self.call(LAUNCHCTL, &["list"], None)?;
+            let (now, replacement_loaded) = handoff_labels(&current.stdout, label, new)?;
+            if now.is_some_and(|pid| pid != "-") {
+                // The schedule fired while its files were staged. Remember to wait for
+                // login even if the process finishes before Hunt's next startup.
+                write_handoff_intent(&pending, (new_disabled, true, was_loaded), true)?;
+                return Ok(false);
+            }
+            if replacement_loaded != new_loaded { return Ok(false); }
+            if now.is_some() { self.unload(label)?; }
+        }
         if was_loaded && !new_disabled && !new_loaded { self.load(&dest)?; }
         if new_loaded || was_loaded && !new_disabled { check_owner(new, &dest)?; }
         if original.try_exists().map_err(io)? || std::fs::read(&parked).map_err(io)? != original_bytes ||

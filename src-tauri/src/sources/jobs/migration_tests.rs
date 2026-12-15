@@ -100,7 +100,7 @@ fn migrating_an_unloaded_job_preserves_its_session_state() {
 #[test]
 fn migration_defers_active_and_login_jobs_until_launchd_loads_the_replacement() {
     for (tag, trigger, pid) in [("login", Some("RunAtLoad"), "-"),
-        ("keep", Some("KeepAlive"), "-"), ("busy", None, "123")] {
+        ("keep", Some("KeepAlive"), "-"), ("busy", None, "123"), ("late", None, "-")] {
         let (mut jobs, data, calls, _) = fake(tag, "", "");
         let dir = jobs.home.join("Library/LaunchAgents");
         let source = dir.join("dev.devdock.sync.plist");
@@ -109,14 +109,19 @@ fn migration_defers_active_and_login_jobs_until_launchd_loads_the_replacement() 
         dict.insert("Label".into(), "dev.devdock.sync".into());
         dict.insert("Program".into(), "/usr/bin/false".into());
         if let Some(key) = trigger { dict.insert(key.into(), true.into()); }
+        if tag == "late" { dict.insert("StartInterval".into(), 60i64.into()); }
         plist::to_file_xml(&source, &dict).unwrap();
         let state = Arc::new(Mutex::new(format!("{pid}\t0\tdev.devdock.sync")));
         let list = state.clone();
+        let published = dest.clone();
+        let first_published_list = Mutex::new(true);
         let old_disabled = Mutex::new(false);
         let runner = jobs.runner;
         jobs.runner = Box::new(move |file, args, stdin| {
             let mut out = runner(file, args, stdin);
             match args.first() {
+                Some(&"list") if tag == "late" && published.exists() && std::mem::take(&mut *first_published_list.lock().unwrap()) =>
+                    out.stdout = "PID\tStatus\tLabel\n42\t0\tdev.devdock.sync".into(),
                 Some(&"list") => out.stdout = format!("PID\tStatus\tLabel\n{}", list.lock().unwrap()),
                 Some(&"disable") if args[1].ends_with("/dev.devdock.sync") => *old_disabled.lock().unwrap() = true,
                 Some(&"print-disabled") if *old_disabled.lock().unwrap() => out.stdout = "\"dev.devdock.sync\" => disabled".into(),
