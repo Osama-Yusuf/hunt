@@ -602,3 +602,24 @@ echo "CapabilityBoundingSet=$CAP_OVERRIDE"
 		}
 	}
 }
+
+func TestManualRetryOfFailedUpdater(t *testing.T) {
+	t.Setenv("INVOCATION_ID", "this-update")
+	for _, tc := range []struct {
+		state, invocation, unitType string
+		updater, ok                 bool
+	}{
+		{"failed", "", "oneshot", true, true},
+		{"failed", "", "simple", true, false},
+		{"failed", "", "oneshot", false, false},
+		{"activating", "other", "oneshot", true, false},
+		{"activating", "this-update", "oneshot", true, true},
+		{"deactivating", "this-update", "oneshot", true, false},
+	} {
+		s := serviceHandoff{oneShot: tc.updater}
+		err := s.inspectActivity(map[string]string{"ActiveState": tc.state, "InvocationID": tc.invocation, "Type": tc.unitType})
+		if (err == nil) != tc.ok || s.active {
+			t.Fatalf("%+v: active=%v err=%v", tc, s.active, err)
+		}
+	}
+}

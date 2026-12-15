@@ -23,7 +23,7 @@ type serviceHandoff struct {
 func unitName(path string) string { return strings.TrimSuffix(filepath.Base(path), ".plist") }
 
 func systemdProperties(unit string) (map[string]string, error) {
-	out, err := output("systemctl", "show", "--property=LoadState,FragmentPath,DropInPaths,NeedDaemonReload,ActiveState,UnitFileState,User,Group,SupplementaryGroups,AmbientCapabilities,CapabilityBoundingSet,NoNewPrivileges", unit)
+	out, err := output("systemctl", "show", "--property=LoadState,FragmentPath,DropInPaths,NeedDaemonReload,ActiveState,Type,InvocationID,UnitFileState,User,Group,SupplementaryGroups,AmbientCapabilities,CapabilityBoundingSet,NoNewPrivileges", unit)
 	m := map[string]string{}
 	for _, line := range strings.Split(out, "\n") {
 		k, v, ok := strings.Cut(line, "=")
@@ -131,6 +131,26 @@ func (h *handoff) definition(src, dst string, old, next Paths) error {
 	return h.file(src, dst, []byte(text), int(st.Uid), int(st.Gid), true)
 }
 
+func (s *serviceHandoff) inspectActivity(m map[string]string) error {
+	switch m["ActiveState"] {
+	case "active":
+		s.active = true
+	case "inactive":
+	case "failed":
+		if !s.oneShot || m["Type"] != "oneshot" {
+			return fmt.Errorf("failed service %s requires review", s.old)
+		}
+	case "activating":
+		// An updater executing this handoff is activating until we return.
+		if !s.oneShot || m["Type"] != "oneshot" || m["InvocationID"] == "" || m["InvocationID"] != os.Getenv("INVOCATION_ID") {
+			return fmt.Errorf("%s is changing state", s.old)
+		}
+	default:
+		return fmt.Errorf("unstable service state for %s", s.old)
+	}
+	return nil
+}
+
 func (h *handoff) systemdUnit(s *serviceHandoff, old, next Paths) error {
 	m, err := systemdProperties(unitName(s.old))
 	if err != nil {
@@ -153,16 +173,8 @@ func (h *handoff) systemdUnit(s *serviceHandoff, old, next Paths) error {
 	default:
 		return fmt.Errorf("unsupported enablement for %s", s.old)
 	}
-	switch m["ActiveState"] {
-	case "active":
-		s.active = true
-	case "inactive":
-	case "activating":
-		if !s.oneShot {
-			return fmt.Errorf("%s is changing state", s.old)
-		}
-	default:
-		return fmt.Errorf("unstable service state for %s", s.old)
+	if err := s.inspectActivity(m); err != nil {
+		return err
 	}
 	if err := absent(s.new + ".d"); err != nil {
 		return err
