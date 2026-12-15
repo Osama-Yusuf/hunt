@@ -113,6 +113,9 @@ impl JobLogs {
             for entry in entries {
                 let path = entry?.path();
                 if path == parked || !path.extension().is_some_and(|ext| ext == "plist" || ext == "handoff") { continue; }
+                if !fs::metadata(&path)?.is_file() {
+                    return Err(io::Error::other(format!("Expected a plist file at {}", path.display())));
+                }
                 let plist = plist::Value::from_file(&path)
                     .map_err(|e| io::Error::other(format!("Could not check log references in {}: {e}", path.display())))?;
                 if let Some(dict) = plist.as_dictionary() {
