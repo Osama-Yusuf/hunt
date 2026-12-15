@@ -750,12 +750,14 @@ impl Jobs {
 
         // Record the intended override and whether bootstrap could run work twice.
         // Both survive logout and a crash between any of the manager calls.
-        let (new_disabled, deferred): (bool, bool) = if resuming {
+        let (new_disabled, deferred, was_loaded): (bool, bool, bool) = if resuming {
             let bytes = std::fs::read(&pending).map_err(io)?;
-            if bytes.is_empty() { (disabled(new)?, true) } // previous release's marker
-            else { serde_json::from_slice(&bytes).map_err(|e| ApiErr::bad(e.to_string()))? }
+            if bytes.is_empty() { (disabled(new)?, true, true) } // previous release's marker
+            else { serde_json::from_slice(&bytes).or_else(|_| serde_json::from_slice::<(bool, bool)>(&bytes)
+                .map(|(off, deferred)| (off, deferred, true))).map_err(|e| ApiErr::bad(e.to_string()))? }
         } else {
-            let intent = (disabled(label)?, !passive || old_pid.is_some_and(|p| p != "-"));
+            let off = disabled(label)?;
+            let intent = (off, !passive || off || old_pid.is_some_and(|p| p != "-"), old_pid.is_some());
             backup(data, &format!("migration.{label}"), &std::fs::read(path).map_err(io)?)?;
             let mut file = tempfile::NamedTempFile::new_in(data).map_err(io)?;
             serde_json::to_writer(&mut file, &intent).map_err(|e| ApiErr::bad(e.to_string()))?;
@@ -764,7 +766,7 @@ impl Jobs {
             std::fs::File::open(data).and_then(|f| f.sync_all()).map_err(io)?;
             intent
         };
-        let wait_for_login = deferred && (old_pid.is_some() || !(new_loaded || new_disabled));
+        let wait_for_login = was_loaded && deferred && (old_pid.is_some() || !(new_loaded || new_disabled));
         let staged = if staged_before { None } else {
             let mut file = tempfile::NamedTempFile::new_in(dest.parent().unwrap()).map_err(io)?;
             doc.to_writer_xml(&mut file).map_err(|e| ApiErr::bad(e.to_string()))?;
@@ -788,8 +790,8 @@ impl Jobs {
         std::fs::File::open(dest.parent().unwrap()).and_then(|f| f.sync_all()).map_err(io)?;
         if wait_for_login { return Ok(false); }
         if old_pid.is_some() { self.unload(label)?; }
-        if !new_disabled && !new_loaded { self.load(&dest)?; }
-        if !new_disabled { check_owner(new, &dest)?; }
+        if was_loaded && !new_disabled && !new_loaded { self.load(&dest)?; }
+        if new_loaded || was_loaded && !new_disabled { check_owner(new, &dest)?; }
         std::fs::remove_file(parked).map_err(io)?;
         std::fs::remove_file(pending).map_err(io)?;
         Ok(true)
