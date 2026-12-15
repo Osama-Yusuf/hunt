@@ -1502,6 +1502,28 @@ mod tests {
     }
 
     #[test]
+    fn migrating_an_unloaded_job_preserves_its_session_state() {
+        let (mut jobs, data, calls, _) = fake("unloaded", "", "");
+        let dir = jobs.home.join("Library/LaunchAgents");
+        let source = dir.join("dev.devdock.sync.plist");
+        let mut dict = plist::Dictionary::new();
+        dict.insert("Label".into(), "dev.devdock.sync".into());
+        dict.insert("StartInterval".into(), 60i64.into());
+        plist::to_file_xml(&source, &dict).unwrap();
+        let runner = jobs.runner;
+        jobs.runner = Box::new(move |file, args, stdin| {
+            let mut out = runner(file, args, stdin);
+            if args.first() == Some(&"list") { out.stdout = "PID\tStatus\tLabel\n".into(); }
+            out
+        });
+        jobs.migrate(&data);
+        assert!(dir.join("dev.hunt.sync.plist").is_file() && !source.exists());
+        assert!(data.join(".hunt-jobs-migrated").is_file());
+        assert!(!calls.lock().unwrap().iter().any(|s| s.contains(" bootstrap ") || s.contains(" bootout ")));
+        std::fs::remove_dir_all(data.parent().unwrap()).unwrap();
+    }
+
+    #[test]
     fn migration_defers_active_and_login_jobs_until_launchd_loads_the_replacement() {
         for (tag, trigger, pid) in [("login", Some("RunAtLoad"), "-"),
             ("keep", Some("KeepAlive"), "-"), ("busy", None, "123")] {
