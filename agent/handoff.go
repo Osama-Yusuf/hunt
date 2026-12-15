@@ -23,6 +23,7 @@ import (
 // the replacement, recovery undoes the attempted prefix in reverse order.
 // After commit, only idempotent retirement actions remain.
 type handoffStep struct {
+	Published                         bool // durable before the candidate can consume a staged pairing token
 	Device, Inode                     uint64
 	image                             *os.File // held across rollback if this command runs from the staged binary
 	Kind, Path, Source, Digest, Stage string
@@ -120,6 +121,9 @@ func (h *handoff) perform(path string, run func(handoffStep, bool) error) error 
 			}
 			return errors.Join(err, h.recover(path, run))
 		}
+		if step.Kind == "file" {
+			h.Prepare[i].Published = true
+		}
 	}
 	if h.OldUser != nil {
 		h.RetiringUser = true
@@ -187,7 +191,7 @@ func (s handoffStep) discardCopy() error {
 		if err := os.Remove(s.Path); err != nil {
 			return err
 		}
-	} else if err == nil && filepath.Base(s.Path) == "pairing.json" && loadPairing(filepath.Dir(s.Path)).Paired {
+	} else if err == nil && s.Published && filepath.Base(s.Path) == "pairing.json" && loadPairing(filepath.Dir(s.Path)).Paired {
 		// Pair consumes the staged token by atomically replacing its own file.
 		if err := os.Remove(s.Path); err != nil {
 			return err

@@ -382,20 +382,23 @@ func TestInterruptedAlpineAccountCreationChecksRecordedIdentity(t *testing.T) {
 }
 
 func TestRollbackPreservesConflictingDestination(t *testing.T) {
-	home := fixtureDir(t)
-	t.Setenv("HOME", home)
-	dst := filepath.Join(home, "agent")
-	fixtureFile(t, dst, "administrator's binary", 0755)
-	h := handoff{Prepare: []handoffStep{{Kind: "file", Path: dst, Mode: 0755, Body: []byte("replacement"), UID: os.Getuid(), GID: os.Getgid()}}}
-	if err := h.perform(filepath.Join(home, "journal"), runStep); err == nil {
-		t.Fatal("overwrote binary")
-	}
-	if b, err := os.ReadFile(dst); err != nil || string(b) != "administrator's binary" {
-		t.Fatal(string(b), err)
-	}
-	entries, err := os.ReadDir(home)
-	if err != nil || len(entries) != 1 {
-		t.Fatal(entries, err)
+	for _, name := range []string{"agent", "pairing.json"} {
+		home := fixtureDir(t)
+		t.Setenv("HOME", home)
+		dst := filepath.Join(home, name)
+		existing := `{"paired":true}`
+		fixtureFile(t, dst, existing, 0600)
+		h := handoff{Prepare: []handoffStep{{Kind: "file", Path: dst, Mode: 0600, Body: []byte("replacement"), UID: os.Getuid(), GID: os.Getgid()}}}
+		if err := h.perform(filepath.Join(home, "journal"), runStep); err == nil {
+			t.Fatal("overwrote existing file")
+		}
+		if b, err := os.ReadFile(dst); err != nil || string(b) != existing {
+			t.Fatal(string(b), err)
+		}
+		entries, err := os.ReadDir(home)
+		if err != nil || len(entries) != 1 {
+			t.Fatal(entries, err)
+		}
 	}
 }
 
