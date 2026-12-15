@@ -264,3 +264,35 @@ fn shared_log_remains_until_the_last_plist_or_pending_job_retires() {
     assert_eq!(fs::read(jobs.home.join("Library/Logs/Hunt/shared")).unwrap(), b"shared");
     fs::remove_dir_all(data.parent().unwrap()).unwrap();
 }
+
+#[test]
+fn old_override_is_cleared_only_after_verified_retirement_and_retried() {
+    let (mut jobs, data, _, _) = fake("old-override", "", "");
+    let dir = jobs.home.join("Library/LaunchAgents");
+    let old = dir.join("dev.devdock.sync.plist");
+    let dest = dir.join("dev.hunt.sync.plist");
+    let mut dict = plist::Dictionary::new();
+    dict.insert("Label".into(), "dev.devdock.sync".into());
+    plist::to_file_xml(&old, &dict).unwrap();
+    let runner = jobs.runner;
+    let attempts = Arc::new(Mutex::new(0));
+    let seen = attempts.clone();
+    let source = old.clone();
+    jobs.runner = Box::new(move |file, args, stdin| {
+        let mut out = runner(file,args,stdin);
+        if args.first() == Some(&"list") { out.stdout = "PID\tStatus\tLabel\n".into(); }
+        if args.first() == Some(&"enable") && args[1].ends_with("/dev.devdock.sync") {
+            assert!(!source.exists() && dest.is_file() && source.with_extension("handoff").is_file());
+            let mut n = seen.lock().unwrap();
+            *n += 1;
+            if *n == 1 { out.code = 1; }
+        }
+        out
+    });
+    jobs.migrate(&data);
+    assert!(old.with_extension("handoff").exists() && !data.join(".hunt-jobs-migrated").exists());
+    jobs.migrate(&data);
+    assert!(!old.with_extension("handoff").exists() && data.join(".hunt-jobs-migrated").is_file());
+    assert_eq!(*attempts.lock().unwrap(), 2);
+    std::fs::remove_dir_all(data.parent().unwrap()).unwrap();
+}

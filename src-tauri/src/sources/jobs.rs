@@ -818,6 +818,9 @@ impl Jobs {
         if was_loaded && !new_disabled && !new_loaded { self.load(&dest)?; }
         if new_loaded || was_loaded && !new_disabled { check_owner(new, &dest)?; }
         logs.retire(&parked).map_err(io)?;
+        // The original plist is parked and its replacement has been verified.
+        // Keep the parked file as a retry point if launchd cannot clear the override.
+        self.call(LAUNCHCTL, &["enable", &format!("{}/{label}", domain())], None)?;
         std::fs::remove_file(parked).map_err(io)?;
         std::fs::remove_file(pending).map_err(io)?;
         Ok(true)
