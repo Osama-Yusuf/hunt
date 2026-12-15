@@ -584,14 +584,49 @@ pub fn backup(data: &Path, key: &str, bytes: &[u8]) -> ApiResult<()> {
     std::fs::create_dir_all(&dir).map_err(io)?;
     let mut ns = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos();
     let name = |ns: u128| dir.join(format!("{key}.{ns:020}.bak"));
-    while name(ns).exists() { ns += 1; }
-    std::fs::write(name(ns), bytes).map_err(io)?;
+    let mut staged = tempfile::NamedTempFile::new_in(&dir).map_err(io)?;
+    std::io::Write::write_all(&mut staged, bytes).map_err(io)?;
+    staged.as_file().sync_all().map_err(io)?;
+    if std::fs::read(staged.path()).map_err(io)? != bytes { return Err(ApiErr::bad("Could not verify job backup")); }
+    loop {
+        match staged.persist_noclobber(name(ns)) {
+            Ok(_) => break,
+            Err(e) if e.error.kind() == std::io::ErrorKind::AlreadyExists => { staged = e.file; ns += 1; }
+            Err(e) => return Err(io(e.error)),
+        }
+    }
+    std::fs::File::open(&dir).and_then(|f| f.sync_all()).map_err(io)?;
     let mut old: Vec<_> = std::fs::read_dir(&dir).map_err(io)?.flatten().map(|e| e.path())
         .filter(|p| p.file_name().and_then(|n| n.to_str()).and_then(|n| n.strip_prefix(key)?.strip_prefix('.')?.strip_suffix(".bak"))
             .is_some_and(|t| t.len() == 20 && t.bytes().all(|b| b.is_ascii_digit()))).collect();
     old.sort();
     for p in &old[..old.len().saturating_sub(KEEP)] { let _ = std::fs::remove_file(p); }
     Ok(())
+}
+
+// Both naming schemes were used for migration backups. Ordinary job backups
+// have their own namespace and retention policy.
+fn migration_backups(data: &Path) -> ApiResult<Vec<(String, PathBuf)>> {
+    let directory = data.join("jobs-backup");
+    match directory.symlink_metadata() {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Ok(m) if m.is_dir() => {}
+        Ok(_) => return Err(ApiErr::bad("Expected a job backup directory")),
+        Err(e) => return Err(io(e)),
+    }
+    let mut result = Vec::new();
+    for entry in std::fs::read_dir(directory).map_err(io)? {
+        let entry = entry.map_err(io)?;
+        if !entry.file_type().map_err(io)?.is_file() { continue; }
+        let filename = entry.file_name();
+        let Some((label, stamp)) = filename.to_str().and_then(|n|
+            n.strip_prefix("migration.")?.strip_suffix(".bak")?.rsplit_once('.')) else { continue };
+        let Some(suffix) = label.strip_prefix(OLD_PREFIX).or_else(|| label.strip_prefix("dev.hunt.")) else { continue };
+        if valid_label(suffix) && stamp.len() == 20 && stamp.bytes().all(|b| b.is_ascii_digit()) {
+            result.push((format!("{OLD_PREFIX}{suffix}"), entry.path()));
+        }
+    }
+    Ok(result)
 }
 
 fn domain() -> String { format!("gui/{}", unsafe { libc::getuid() }) }
@@ -657,7 +692,11 @@ impl Jobs {
 
     pub fn migrate(&self, data: &Path) {
         let done = data.join(".hunt-jobs-migrated");
-        if done.is_file() { return; }
+        if done.is_file() {
+            if std::fs::read(&done).is_ok_and(|version| version == b"2") { return; }
+            self.finish_job_migration(data, &done);
+            return;
+        }
         let mut complete = true;
         if let Err(e) = self.migrate_cron(data) {
             complete = false;
@@ -681,11 +720,41 @@ impl Jobs {
                 }
             }
         }
-        if complete {
-            if let Err(e) = std::fs::create_dir_all(data).and_then(|_| std::fs::write(done, [])) {
-                crate::migration::warn(format!("Could not record job migration: {e}"));
+        if complete { self.finish_job_migration(data, &done); }
+    }
+
+    fn finish_job_migration(&self, data: &Path, done: &Path) {
+        let finish = || -> ApiResult<()> {
+            for (old, backup) in migration_backups(data)? {
+                let suffix = old.strip_prefix(OLD_PREFIX).unwrap();
+                let new = format!("dev.hunt.{suffix}");
+                let dir = self.home.join("Library/LaunchAgents");
+                // The other app may have been reinstalled after this handoff.
+                if dir.join(format!("{old}.plist")).symlink_metadata().is_ok() ||
+                    dir.join(format!("{old}.handoff")).symlink_metadata().is_ok() { continue; }
+                let dest = dir.join(format!("{new}.plist"));
+                if !dest.symlink_metadata().is_ok_and(|m| m.is_file()) { continue; }
+                let mut original = plist::Value::from_file(&backup).map_err(|e| ApiErr::bad(e.to_string()))?;
+                let Some(dict) = original.as_dictionary_mut() else { continue };
+                if dict.get("Label").and_then(plist::Value::as_string) != Some(&old) { continue; }
+                dict.insert("Label".into(), new.clone().into());
+                let installed = plist::Value::from_file(&dest).map_err(|e| ApiErr::bad(e.to_string()))?;
+                if original != installed {
+                    crate::migration::job_logs::JobLogs::rewrite(&self.home, original.as_dictionary_mut().unwrap());
+                    if original != installed { continue; }
+                }
+                let list = self.call(LAUNCHCTL, &["list"], None)?;
+                let mut rows = list.stdout.lines();
+                if rows.next() != Some("PID\tStatus\tLabel") { return Err(ApiErr::bad("Could not determine launchd job state")); }
+                if rows.any(|line| line.rsplit_once('\t').is_some_and(|(_, label)| label == old)) { continue; }
+                self.call(LAUNCHCTL, &["enable", &format!("{}/{old}", domain())], None)?;
+                let pending = data.join(format!(".handoff-{old}"));
+                if pending.try_exists().map_err(io)? { std::fs::remove_file(pending).map_err(io)?; }
+                std::fs::remove_file(backup).map_err(io)?;
             }
-        }
+            std::fs::create_dir_all(data).and_then(|_| std::fs::write(done, b"2")).map_err(io)
+        };
+        if let Err(e) = finish() { crate::migration::warn(format!("Could not finish job migration: {}", e.msg)); }
     }
 
     fn migrate_cron(&self, data: &Path) -> ApiResult<()> {
@@ -715,7 +784,8 @@ impl Jobs {
         if path == parked && (!resuming || original.try_exists().map_err(io)?) {
             return Err(ApiErr::bad("Conflicting handoff file"));
         }
-        let mut doc = plist::Value::from_file(path).map_err(|e| ApiErr::bad(e.to_string()))?;
+        let original_bytes = std::fs::read(path).map_err(io)?;
+        let mut doc = plist::Value::from_reader(std::io::Cursor::new(&original_bytes)).map_err(|e| ApiErr::bad(e.to_string()))?;
         let dict = doc.as_dictionary_mut().ok_or_else(|| ApiErr::bad("Expected a plist dictionary"))?;
         if !valid_label(label) { return Err(ApiErr::bad("Unsupported launchd label")); }
         if dict.get("Label").and_then(plist::Value::as_string) != Some(label) { return Err(ApiErr::bad("Label differs from the filename")); }
@@ -782,7 +852,7 @@ impl Jobs {
         } else {
             let off = disabled(label)?;
             let intent = (off, !passive || off || old_pid.is_some_and(|p| p != "-"), old_pid.is_some());
-            backup(data, &format!("migration.{label}"), &std::fs::read(path).map_err(io)?)?;
+            backup(data, &format!("migration.{new}"), &original_bytes)?;
             let mut file = tempfile::NamedTempFile::new_in(data).map_err(io)?;
             serde_json::to_writer(&mut file, &intent).map_err(|e| ApiErr::bad(e.to_string()))?;
             file.as_file().sync_all().map_err(io)?;
@@ -817,12 +887,21 @@ impl Jobs {
         if old_pid.is_some() { self.unload(label)?; }
         if was_loaded && !new_disabled && !new_loaded { self.load(&dest)?; }
         if new_loaded || was_loaded && !new_disabled { check_owner(new, &dest)?; }
+        if original.try_exists().map_err(io)? || std::fs::read(&parked).map_err(io)? != original_bytes ||
+            plist::Value::from_file(&dest).ok().as_ref() != Some(&doc) {
+            return Err(ApiErr::bad("Job changed during handoff. Keeping the migration backup"));
+        }
         logs.retire(&parked).map_err(io)?;
         // The original plist is parked and its replacement has been verified.
         // Keep the parked file as a retry point if launchd cannot clear the override.
         self.call(LAUNCHCTL, &["enable", &format!("{}/{label}", domain())], None)?;
         std::fs::remove_file(parked).map_err(io)?;
         std::fs::remove_file(pending).map_err(io)?;
+        for (owner, backup) in migration_backups(data)? {
+            if owner == label && std::fs::read(&backup).map_err(io)? == original_bytes {
+                std::fs::remove_file(backup).map_err(io)?;
+            }
+        }
         Ok(true)
     }
 

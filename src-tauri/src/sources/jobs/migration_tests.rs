@@ -63,10 +63,15 @@ fn migration_rejects_foreign_loaded_label_and_resumes_failed_bootstrap() {
     *phase.lock().unwrap() = 1;
     jobs.migrate(&data);
     assert!(!source.exists() && dest.exists() && source.with_extension("handoff").exists());
+    let backups = migration_backups(&data).unwrap();
+    assert_eq!(backups.len(), 1);
+    let backup = &backups[0].1;
+    assert!(backup.file_name().unwrap().to_str().unwrap().starts_with("migration.dev.hunt.sync."));
+    assert_eq!(std::fs::read(backup).unwrap(), std::fs::read(source.with_extension("handoff")).unwrap());
     *phase.lock().unwrap() = 2;
     jobs.migrate(&data);
     assert!(dest.exists() && data.join(".hunt-jobs-migrated").exists());
-    assert!(!source.with_extension("handoff").exists());
+    assert!(!source.with_extension("handoff").exists() && !backup.exists());
     std::fs::remove_dir_all(data.parent().unwrap()).unwrap();
 }
 
@@ -295,4 +300,32 @@ fn old_override_is_cleared_only_after_verified_retirement_and_retried() {
     assert!(!old.with_extension("handoff").exists() && data.join(".hunt-jobs-migrated").is_file());
     assert_eq!(*attempts.lock().unwrap(), 2);
     std::fs::remove_dir_all(data.parent().unwrap()).unwrap();
+}
+
+#[test]
+fn previous_completed_handoff_clears_only_its_verified_backup_and_override() {
+    use std::fs;
+    let (mut jobs, data, calls, _) = fake("prior-cleanup", "", "");
+    let dir = jobs.home.join("Library/LaunchAgents");
+    let mut original = plist::Dictionary::new();
+    original.insert("Label".into(), "dev.devdock.backup".into());
+    let mut bytes = Vec::new();
+    plist::to_writer_binary(&mut bytes, &original).unwrap();
+    backup(&data, "migration.dev.devdock.backup", &bytes).unwrap();
+    backup(&data, "launchd.dev.hunt.backup", &bytes).unwrap();
+    original.insert("Label".into(), "dev.hunt.backup".into());
+    plist::to_file_xml(dir.join("dev.hunt.backup.plist"), &original).unwrap();
+    fs::write(data.join(".hunt-jobs-migrated"), []).unwrap();
+    let runner = jobs.runner;
+    jobs.runner = Box::new(move |f, a, input| {
+        let mut out = runner(f, a, input);
+        if a.first() == Some(&"list") { out.stdout = "PID\tStatus\tLabel\n".into(); }
+        out
+    });
+    jobs.migrate(&data);
+    jobs.migrate(&data);
+    assert!(migration_backups(&data).unwrap().is_empty());
+    assert_eq!(backups(&data), 1);
+    assert_eq!(calls.lock().unwrap().iter().filter(|c| c.ends_with(&format!("enable {}/dev.devdock.backup", domain()))).count(), 1);
+    fs::remove_dir_all(data.parent().unwrap()).unwrap();
 }
