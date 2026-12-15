@@ -89,7 +89,7 @@ npm run build:mac    # Hunt.app and the .dmg in src-tauri/target/release/bundle
 
 If Gatekeeper blocks an unsigned or unnotarized build you trust, use System Settings > Privacy & Security > Open Anyway. To clear quarantine for that copy in Applications, run `xattr -dr com.apple.quarantine /Applications/Hunt.app`.
 
-The screenshots come from demo mode, which runs the real UI on seeded data: `HUNT_DEMO=1 HUNT_PORT=4010 cargo run -- serve` in `src-tauri`, then open the link it prints. Use `serve` only for that: in a browser, every other server on 127.0.0.1 gets the key cookie too.
+The screenshots come from demo mode, which runs the real UI on seeded data: `HUNT_DATA="$(mktemp -d)" HUNT_DEMO=1 HUNT_PORT=4010 cargo run -- serve` in `src-tauri`, then open the link it prints. Use `serve` only for that: in a browser, every other server on 127.0.0.1 gets the key cookie too.
 
 To regenerate the trailer, poster and screenshots, follow the [trailer capture instructions](scripts/trailer/README.md).
 

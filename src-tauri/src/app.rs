@@ -200,17 +200,25 @@ fn resources(app: &AppHandle) -> std::path::PathBuf {
     }
 }
 
+fn demo_mode() -> bool { crate::migration::var("HUNT_DEMO").as_deref() == Ok("1") }
+
 /// Data dir, settings file and demo flag, with the same env overrides the Node app had
 fn start(res: std::path::PathBuf, desktop: bool) -> &'static crate::state::Ctx {
-    let (data, settings) = crate::migration::paths(&crate::util::home(),
-        crate::migration::var_os("HUNT_DATA").map(Into::into),
-        crate::migration::var_os("HUNT_SETTINGS").map(Into::into), crate::migration::require_previous_quit)
+    let demo = demo_mode();
+    let home = crate::util::home();
+    let data = crate::migration::var_os("HUNT_DATA").map(Into::into);
+    let settings = crate::migration::var_os("HUNT_SETTINGS").map(Into::into);
+    let (data, settings) = if demo {
+        crate::migration::demo_paths(&home, data, settings)
+    } else {
+        crate::migration::paths(&home, data, settings, crate::migration::require_previous_quit)
+    }
         .unwrap_or_else(|e| { eprintln!("Could not migrate Hunt data: {e}"); std::process::exit(1) });
-    if desktop && crate::migration::var_os("HUNT_STORAGE_ROOT").is_none() && crate::migration::var("HUNT_DEMO").as_deref() != Ok("1") {
+    if desktop && crate::migration::var_os("HUNT_STORAGE_ROOT").is_none() && !demo {
         if let Err(e) = crate::migration::login_item(&res, &data) { eprintln!("Login item migration: {e}"); }
         crate::sources::jobs::Jobs::default().migrate(&data);
     }
-    let c = crate::state::init(res, data, settings, crate::migration::var("HUNT_DEMO").as_deref() == Ok("1"));
+    let c = crate::state::init(res, data, settings, demo);
     tauri::async_runtime::spawn(c.ports_loop());
     tauri::async_runtime::spawn(c.housekeeping());
     for id in crate::sources::IDS { tauri::async_runtime::spawn(c.sources.run(c, id)); }
@@ -263,7 +271,7 @@ pub fn run() {
             let home = crate::util::home();
             let legacy_data = home.join("Library/Application Support/DevDock");
             let shared = crate::migration::var_os("HUNT_DATA").is_none_or(|p| std::path::Path::new(&p) == legacy_data);
-            let previous = if shared {
+            let previous = if shared && !demo_mode() {
                 if focus_previous() { std::process::exit(0); }
                 crate::migration::require_previous_quit()?;
                 let socket = crate::migration::reserve_previous_socket();

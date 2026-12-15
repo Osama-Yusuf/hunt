@@ -126,6 +126,24 @@ fn copy_store(old: &Path, new: &Path, quiet: &impl Fn() -> io::Result<()>) -> io
     Ok(true)
 }
 
+// Demo fixtures never participate in either production store's handoff.
+pub fn demo_paths(home: &Path, data: Option<PathBuf>, settings: Option<PathBuf>) -> io::Result<(PathBuf, PathBuf)> {
+    let isolated = || io::Error::other("Set HUNT_DATA to a disposable directory for demo mode");
+    let data = data.ok_or_else(isolated)?.canonicalize()?;
+    if !data.is_dir() { return Err(isolated()); }
+    for name in ["DevDock", "Hunt"] {
+        let store = home.join("Library/Application Support").join(name);
+        if store.try_exists()? {
+            let store = store.canonicalize()?;
+            if data.starts_with(&store) || store.starts_with(&data) { return Err(isolated()); }
+        }
+    }
+    let settings = settings.unwrap_or_else(|| data.join("hunt-settings.json"));
+    let parent = settings.parent().ok_or_else(isolated)?.canonicalize()?;
+    if !parent.starts_with(&data) || settings.is_symlink() { return Err(isolated()); }
+    Ok((data, settings))
+}
+
 pub fn paths(
     home: &Path,
     data: Option<PathBuf>,
@@ -339,6 +357,25 @@ mod tests {
         copy_store(&a, &b, &|| Ok(())).unwrap();
         assert!(!a.exists());
         assert_eq!(fs::read(b).unwrap(), b"settings");
+    }
+
+    #[test]
+    fn demo_requires_its_own_directory_and_leaves_legacy_data_in_place() {
+        let root = tempfile::tempdir().unwrap();
+        let home = root.path();
+        let old = home.join("Library/Application Support/DevDock");
+        fs::create_dir_all(&old).unwrap();
+        fs::write(old.join("master-key.pem"), b"original").unwrap();
+        let demo = tempfile::tempdir_in(home).unwrap();
+        assert!(demo_paths(home, None, None).is_err());
+        assert!(demo_paths(home, Some(old.clone()), None).is_err());
+        assert!(demo_paths(home, Some(home.into()), Some(old.join("settings.json"))).is_err());
+        assert!(demo_paths(home, Some(demo.path().into()), Some(old.join("settings.json"))).is_err());
+        let (data, settings) = demo_paths(home, Some(demo.path().into()), None).unwrap();
+        assert_eq!(settings, data.join("hunt-settings.json"));
+        assert!(data.read_dir().unwrap().next().is_none());
+        assert_eq!(fs::read(old.join("master-key.pem")).unwrap(), b"original");
+        assert!(!old.with_file_name("Hunt").exists());
     }
 
     #[test]
