@@ -102,7 +102,7 @@ fn merged(saved: Value) -> Value {
     let Value::Object(saved) = saved else { return out };
     let default_rts = out["runtimes"].clone();
     for (k, v) in saved { out[k] = v; }
-    if out["tmuxOpen"] == "devdock" { out["tmuxOpen"] = json!("hunt"); }
+    if out["tmuxOpen"] == crate::migration::OLD_TMUX_TARGET { out["tmuxOpen"] = json!("hunt"); }
     validate_appearance(&mut out);
     if !out["runtimes"].is_object() { out["runtimes"] = json!({}); }
     for (k, v) in default_rts.as_object().unwrap() {

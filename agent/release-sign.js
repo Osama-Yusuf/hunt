@@ -8,12 +8,9 @@
 //   node agent/release-sign.js raw <file>      writes <file>.sig (base64 Ed25519, for the agent's self-update)
 //
 // Key: $HUNT_RELEASE_KEY or ~/.config/hunt/release-key.pem
-const crypto = require('crypto'), fs = require('fs'), os = require('os'), path = require('path');
+const crypto = require('crypto'), fs = require('fs'), path = require('path');
 
-const keyPath = dir => path.join(os.homedir(), '.config', dir, 'release-key.pem');
-const KEY = process.env.HUNT_RELEASE_KEY ?? process.env.DEVDOCK_RELEASE_KEY ??
-  (fs.existsSync(keyPath('hunt')) || !fs.existsSync(keyPath('devdock')) ? keyPath('hunt') : keyPath('devdock'));
-const NS = process.argv[2] === 'sign-legacy' ? 'devdock-release' : 'hunt-release';
+const { KEY, NS } = require('../scripts/migration/release-key.js');
 const str = b => { b = Buffer.from(b); const n = Buffer.alloc(4); n.writeUInt32BE(b.length); return Buffer.concat([n, b]); };
 const raw = pub => pub.export({ format: 'der', type: 'spki' }).subarray(-32);
 const sshPub = pub => Buffer.concat([str('ssh-ed25519'), str(raw(pub))]);

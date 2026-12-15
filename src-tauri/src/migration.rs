@@ -18,6 +18,10 @@ pub const ACTION_DOMAIN: &str = "devdock-action-v1";
 
 pub const OLD_JOB_PREFIX: &str = "dev.devdock.";
 pub const OLD_CRON_OFF: &str = "#devdock-off# ";
+pub const OLD_TMUX_TARGET: &str = "devdock";
+pub const OLD_DELETE_SUFFIX: &str = ".devdock-deleting";
+pub const OLD_STAGING_PREFIX: &str = ".devdock-deleting-";
+pub const OLD_STAGING_ATTR: &str = "com.devdock.staging";
 pub const OLD_ID: &str = "com.devdock.desktop";
 pub const OLD_AGENT: &str = "devdock-agent";
 pub const OLD_SESSION: &str = "devdock-agent-";

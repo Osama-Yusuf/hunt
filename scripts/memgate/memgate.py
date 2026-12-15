@@ -16,8 +16,8 @@ import tempfile
 import threading
 import time
 
-
-
+# The comparison build may still use the previous desktop globals.
+PREVIOUS = json.loads(Path(__file__).with_name("migration.json").read_text())
 PROBE_DIR = None
 
 
@@ -25,7 +25,7 @@ def build_probe():
     """HUNT_PROBE if set (a prebuilt probe, so CI compiles once per job), else compile probe.swift
     once per process into a temp dir that lives until exit."""
     global PROBE_DIR
-    probe = os.environ.get("HUNT_PROBE", os.environ.get("DEVDOCK_PROBE"))
+    probe = os.environ.get("HUNT_PROBE", os.environ.get(PREVIOUS["probeEnv"]))
     if probe:
         return Path(probe).resolve()
     if PROBE_DIR is None:
@@ -42,18 +42,19 @@ def build_probe():
 # The probe may find its WebKit PIDs by elimination, so only one probe starts at a time.
 STARTING = threading.Lock()
 TOUR = Path(__file__).with_name("tour.js").read_text() + r"""await (async () => {
+    const machineView = (window.HuntViews || window[""" + json.dumps(PREVIOUS["views"]) + r"""]).machines;
     const pause = () => new Promise(resolve => setTimeout(resolve, 4000));
     for (const tab of dashboardTabs()) {
         setTab(tab);
         await pause();
     }
     setTab('machines');
-    (window.HuntViews || window.DevDockViews).machines.open(DEMO_MACHINE);
+    machineView.open(DEMO_MACHINE);
     await pause();
     const keys = machineTabs();
     if (!keys.length) throw Error('missing demo machine tabs');
     for (const key of keys) {
-        (window.HuntViews || window.DevDockViews).machines.tab(key);
+        machineView.tab(key);
         await pause();
     }
     setTab('home');
@@ -154,7 +155,8 @@ def demo_server(binary, resources):
 
 
 def start_probe(stack, binary, url, script, options, log, pre=""):
-    return launch(stack, [binary, url, "--pre", "window.__HUNT_APP__=true;window.__DEVDOCK_APP__=true;" + pre,
+    flags = f'window.__HUNT_APP__=true;window[{json.dumps(PREVIOUS["appFlag"])}]=true;'
+    return launch(stack, [binary, url, "--pre", flags + pre,
                           "--js", script, *options], log)
 
 

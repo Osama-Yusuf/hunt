@@ -44,7 +44,7 @@
       <td><span class="chip chip-mux" title="${esc(label(s.mux))}">${esc(label(s.mux))}</span></td>
       <td class="col-name"><span class="path-cell">${open
         ? `<button class="link-btn trunc" onclick="HuntViews.sessions.open(this.dataset.key)" data-key="${esc(s.key)}" title="${s.canOpen ? 'Open it here' : 'Show it in ' + esc(label(s.mux))}">${esc(s.name)}</button>`
-        : `<span class="trunc">${esc(s.name)}</span>`}${/^(hunt|devdock)-agent-/.test(s.name) ? '<span class="chip chip-agent" title="An agent Hunt started for you">agent run</span>' : ''}${stateHTML(s)}${agentStateHTML(s.agentState, true)}</span></td>
+        : `<span class="trunc">${esc(s.name)}</span>`}${HuntMigration.isAgentSession(s.name) ? '<span class="chip chip-agent" title="An agent Hunt started for you">agent run</span>' : ''}${stateHTML(s)}${agentStateHTML(s.agentState, true)}</span></td>
       <td class="col-path"><span class="path-cell">${s.cwd
         ? pathChip(s.cwd)
         : '<span class="code">—</span>'}${branchChip(s.branch)}${s.agents.map(a => agentHTML(a, agentNames(x => x.where?.mux === s.mux && x.where?.id === s.id).join('\n') || `${a} runs in this session${s.agentStatus ? ' · ' + s.agentStatus : ''}`)).join('')}</span></td>

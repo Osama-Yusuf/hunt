@@ -976,11 +976,11 @@
   // a marker in the same store (its own entry, so no "N hidden" list shows it): it runs once, and a later Show sticks
   function migrateHides(jobs) {
     const previous = hidden.map('jobs');
-    const legacy = Object.keys(previous).filter(k => k.startsWith('dev.devdock.'));
+    const legacy = Object.keys(previous).filter(k => k.startsWith(HuntMigration.previousJobPrefix));
     if (legacy.length) {
       const labels = new Set(jobs.filter(j => j.scope === 'user' && j.kind === 'launchd').map(j => j.label));
       for (const key of legacy) {
-        const dest = key.replace('dev.devdock.', 'dev.hunt.');
+        const dest = key.replace(HuntMigration.previousJobPrefix, 'dev.hunt.');
         if (!labels.has(key) && labels.has(dest)) {
           if (!Object.hasOwn(previous, dest)) previous[dest] = previous[key];
           delete previous[key];

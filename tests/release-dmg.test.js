@@ -14,7 +14,9 @@ test('release seals and verifies the volume icon before signing and notarizing',
     fs.writeFileSync(dest, body, { mode });
   };
   const stub = (name, body) => write('bin/' + name, '#!/bin/sh\nset -eu\n' + body, 0o755);
-  write('scripts/release.sh', fs.readFileSync(require.resolve('../scripts/release.sh')));
+  for (const script of ['scripts/release.sh', 'scripts/migration/release.sh']) {
+    write(script, fs.readFileSync(require.resolve('../' + script)));
+  }
   write('package.json', '{"version":"1"}');
   write('src-tauri/icons/icon.icns', 'fixture app icon');
   const bundle = 'src-tauri/target/release/bundle/';

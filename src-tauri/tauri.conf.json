@@ -33,7 +33,7 @@
       "../assets/trayTemplate@2x.png": "assets/trayTemplate@2x.png",
       "../assets/icon.png": "assets/icon.png",
       "../native/hunt-key": "native/hunt-key",
-      "../agent/install-agent.sh": "agent/install-agent.sh",
+      "../agent/migration/install-agent.sh": "agent/install-agent.sh",
       "../build.json": "build.json"
     },
     "macOS": {

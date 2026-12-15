@@ -1,6 +1,7 @@
 const { readFileSync } = require('node:fs');
 const vm = require('node:vm');
 
+const migration = readFileSync(require.resolve('../../public/js/migration.js'), 'utf8');
 const base = readFileSync(require.resolve('../../public/js/base.js'), 'utf8');
 
 // A var may redeclare a global function, but collides with any let, const or class.
@@ -18,6 +19,7 @@ function loadDashboardBase(context = {}) {
     }
   }
   context.document ??= { getElementById: () => null };
+  vm.runInNewContext(migration, context, { filename: 'migration.js' });
   vm.runInNewContext(base, context, { filename: 'base.js' });
   return context;
 }
@@ -31,6 +33,7 @@ function runDashboardScript(source, context) {
 
 // CommonJS view tests share Node's realm for strict object comparisons.
 function loadDashboardView(path) {
+  globalThis.HuntMigration = require('../../public/js/migration.js');
   globalThis.viewIcon = loadDashboardBase().viewIcon;
   return require(path);
 }

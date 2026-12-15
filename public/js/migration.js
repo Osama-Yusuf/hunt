@@ -1,3 +1,9 @@
+const HuntMigration = {
+  previousAgentBinary: 'devdock-agent',
+  previousJobPrefix: 'dev.devdock.',
+  isAgentSession: name => /^(hunt|devdock)-agent-/.test(name),
+};
+
 // Move dashboard preferences before either the dashboard or History reads them.
 // Retain a conflicting legacy value, including when the destination write fails.
 function migrateStorage(storage) {
@@ -11,7 +17,7 @@ function migrateStorage(storage) {
   }
 }
 
-if (typeof module !== 'undefined') module.exports = migrateStorage;
+if (typeof module !== 'undefined') module.exports = Object.assign(migrateStorage, HuntMigration);
 else {
-  try { migrateStorage(localStorage); } catch (e) { console.warn('Could not migrate dashboard preferences', e); }
+  try { if (typeof localStorage !== 'undefined') migrateStorage(localStorage); } catch (e) { console.warn('Could not migrate dashboard preferences', e); }
 }

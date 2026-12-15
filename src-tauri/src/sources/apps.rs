@@ -143,7 +143,7 @@ fn own_helper(exe: &Path, hunt: Option<&Path>, responsible: bool) -> bool {
 #[test]
 fn round3_only_protects_application_helpers() {
     let webkit = "/System/Library/Frameworks/WebKit.framework/Versions/A/XPCServices/com.apple.WebKit.WebContent.xpc/Contents/MacOS/com.apple.WebKit.WebContent";
-    for bundle in ["DevDock.app", "Hunt.app"] {
+    for bundle in ["Renamed.app", "Hunt.app"] {
         let root = Path::new("/Applications").join(bundle);
         let app = root.join("Contents/MacOS/Hunt");
         let protected = |path: &Path, responsible| own_helper(path, Some(&app), responsible);

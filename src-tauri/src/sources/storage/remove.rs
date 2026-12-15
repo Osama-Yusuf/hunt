@@ -6,7 +6,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 pub(super) fn legacy_staging(name: &str) -> bool {
-    name.strip_prefix('.').and_then(|s| s.strip_suffix(".hunt-deleting").or_else(|| s.strip_suffix(".devdock-deleting"))).is_some_and(|s| !s.is_empty())
+    name.strip_prefix('.').and_then(|s| s.strip_suffix(".hunt-deleting").or_else(|| s.strip_suffix(crate::migration::OLD_DELETE_SUFFIX))).is_some_and(|s| !s.is_empty())
 }
 
 pub(super) fn project_still_there(p: &Path) -> bool {
@@ -77,8 +77,8 @@ fn reclaim_staging(parent: &Path) {
         let name = name.to_string_lossy();
         let (original, suffix, attr) = if let Some((base, tail)) = name.rsplit_once(".hunt-deleting-") {
             (base, tail, STAGING_ATTR)
-        } else if let Some((base, tail)) = name.rsplit_once(".devdock-deleting-") {
-            (base, tail, "com.devdock.staging")
+        } else if let Some((base, tail)) = name.rsplit_once(crate::migration::OLD_STAGING_PREFIX) {
+            (base, tail, crate::migration::OLD_STAGING_ATTR)
         } else { continue };
         let Some((pid, serial)) = suffix.split_once('-') else { continue };
         if !original.starts_with('.') || original.len() < 2 || serial.parse::<u64>().is_err() { continue; }

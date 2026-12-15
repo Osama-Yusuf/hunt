@@ -1384,9 +1384,9 @@ mod tests {
 
     #[test]
     fn retry_binary_requires_a_recognized_agent_advertisement() {
-        for bin in [json!("devdock-agent"), json!("hunt-agent"), Value::Null, json!("unrecognized")] {
+        for bin in [json!(crate::migration::OLD_AGENT), json!("hunt-agent"), Value::Null, json!("unrecognized")] {
             let snap = clean(&json!({ "binary": bin })).unwrap();
-            if matches!(bin.as_str(), Some("hunt-agent" | "devdock-agent")) {
+            if matches!(bin.as_str(), Some("hunt-agent" | crate::migration::OLD_AGENT)) {
                 assert_eq!(snap["migrationBinary"], bin);
             } else { assert!(snap["migrationBinary"].is_null()); }
         }
@@ -1424,11 +1424,9 @@ mod tests {
     #[test]
     fn pairing_proof_matches_the_agents_hmac() {
         // Golden v1 pairing proof shared with the Go agent.
-        let mut mac = Hmac::<Sha256>::new_from_slice(b"tok").unwrap();
-        mac.update(b"devdock-pair-v1|aa|bb");
-        let proof: String = mac.finalize().into_bytes().iter().map(|x| format!("{x:02x}")).collect();
-        assert!(pair_proof_ok("tok", "aa", "bb", &proof));
-        assert!(!pair_proof_ok("tok", "aa", "bc", &proof));
+        let proof = "42e11d207e7851fa3abe35d6bc73f4a3b224a7fd77332a47ea642ac8cc787740";
+        assert!(pair_proof_ok("tok", "aa", "bb", proof));
+        assert!(!pair_proof_ok("tok", "aa", "bc", proof));
         assert!(!pair_proof_ok("tok", "aa", "bb", &proof[..10]));
         assert!(!pair_proof_ok("tok", "aa", "bb", "zz"));
         assert_eq!(key_code("abcdef0123456789ffff"), "ABCD EF01 2345 6789");

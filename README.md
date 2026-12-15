@@ -2,6 +2,8 @@
 
 <h1 align="center">Hunt</h1>
 
+<p align="center">Formerly DevDock</p>
+
 Find which project or coding agent started a dev server on your Mac, then jump to its session or stop the server.
 
 <picture>

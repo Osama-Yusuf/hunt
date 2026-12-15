@@ -1,0 +1,5 @@
+{
+  "probeEnv": "DEVDOCK_PROBE",
+  "appFlag": "__DEVDOCK_APP__",
+  "views": "DevDockViews"
+}

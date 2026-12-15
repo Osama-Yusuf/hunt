@@ -58,8 +58,7 @@ tmp/
 temp/
 
 # Hunt user settings
-devdock-settings.json
-hunt-settings.json
+*-settings.json
 
 # Built from native/*.swift
 native/hunt-key

@@ -4,6 +4,7 @@
 # Needs Go and the release key (see release-sign.js). Upload everything in dist/agent to the release.
 set -eu
 cd "$(dirname "$0")"
+. ../scripts/migration/release.sh
 V=$(node -p "require('../package.json').version")
 KEY=$(node release-sign.js pub | sed -n 's/^-X main.updateKey=//p')
 OUT=../dist/agent
@@ -11,11 +12,11 @@ rm -rf "$OUT"; mkdir -p "$OUT"
 for t in linux-amd64 linux-arm64 darwin-amd64 darwin-arm64; do
   GOOS=${t%-*} GOARCH=${t#*-} CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=$V -X main.updateKey=$KEY" -o "$OUT/hunt-agent-$t" .
   # Previously shipped installers still request this exact asset from latest.
-  cp "$OUT/hunt-agent-$t" "$OUT/devdock-agent-$t"
+  cp "$OUT/hunt-agent-$t" "$OUT/$previous_agent-$t"
 done
 cp install-agent.sh "$OUT/"
 cd "$OUT"
-shasum -a 256 hunt-agent-* devdock-agent-* > SHA256SUMS
+shasum -a 256 hunt-agent-* "$previous_agent"-* > SHA256SUMS
 node ../../agent/release-sign.js sign SHA256SUMS
 node ../../agent/release-sign.js sign-legacy SHA256SUMS
 # self-update manifest; expires so an old signed manifest can't be replayed forever

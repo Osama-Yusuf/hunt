@@ -17,11 +17,7 @@
 # so the updater's copy is stapled too, and this script does the same for the dmg.
 set -eu
 cd "$(dirname "$0")/.."
-release_file() {
-  current="$HOME/.config/hunt/$1"
-  legacy="$HOME/.config/devdock/$1"
-  if [ -f "$current" ] || [ ! -f "$legacy" ]; then echo "$current"; else echo "$legacy"; fi
-}
+. scripts/migration/release.sh
 N=$(release_file notary.env); [ -f "$N" ] && . "$N"
 V=$(node -p "require('./package.json').version")
 OUT=dist/app
@@ -29,10 +25,8 @@ T=src-tauri/target/release/bundle
 
 KEY=${TAURI_SIGNING_PRIVATE_KEY:-$(cat "$(release_file updater.key)")}
 export TAURI_SIGNING_PRIVATE_KEY="$KEY" TAURI_SIGNING_PRIVATE_KEY_PASSWORD="${TAURI_SIGNING_PRIVATE_KEY_PASSWORD:-}"
-ID=${HUNT_SIGN_IDENTITY-${DEVDOCK_SIGN_IDENTITY:-$(security find-identity -v -p codesigning | sed -n 's/.*"\(Developer ID Application: [^"]*\)".*/\1/p' | head -1)}}
-if [ -z "$ID" ] && security find-identity -p codesigning | grep -q '"Hunt Local Signing"'; then ID="Hunt Local Signing"; fi
-if [ -z "$ID" ] && security find-identity -p codesigning | grep -q '"DevDock Local Signing"'; then ID="DevDock Local Signing"; fi
-[ -n "$ID" ] || [ "${HUNT_ADHOC-${DEVDOCK_ADHOC:-}}" = 1 ] || { echo "No signing identity: users would lose Hunt's permissions on this update. Unlock the keychain, or set HUNT_ADHOC=1"; exit 1; }
+ID=$(release_identity)
+[ -n "$ID" ] || [ "$(release_adhoc)" = 1 ] || { echo "No signing identity: users would lose Hunt's permissions on this update. Unlock the keychain, or set HUNT_ADHOC=1"; exit 1; }
 # a Developer ID (by name or hash) must be notarized, so check the credentials before a long build
 DEVID=; [ -n "$ID" ] && security find-identity -v -p codesigning | grep -F "$ID" | grep -q '"Developer ID Application' && DEVID=1
 if [ -n "$DEVID" ] && ! { [ -n "${APPLE_API_KEY:-}" ] && [ -n "${APPLE_API_ISSUER:-}" ] && [ -n "${APPLE_API_KEY_PATH:-}" ]; } \

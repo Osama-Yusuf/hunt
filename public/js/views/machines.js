@@ -887,9 +887,9 @@
   }
 
   // Older agents did not advertise their installed binary name.
-  const agentBinary = m => m.snap && !m.snap.huntAgent ? 'devdock-agent' : 'hunt-agent';
+  const agentBinary = m => m.snap && !m.snap.huntAgent ? HuntMigration.previousAgentBinary : 'hunt-agent';
   function agentCommands(m, action) {
-    const names = m.snap ? [agentBinary(m)] : ['hunt-agent', 'devdock-agent'];
+    const names = m.snap ? [agentBinary(m)] : ['hunt-agent', HuntMigration.previousAgentBinary];
     return names.map(bin => `sudo /usr/local/bin/${bin} ${action}`);
   }
   let updateTimer;
@@ -914,7 +914,7 @@
       }
     }
     if (s.pendingRename) {
-      const capable = ['hunt-agent', 'devdock-agent'].includes(s.migrationBinary);
+      const capable = ['hunt-agent', HuntMigration.previousAgentBinary].includes(s.migrationBinary);
       const command = capable ? `sudo /usr/local/bin/${s.migrationBinary} migrate` : agentCommands(m, 'update')[0];
       status += `${status ? ' · ' : ''}Service rename pending · ${capable ? 'Run' : 'Update the agent first with'} <code>${command}</code> ` + copyItem(command, 'command');
     }
