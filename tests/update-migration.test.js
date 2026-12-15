@@ -50,3 +50,23 @@ test('a dashboard reload recognizes either native window before laying out the t
     assert.equal(Boolean(window.__HUNT_APP__), native);
   }
 });
+
+test('the previous executable resolves to the main binary inside the same bundle', () => {
+  const name = require('../src-tauri/tauri.conf.json').mainBinaryName;
+  const dir = path.resolve(tauri, compat.MacOS);
+  assert.equal(fs.readlinkSync(path.join(dir, 'DevDock')), name);
+});
+
+test('the packaged previous entry point runs a v1.9.27 agent spec', {
+  skip: !process.env.HUNT_TEST_APP,
+}, t => {
+  const dir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'hunt runner '));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(dir, 'spec.json'), JSON.stringify({
+    agent: 'codex', bin: '/usr/bin/true', cwd: dir, request: 'fixture', prompt: 'fixture',
+  }));
+  const exe = path.resolve(process.env.HUNT_TEST_APP, 'Contents/MacOS/DevDock');
+  execFileSync(exe, ['run-agent', dir], { timeout: 5000 });
+  assert.ok(fs.existsSync(path.join(dir, 'raw.jsonl')));
+  assert.match(fs.readFileSync(path.join(dir, 'events.jsonl'), 'utf8'), /"t":"done"/);
+});
