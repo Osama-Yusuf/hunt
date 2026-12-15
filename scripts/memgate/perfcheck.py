@@ -15,7 +15,7 @@ import subprocess
 import sys
 import tempfile
 
-from memgate import build_probe, demo_server, growth_rate, start_probe, wait_log
+from memgate import app_name, build_probe, demo_server, growth_rate, start_probe, wait_log
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
@@ -48,12 +48,12 @@ def release_key(toolchain, env):
 
 def release_binary(tree, target):
     output = subprocess.check_output(["sh", HERE / "build.sh", "release", tree, "--target-dir", target,
-                                      "--bin", "devdock", "--message-format=json-render-diagnostics"], text=True)
+                                      "--message-format=json-render-diagnostics"], text=True)
     binaries = {Path(msg["executable"]) for msg in map(json.loads, output.splitlines())
-                if msg["reason"] == "compiler-artifact" and msg["target"]["name"] == "devdock"
+                if msg["reason"] == "compiler-artifact"
                 and "bin" in msg["target"]["kind"] and msg.get("executable")}
     if len(binaries) != 1:
-        raise RuntimeError(f"expected one devdock executable from Cargo in {tree}, got {binaries}")
+        raise RuntimeError(f"expected one hunt executable from Cargo in {tree}, got {binaries}")
     binary = binaries.pop()
     if not binary.is_file() or not os.access(binary, os.X_OK):
         raise RuntimeError(f"Cargo reported an unusable executable: {binary}")
@@ -77,11 +77,11 @@ def builds(ref):
             try:
                 prepare(base)
                 toolchain = subprocess.check_output(["rustc", "-vV"], cwd=base / "src-tauri")
-                cache_bin = CACHE / commit / release_key(toolchain, os.environ) / "devdock"
+                cache_bin = CACHE / commit / release_key(toolchain, os.environ) / "hunt"
                 if not cache_bin.is_file():
                     base_bin = release_binary(base, CACHE / "base-target")
                     cache_bin.parent.mkdir(parents=True, exist_ok=True)
-                    staged = shutil.copy2(base_bin, Path(tmp) / "devdock")
+                    staged = shutil.copy2(base_bin, Path(tmp) / "hunt")
                     os.replace(staged, cache_bin)
                 else:
                     print("Using cached base release", flush=True)
@@ -174,7 +174,7 @@ def measure(build, probe, tabs, warmup, seconds):
         timeout = warmup + seconds + max(35, seconds // 5)
         child = start_probe(stack, probe, url, script,
                             ["--profile-pid", str(server.pid), "--seconds", str(timeout + 5)], log,
-                            pre=f"localStorage.setItem('devdock:tab', {json.dumps(tabs[0])});")
+                            pre=f"localStorage.setItem('{app_name(build[1])}:tab', {json.dumps(tabs[0])});")
         wait_log(child, log, "^tour complete$", timeout, "scenario " + ", ".join(tabs))
         if server.poll() is not None:
             raise RuntimeError("demo server exited during profile")
@@ -350,11 +350,11 @@ def test_release_settings():
 
     with tempfile.TemporaryDirectory() as tmp:
         target = Path(tmp)
-        binary = target / "triple/release/devdock"
+        binary = target / "triple/release/hunt"
         binary.parent.mkdir(parents=True)
         binary.touch(mode=0o755)
         artifact = dict(reason="compiler-artifact", executable=str(binary),
-                        target={"name": "devdock", "kind": ["bin"]})
+                        target={"name": "hunt", "kind": ["bin"]})
         messages = [dict(artifact, executable=str(target / "helper"),
                          target={"name": "build-script-build", "kind": ["custom-build"]}),
                     dict(artifact, executable=None), artifact, {"reason": "build-finished"}]

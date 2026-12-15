@@ -17,7 +17,7 @@
   const exitCode = c => +(String(c.status).match(/Exited \((\d+)\)/)?.[1] ?? NaN);
   const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
 
-  window.DevDockSuggest = function (items) {
+  window.HuntSuggest = function (items) {
     const out = [];
     const add = (score, icon, text) => out.push({ score, icon: I[icon], text });
     const of = k => items.filter(i => i.kind === k);

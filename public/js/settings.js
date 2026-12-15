@@ -1,4 +1,4 @@
-// Dashboard globals: $, AGENT_ICONS, DevDock, Onboarding, RexHint, TabPrefs, confirmDialog,
+// Dashboard globals: $, AGENT_ICONS, Hunt, Onboarding, RexHint, TabPrefs, confirmDialog,
 // currentSettings, editorName, editors, esc, loadPorts, requestNotificationPermission,
 // runtimeIconHTML, showToast, sourceAction, tildify, updateExportVisibility.
 // Preferences shared by the settings form, dashboard and views.
@@ -39,7 +39,7 @@ async function openSettings() {
   $('diskLowGB').value = String(currentSettings.diskLowGB ?? 15);
   $('weeklyClean').checked = currentSettings.weeklyClean === true;
   $('autoUpdateToggle').checked = currentSettings.autoUpdate !== false;
-  $('tmuxOpen').value = currentSettings.tmuxOpen || 'devdock';
+  $('tmuxOpen').value = currentSettings.tmuxOpen === 'terminal' ? 'terminal' : 'hunt';
   fillAgentSettings();
   loadAgentModels();
   editors = await fetch('/api/editors').then(r => r.json()).catch(() => []);
@@ -80,7 +80,7 @@ async function openSettings() {
 
 // Only installed agents can be picked; the list comes from the agents source
 function fillAgentSettings() {
-  const list = DevDock.sourceData.agents?.agents || [];
+  const list = Hunt.sourceData.agents?.agents || [];
   const pick = list.find(a => a.installed && a.id === currentSettings.agent) || list.find(a => a.installed);
   $('agentsEnabled').checked = !!currentSettings.agentsEnabled;
   $('agentSelect').innerHTML = list.map(a => `<option value="${a.id}" ${a.installed ? '' : 'disabled'} ${a === pick ? 'selected' : ''}>${esc(a.label)}</option>`).join('');
@@ -94,7 +94,7 @@ function fillAgentSettings() {
 // The agent as a card with its logo; the hidden select keeps the value the save reads
 const AGENT_TINT = { claude: '#D97757', codex: '#10A37F', opencode: '#60A5FA' }; // each agent's own color on its card
 function paintAgentCards() {
-  const list = DevDock.sourceData.agents?.agents || [];
+  const list = Hunt.sourceData.agents?.agents || [];
   const cur = $('agentSelect').value;
   $('agentCards').innerHTML = list.length ? list.map(a => {
     const ico = AGENT_ICONS[a.label];
@@ -253,7 +253,7 @@ async function saveSettings(what) {
 
   const tabsChanged = JSON.stringify(TabPrefs.clean(currentSettings.hiddenTabs)) !== JSON.stringify(TabPrefs.clean(body.hiddenTabs));
   currentSettings = { ...currentSettings, ...body };
-  if (tabsChanged) DevDock.applyTabs(body.hiddenTabs);
+  if (tabsChanged) Hunt.applyTabs(body.hiddenTabs);
   updateExportVisibility(body.showExport);
   document.documentElement.dataset.tabs = body.tabLabels;
   document.querySelectorAll('.agents-dep').forEach(r => r.classList.toggle('is-off', !body.agentsEnabled));
@@ -317,7 +317,7 @@ $('updateCheck').addEventListener('click', async () => {
   if (u.error && !u.state) { $('updateStatus').textContent = ' · ' + u.error; $('updateCheck').textContent = 'Try again'; $('updateCheck').disabled = false; }
   else showUpdate(u.state ? u : { ...update, state: 'error', error: u.error });
 });
-const PANE_KEY = 'devdock:settings-pane';
+const PANE_KEY = 'hunt:settings-pane';
 function showPane(name) {
   const btns = [...$('settingsNav').querySelectorAll('button[data-pane]')];
   if (!btns.some(b => b.dataset.pane === name)) name = btns[0].dataset.pane;

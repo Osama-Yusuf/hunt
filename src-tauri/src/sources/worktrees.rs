@@ -205,7 +205,7 @@ mod tests {
 
     #[tokio::test]
     async fn lists_and_removes_only_a_clean_worktree() {
-        let dir = std::env::temp_dir().join(format!("devdock-wt-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("hunt-wt-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let r = dir.join("repo");
         std::fs::create_dir_all(&r).unwrap();

@@ -25,10 +25,11 @@ type Scope struct {
 }
 
 type Config struct {
-	Listen   string `json:"listen"`    // ":7337"
-	MasterFP string `json:"master_fp"` // SHA-256 of the master's certificate, hex
-	Networks string `json:"networks"`  // "private" (LAN, Tailscale, link-local) or "any"
-	Scope    Scope  `json:"scope"`
+	ServiceMode string `json:"service_mode,omitempty"`
+	Listen      string `json:"listen"`    // ":7337"
+	MasterFP    string `json:"master_fp"` // SHA-256 of the master's certificate, hex
+	Networks    string `json:"networks"`  // "private" (LAN, Tailscale, link-local) or "any"
+	Scope       Scope  `json:"scope"`
 	// Hunt's Secure Enclave public key (base64 SPKI): every action must be signed by it
 	ActionKey string `json:"action_key,omitempty"`
 }
@@ -49,18 +50,46 @@ type Paths struct{ Config, State, Bin string }
 
 func defaultPaths() Paths {
 	if runtime.GOOS == "darwin" {
-		d := "/Library/Application Support/DevDock Agent"
-		return Paths{Config: filepath.Join(d, "config.json"), State: filepath.Join(d, "state"), Bin: "/usr/local/bin/devdock-agent"}
+		d := "/Library/Application Support/Hunt Agent"
+		return Paths{Config: filepath.Join(d, "config.json"), State: filepath.Join(d, "state"), Bin: "/usr/local/bin/hunt-agent"}
 	}
-	return Paths{Config: "/etc/devdock-agent/config.json", State: "/var/lib/devdock-agent", Bin: "/usr/local/bin/devdock-agent"}
+	return Paths{Config: "/etc/hunt-agent/config.json", State: "/var/lib/hunt-agent", Bin: "/usr/local/bin/hunt-agent"}
 }
 
-// DEVDOCK_AGENT_HOME runs everything from one folder, for tests and unprivileged trials
+// HUNT_AGENT_HOME runs everything from one folder, for tests and unprivileged trials
 func paths() Paths {
-	if h := os.Getenv("DEVDOCK_AGENT_HOME"); h != "" {
-		return Paths{Config: filepath.Join(h, "config.json"), State: filepath.Join(h, "state"), Bin: filepath.Join(h, "devdock-agent")}
+	if h := agentEnv("AGENT_HOME"); h != "" {
+		bin := filepath.Join(h, "hunt-agent")
+		old := filepath.Join(h, oldAgent)
+		if self, _ := os.Executable(); filepath.Base(self) == oldAgent {
+			if info, err := os.Lstat(old); err == nil && info.Mode().IsRegular() {
+				bin = old
+			}
+		}
+		return Paths{Config: filepath.Join(h, "config.json"), State: filepath.Join(h, "state"), Bin: bin}
 	}
-	return defaultPaths()
+	self, _ := os.Executable()
+	return installedPaths(self, legacyPaths(), defaultPaths())
+}
+
+func installedPaths(self string, old, current Paths) Paths {
+	switch self {
+	case old.Bin:
+		return old
+	case current.Bin:
+		return current
+	}
+	// Only a standalone executable needs to discover the installation.
+	currentConfig, currentErr := present(current.Config)
+	if !currentConfig && currentErr == nil {
+		if found, err := present(old.Config); found || err != nil {
+			return old
+		}
+		if found, err := present(old.State); found || err != nil {
+			return old
+		}
+	}
+	return current
 }
 
 func loadConfig(p string) (*Config, error) {
@@ -85,6 +114,10 @@ func loadConfig(p string) (*Config, error) {
 }
 
 func writeJSON(p string, v any, mode os.FileMode) error {
+	return writeOwnedJSON(p, v, mode, -1, -1)
+}
+
+func writeOwnedJSON(p string, v any, mode os.FileMode, uid, gid int) error {
 	b, err := json.MarshalIndent(v, "", "  ")
 	if err != nil {
 		return err
@@ -97,6 +130,12 @@ func writeJSON(p string, v any, mode os.FileMode) error {
 	defer os.Remove(f.Name())
 	if _, err = f.Write(append(b, '\n')); err == nil {
 		err = f.Chmod(mode)
+	}
+	if err == nil && uid >= 0 {
+		err = f.Chown(uid, gid)
+	}
+	if err == nil {
+		err = f.Sync()
 	}
 	if cerr := f.Close(); err == nil {
 		err = cerr

@@ -9,13 +9,13 @@
 
   // Live counts, undefined until a source has reported
   function counts() {
-    const d = DevDock.sourceData;
+    const d = Hunt.sourceData;
     return {
-      servers: DevDock.portCount?.(),
+      servers: Hunt.portCount?.(),
       sessions: d.sessions?.sessions?.length,
       // each the headline its own tab shows (containers.js, apps.js)
-      containers: d.containers && DevDockViews.containers.running(d.containers),
-      apps: d.apps && DevDockViews.apps.count(d.apps),
+      containers: d.containers && HuntViews.containers.running(d.containers),
+      apps: d.apps && HuntViews.apps.count(d.apps),
       coding: d.coding?.agents?.length,
       machines: d.machines?.machines?.length,
       storage: d.storage?.disk?.free,
@@ -63,7 +63,7 @@
       card.setAttribute('aria-pressed', picked.has(t));
     });
     document.addEventListener('keydown', onKey, true);
-    document.addEventListener('devdock:source', refresh);
+    document.addEventListener('hunt:source', refresh);
     poll = setInterval(refresh, 1000); // ports arrive on their own channel
     go(0);
   }
@@ -139,7 +139,7 @@
     const tiles = root.querySelector('.ob-tiles');
     tiles?.style.setProperty('--n', Math.max(1, tiles.querySelectorAll('[data-tile]:not([hidden])').length));
     const free = root.querySelector('[data-free]');
-    if (free) paintFree(free, DevDock.sourceData.storage);
+    if (free) paintFree(free, Hunt.sourceData.storage);
   }
 
   // The Storage tab's own "found" total (storage.rs: the Clean list's group totals summed), so both
@@ -215,15 +215,15 @@
   async function finish(hidden, fly) {
     if (!root || root.classList.contains('ob-leaving')) return;
     hidden = TabPrefs.clean(hidden);
-    const changed = String(hidden.sort()) !== String([...DevDock.hiddenTabs()].sort());
+    const changed = String(hidden.sort()) !== String([...Hunt.hiddenTabs()].sort());
     if (hidden.includes('storage')) stopOurScan();
     scanOurs = false; // a scan Storage keeps is the Storage tab's now
     putSettings({ onboarded: true, hiddenTabs: hidden })
       .then(ok => { if (!ok) window.showToast?.('Could not save your tabs', 'warn'); });
     const chips = fly && !calm() ? [...root.querySelectorAll('[data-fly]')].map(el => [el.dataset.fly, el.querySelector('svg').getBoundingClientRect()]) : [];
-    if (changed) DevDock.applyTabs(hidden);
+    if (changed) Hunt.applyTabs(hidden);
     document.removeEventListener('keydown', onKey, true);
-    document.removeEventListener('devdock:source', refresh);
+    document.removeEventListener('hunt:source', refresh);
     clearInterval(poll);
     const el = root;
     root = null;

@@ -13,6 +13,7 @@ use tauri::tray::TrayIconBuilder;
 use tauri::{AppHandle, Manager, RunEvent, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 
 static LOCKED: AtomicBool = AtomicBool::new(true);
+static PRIVATE_WEBKIT: AtomicBool = AtomicBool::new(false);
 static ASKING: AtomicBool = AtomicBool::new(false);
 static QUITTING: AtomicBool = AtomicBool::new(false);
 
@@ -36,6 +37,7 @@ fn show(app: &AppHandle) {
     };
     let handle = app.clone();
     let built = WebviewWindowBuilder::new(app, "main", WebviewUrl::External(url(&start)))
+        .incognito(demo_mode() || PRIVATE_WEBKIT.load(Ordering::SeqCst))
         .title("Hunt")
         .inner_size(1400.0, 850.0)
         .min_inner_size(800.0, 500.0)
@@ -45,7 +47,7 @@ fn show(app: &AppHandle) {
         // 21 centres the 16pt buttons in the page's 38px title bar
         .traffic_light_position(tauri::LogicalPosition::new(16.0, 21.0))
         .background_color(tauri::window::Color(12, 13, 15, 255))
-        .initialization_script("window.__DEVDOCK_APP__ = true;")
+        .initialization_script("window.__HUNT_APP__ = true;")
         // nothing but the lock page while locked; the lock page's button asks again
         .on_navigation(move |u| {
             // links away from Hunt open in the browser, not in this window
@@ -77,7 +79,7 @@ fn unlock(app: &AppHandle) {
     let app = app.clone();
     std::thread::spawn(move || {
         // a demo with its own data folder holds nothing real, so recording takes need no Touch ID
-        let isolated = crate::state::ctx().demo && std::env::var_os("DEVDOCK_DATA").is_some();
+        let isolated = crate::state::ctx().demo && crate::migration::var_os("HUNT_DATA").is_some();
         let ok = isolated || crate::mac::authenticate("unlock");
         ASKING.store(false, Ordering::SeqCst);
         let Some(w) = app.get_webview_window("main") else { return };
@@ -103,13 +105,13 @@ fn lock(app: &AppHandle) {
     if let Some(w) = app.get_webview_window("main") { let _ = w.navigate(url("/lock")); }
 }
 
-/// A menu command for the page (window.devdockCommand), opening the window first if needed
+/// A menu command for the page (window.huntCommand), opening the window first if needed
 fn command(app: &AppHandle, cmd: &str) {
     let fresh = app.get_webview_window("main").is_none();
     show(app);
     if fresh || LOCKED.load(Ordering::SeqCst) { return; }
     if let Some(w) = app.get_webview_window("main") {
-        let _ = w.eval(format!("window.devdockCommand?.({})", serde_json::json!(cmd)));
+        let _ = w.eval(format!("window.huntCommand?.({})", serde_json::json!(cmd)));
     }
 }
 
@@ -193,36 +195,68 @@ fn on_menu(app: &AppHandle, id: &str) {
 
 /// Where public/, views/ and the helpers live: the bundle's Resources, or the repo in development
 fn resources(app: &AppHandle) -> std::path::PathBuf {
-    if let Some(p) = std::env::var_os("DEVDOCK_RES") { return p.into(); }
+    if let Some(p) = crate::migration::var_os("HUNT_RES") { return p.into(); }
     match app.path().resource_dir() {
         Ok(r) if r.join("public/index.html").exists() => r,
         _ => std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().to_path_buf(),
     }
 }
 
+fn demo_mode() -> bool { crate::migration::var("HUNT_DEMO").as_deref() == Ok("1") }
+
 /// Data dir, settings file and demo flag, with the same env overrides the Node app had
-fn start(res: std::path::PathBuf) -> &'static crate::state::Ctx {
-    let data: std::path::PathBuf = std::env::var_os("DEVDOCK_DATA").map(Into::into).unwrap_or_else(|| crate::util::home().join("Library/Application Support/DevDock"));
-    let settings = std::env::var_os("DEVDOCK_SETTINGS").map(Into::into).unwrap_or_else(|| data.join("devdock-settings.json"));
-    let c = crate::state::init(res, data, settings, std::env::var("DEVDOCK_DEMO").as_deref() == Ok("1"));
+fn start(res: std::path::PathBuf, desktop: bool) -> &'static crate::state::Ctx {
+    let demo = demo_mode();
+    let home = crate::util::home();
+    let data = crate::migration::var_os("HUNT_DATA").map(Into::into);
+    let settings = crate::migration::var_os("HUNT_SETTINGS").map(Into::into);
+    let (data, settings, ready) = if demo {
+        let (data, settings) = crate::migration::demo_paths(&home, data, settings)
+            .unwrap_or_else(|e| { eprintln!("Invalid demo directory: {e}"); std::process::exit(1) });
+        (data, settings, true)
+    } else {
+        crate::migration::startup_paths(&home, data, settings, || {
+            if desktop && PRIVATE_WEBKIT.load(Ordering::SeqCst) {
+                return Err(std::io::Error::other("Desktop store handoff is pending"));
+            }
+            crate::migration::require_previous_quit()
+        })
+    };
+    if ready && desktop && crate::migration::var_os("HUNT_STORAGE_ROOT").is_none() && !demo {
+        if let Err(e) = crate::migration::login_item(&res, &data) { crate::migration::warn(format!("Login item migration: {e}")); }
+        match crate::migration::wait_for_previous_quit() {
+            Ok(()) => crate::sources::jobs::Jobs::default().migrate(&data),
+            Err(e) => crate::migration::warn(format!("Job migration will retry on the next launch: {e}")),
+        }
+    }
+    let c = crate::state::init(res, data, settings, demo);
     tauri::async_runtime::spawn(c.ports_loop());
     tauri::async_runtime::spawn(c.housekeeping());
     for id in crate::sources::IDS { tauri::async_runtime::spawn(c.sources.run(c, id)); }
     c
 }
 
-/// `DevDock serve`: the backend alone, no window (tests, and a browser on localhost). No Touch ID
+/// `Hunt serve`: the backend alone, no window (tests, and a browser on localhost). No Touch ID
 /// here: whoever started it gets the key on stdout.
 pub fn serve() {
-    let res = std::env::var_os("DEVDOCK_RES").map(Into::into).unwrap_or_else(|| std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().to_path_buf());
+    let res = crate::migration::var_os("HUNT_RES").map(Into::into).unwrap_or_else(|| std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().to_path_buf());
     let l = crate::server::bind().unwrap_or_else(|e| { eprintln!("Hunt: port {} is taken ({e})", crate::server::port()); std::process::exit(1) });
     println!("Hunt: open http://127.0.0.1:{}/__auth/{}", crate::server::port(), crate::auth::issue());
-    tauri::async_runtime::block_on(async move { start(res); crate::server::serve(l).await });
+    tauri::async_runtime::block_on(async move { start(res, false); crate::server::serve(l).await });
+}
+
+fn focus_previous() -> bool {
+    use objc2_app_kit::{NSApplicationActivationOptions, NSRunningApplication};
+    let apps = NSRunningApplication::runningApplicationsWithBundleIdentifier(
+        &objc2_foundation::NSString::from_str(crate::migration::OLD_ID));
+    apps.iter().find(|app| crate::migration::previous_uses_store(app.processIdentifier())).is_some_and(|app| crate::migration::wake_previous() ||
+        app.activateWithOptions(NSApplicationActivationOptions::empty()))
 }
 
 /// Another program has Hunt's port (an old Hunt still in the menu bar, say): say so and stop
 fn taken(e: std::io::Error) -> ! {
-    let msg = format!("Port {} is in use ({e}). If you have DevDock, use Settings > Check for updates in DevDock to keep DevDock.app in place. To install Hunt.app from the disk image, quit DevDock and move DevDock.app to the Trash first. If another app is using the port, quit it and reopen Hunt.", crate::server::port());
+    if e.kind() == std::io::ErrorKind::AddrInUse && focus_previous() { std::process::exit(0); }
+    let msg = format!("Port {} is in use ({e}). Quit the copy already running on this port and reopen Hunt.", crate::server::port());
     let _ = std::process::Command::new("/usr/bin/osascript")
         .args(["-e", "on run argv", "-e", "display alert \"Hunt can't start\" message (item 1 of argv) as critical", "-e", "end run", &msg]).status();
     std::process::exit(1)
@@ -245,7 +279,22 @@ pub fn run() {
         .setup(|app| {
             let listener = crate::server::bind().unwrap_or_else(|e| taken(e));
             let h = app.handle().clone();
-            start(resources(&h));
+            let home = crate::util::home();
+            let previous = if demo_mode() { None } else {
+                let custom = crate::migration::var_os("HUNT_DATA");
+                crate::migration::desktop_stores(&home, custom.as_deref().map(std::path::Path::new),
+                    crate::migration::require_previous_quit, crate::migration::reserve_previous_socket)
+                    .unwrap_or_else(|e| {
+                        PRIVATE_WEBKIT.store(true, Ordering::SeqCst);
+                        crate::migration::warn(format!("Desktop store handoff: {e}. Using a private web view for this launch."));
+                        None
+                    })
+            };
+            start(resources(&h), true);
+            if let Some(socket) = previous {
+                let handle = h.clone();
+                crate::migration::listen_for_previous(socket, move || show(&handle));
+            }
             crate::update::start(h.clone());
             crate::state::set_notifier(crate::mac::notify);
             tauri::async_runtime::spawn(crate::server::serve(listener));
@@ -264,6 +313,7 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("Hunt failed to start")
         .run(|app, e| match e {
+            RunEvent::Exit => crate::migration::release_socket(),
             RunEvent::ExitRequested { api, code: None, .. } if !QUITTING.load(Ordering::SeqCst) => api.prevent_exit(),
             RunEvent::Reopen { .. } => show(app),
             _ => {}

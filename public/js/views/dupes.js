@@ -19,7 +19,7 @@
     check: svg('<path d="M12 2l7 3v6c0 5-3.5 8.5-7 11-3.5-2.5-7-6-7-11V5z"/><polyline points="9 12 11 14 15 10"/>'),
     eye: svg('<path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/>'),
   };
-  const reviewer = () => { const d = DevDock.sourceData.agents, l = d?.enabled ? d.agents.filter(x => x.installed) : []; return l.find(x => x.id === 'claude') || l[0]; };
+  const reviewer = () => { const d = Hunt.sourceData.agents, l = d?.enabled ? d.agents.filter(x => x.installed) : []; return l.find(x => x.id === 'claude') || l[0]; };
   const pickedSize = () => (st?.groups || []).reduce((s, g) => s + g.files.filter(f => picks.has(f.path)).length * g.size, 0);
 
   // a new search: every copy but the oldest. After that, each group always keeps at least one
@@ -50,7 +50,7 @@
     if (!st || (!st.at && !st.running)) {
       el.html = emptyHero({ title: 'Find files you have twice', icon: I.copy,
         text: "Compares files of 1 MB or more in your home folder, byte for byte. Library, hidden folders, app bundles and code projects are left out. Uses the map's last scan.",
-        act: ['Find duplicates', 'DevDockDupes.find()'] });
+        act: ['Find duplicates', 'HuntDupes.find()'] });
       return;
     }
     if (st.running) {
@@ -91,7 +91,7 @@
     const res = await sourceAction('agents', 'start', { agent: r0.id, request, readOnly: true, cwd: '',
       items: top.map(({ g, f, keep }) => ({ kind: 'file', name: tilde(f.path), facts: { path: f.path, size: fmtBytes(g.size), kept: keep.path, modified: date(f.mtime), keptModified: date(keep.mtime) } })) });
     if (!res) return false;
-    window.DevDockAgents?.show(res.id, { agent: r0.id, label: r0.label, request, readOnly: true });
+    window.HuntAgents?.show(res.id, { session: res.session, agent: r0.id, label: r0.label, request, readOnly: true });
     return true;
   }
 
@@ -107,7 +107,7 @@
       <div class="st-plan dp-plan"><ul>${rows.map(({ g, f, keep }) => `<li data-path="${esc(f.path)}"><span class="dp-st"></span>
         <span class="dp-rv"><b title="${esc(f.path)}">${esc(base(f.path))}</b><span title="${esc(f.path)}">${esc(dir(f.path))}</span><em title="${esc(keep.path)}">Copy of ${esc(base(keep.path))} in ${esc(dir(keep.path))}, which stays</em></span><b class="dp-sz">${fmtBytes(g.size)}</b></li>`).join('')}</ul></div>
       <p class="st-fine">Found by size and a SHA-256 of every byte. Right before each copy moves, Hunt compares it byte for byte with the copy that stays: one that differs, or whose kept copy is gone, stays put. Everything goes to the Trash: Put Back undoes it.</p>
-      <div class="st-review-btns">${r0 ? `<button class="sel-ask ask-${esc(r0.id)} st-ask" id="dpAsk" title="${esc(r0.label)} looks at each copy and the one that stays, and flags anything that isn't safe to trash. Read-only.">${window.DevDockGlyph?.(r0.id) || ''}<span>Ask ${esc(r0.label)}</span></button>` : ''}<button class="hbtn" id="dpCancel">Cancel</button><button class="st-go" id="dpGo">Move to the Trash · ${fmtBytes(total)}</button></div>
+      <div class="st-review-btns">${r0 ? `<button class="sel-ask ask-${esc(r0.id)} st-ask" id="dpAsk" title="${esc(r0.label)} looks at each copy and the one that stays, and flags anything that isn't safe to trash. Read-only.">${window.HuntGlyph?.(r0.id) || ''}<span>Ask ${esc(r0.label)}</span></button>` : ''}<button class="hbtn" id="dpCancel">Cancel</button><button class="st-go" id="dpGo">Move to the Trash · ${fmtBytes(total)}</button></div>
     </div>`;
     document.body.appendChild(ov);
     requestAnimationFrame(() => ov.classList.add('in'));
@@ -157,7 +157,7 @@
     paint();
   }
 
-  window.DevDockDupes = {
+  window.HuntDupes = {
     show(host) {
       if (el !== host) { if (el) this.unmount(); el = host; el.addEventListener('click', onClick); el.addEventListener('change', onChange); }
       if (st) paint();

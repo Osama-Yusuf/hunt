@@ -10,8 +10,8 @@ function load(over = {}) {
   const searchInput = { value: '' };
   let nextId = 0;
   const ctx = {
-    DevDock: { tab: 'containers', sourceData: { k8s: { kubectl: true, contexts: [{ name: 'a' }, { name: 'b' }] } } },
-    DevDockViews: {}, window: {},
+    Hunt: { tab: 'containers', sourceData: { k8s: { kubectl: true, contexts: [{ name: 'a' }, { name: 'b' }] } } },
+    HuntViews: {}, window: {},
     document: { visibilityState: 'visible', activeElement: null, getElementById: id => id === 'containersView' ? view : id === 'searchInput' ? searchInput : {}, addEventListener: (t, fn) => { (listeners[t] ||= []).push(fn); }, querySelectorAll: () => [], createElement: () => ({ set innerHTML(v) { this.html = v; }, querySelector: () => ({ focus() {} }) }) },
     localStorage: { getItem: () => null, setItem() {} },
     sourceAction: (src, action, body) => { sent.push([action, body]); return Promise.resolve(ctx.respond ? ctx.respond(action, body) : {}); },
@@ -24,7 +24,7 @@ function load(over = {}) {
   runDashboardScript(src, ctx);
   const fetches = () => sent.filter(s => s[0] === 'fetch').map(s => s[1]);
   const fire = (t, e) => (listeners[t] || []).forEach(fn => fn(e));
-  return { ctx, v: ctx.DevDockViews.containers, sent, fetches, fire, timers, view };
+  return { ctx, v: ctx.HuntViews.containers, sent, fetches, fire, timers, view };
 }
 
 const tick = () => new Promise(r => setImmediate(r));
@@ -46,7 +46,7 @@ test('kubectl runs once on opening Kubernetes mode, and nothing polls after', as
   assert.equal(timers.size, 0, 'no timer or poll after the first load');
   v.refreshK8s(); await tick();
   assert.equal(JSON.stringify(fetches().at(-1)), JSON.stringify({ kind: 'pods', context: 'a', namespace: 'default', refresh: true }), 'the page sends its own pick');
-  ctx.DevDock.tab = 'jobs'; v.leave(); ctx.DevDock.tab = 'containers'; v.render();
+  ctx.Hunt.tab = 'jobs'; v.leave(); ctx.Hunt.tab = 'containers'; v.render();
   assert.equal(fetches().length, 2, 'fresh rows: coming back does not refetch');
 });
 
@@ -85,7 +85,7 @@ const FAIL = {
 };
 async function failing(f, contexts) {
   const t = load();
-  if (contexts) t.ctx.DevDock.sourceData.k8s.contexts = contexts;
+  if (contexts) t.ctx.Hunt.sourceData.k8s.contexts = contexts;
   t.ctx.respond = answer({ rows: [], fail: f });
   t.v.setMode('k8s'); await tick();
   return t;
@@ -152,7 +152,7 @@ test('a refresh with rows on screen keeps them up; another window\'s pick never 
   assert.doesNotMatch(view.html, /skeleton-bar/, 'a refresh keeps the rows up');
   assert.match(view.html, /web-1/);
   assert.match(view.html, /k8s-refresh spinning/, 'the spinner runs while a fetch is pending');
-  ctx.DevDock.sourceData.k8s = { ...ctx.DevDock.sourceData.k8s, kind: 'nodes', context: 'b', rows: [] }; // the published source never carries rows
+  ctx.Hunt.sourceData.k8s = { ...ctx.Hunt.sourceData.k8s, kind: 'nodes', context: 'b', rows: [] }; // the published source never carries rows
   v.render();
   assert.match(view.html, /web-1/);
   release(); await tick();
@@ -175,7 +175,7 @@ test('c and n open their picker, but not while typing, held, or under a dialog',
   key('c', { closest: s => s.includes('input') });
   key('n', undefined, { metaKey: true });
   key('c', undefined, { repeat: true });
-  ctx.window.DevDockSelection = { blocked: () => true };
+  ctx.window.HuntSelection = { blocked: () => true };
   key('c');
   assert.equal(opened.length, 2, 'ignored in an input, with a modifier, on repeat or under an overlay');
 });
@@ -193,9 +193,9 @@ test('Jobs rows register for drag-select', () => {
   const sel = fs.readFileSync(path.join(__dirname, '../public/js/selection.js'), 'utf8');
   assert.match(sel, /jobs: '#jobsView'/);
   const jsrc = fs.readFileSync(path.join(__dirname, '../public/js/rowmenu.js'), 'utf8') + '\n' + fs.readFileSync(path.join(__dirname, '../public/js/views/jobs.js'), 'utf8');
-  const c = { DevDock: { sourceData: { jobs: { jobs: [{ id: 'u:a', kind: 'launchd', scope: 'user', label: 'com.me.a', program: '/bin/a', loaded: true }, { id: 'd:b', kind: 'launchd', scope: 'daemon', label: 'com.x.b' }] } } }, DevDockViews: {}, localStorage: { getItem: () => null } };
+  const c = { Hunt: { sourceData: { jobs: { jobs: [{ id: 'u:a', kind: 'launchd', scope: 'user', label: 'com.me.a', program: '/bin/a', loaded: true }, { id: 'd:b', kind: 'launchd', scope: 'daemon', label: 'com.x.b' }] } } }, HuntViews: {}, localStorage: { getItem: () => null } };
   runDashboardScript(jsrc, c);
-  const j = c.DevDockViews.jobs;
+  const j = c.HuntViews.jobs;
   assert.equal(j.pick('u:a').name, 'com.me.a');
   const acts = j.bulk([j.pick('u:a'), j.pick('d:b')]);
   assert.deepEqual([...acts.map(a => a.label)], ['Disable', 'Hide', 'Delete']);
@@ -306,7 +306,7 @@ test('a kubeconfig that fails to resolve shows the config card; notfound drops s
 
 test('the scan-level config card shows, and its Retry spins and disables', async () => {
   const t = load();
-  Object.assign(t.ctx.DevDock.sourceData.k8s, { contexts: [], fail: { kind: 'config', title: 'Kubeconfig problem', detail: 'yaml: line 3', hint: 'Check', raw: 'error loading config\nyaml: line 3' } });
+  Object.assign(t.ctx.Hunt.sourceData.k8s, { contexts: [], fail: { kind: 'config', title: 'Kubeconfig problem', detail: 'yaml: line 3', hint: 'Check', raw: 'error loading config\nyaml: line 3' } });
   let done; t.ctx.respond = () => new Promise(r => { done = r; });
   t.v.setMode('k8s');
   assert.match(t.view.html, /k8s-fail-config/);
@@ -324,7 +324,7 @@ test('answers without a structured fail still get a card; scan fails over rows g
   t.v.setMode('k8s'); await tick();
   assert.match(t.view.html, /k8s-fail-other/);
   const o = await open();
-  o.ctx.DevDock.sourceData.k8s.fail = { kind: 'config', title: 'Kubeconfig problem', detail: 'x', hint: '', raw: 'x' };
+  o.ctx.Hunt.sourceData.k8s.fail = { kind: 'config', title: 'Kubeconfig problem', detail: 'x', hint: '', raw: 'x' };
   o.v.render();
   assert.match(o.view.html, /couldn't refresh: Kubeconfig problem/);
   assert.match(o.view.html, /k8s-dim/);

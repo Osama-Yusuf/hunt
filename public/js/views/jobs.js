@@ -181,12 +181,12 @@
     }
   }
 
-  // A launchd label from a command: dev.devdock.<program>-<last word>, e.g. pnpm store prune → dev.devdock.pnpm-prune
+  // A launchd label from a command: dev.hunt.<program>-<last word>, e.g. pnpm store prune → dev.hunt.pnpm-prune
   function slug(cmd) {
     const words = String(cmd || '').trim().split(/\s+/).filter(w => w && !/^[A-Za-z_]\w*=/.test(w) && !w.startsWith('-') && !/^\+?\d+$/.test(w) && !/^[;&|]+$/.test(w))
       .map(w => w.replace(/['"]/g, '').replace(/\/+$/, '').split('/').pop()).filter(Boolean);
     const parts = words.length > 1 && words.at(-1) !== words[0] ? [words[0], words.at(-1)] : words.slice(0, 1);
-    return 'dev.devdock.' + (parts.join('-').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40) || 'job');
+    return 'dev.hunt.' + (parts.join('-').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40) || 'job');
   }
   const LABEL_RE = /^[A-Za-z0-9._-]+$/;
   function labelError(l, taken = []) {
@@ -238,7 +238,7 @@
     if (!probeCache) {
       // one retry, a minute after a failure; a redraw only once there is something to offer
       if (c && !probing && probeFails < 2 && Date.now() >= probeRetry) probe().then(() => {
-        if (probeCache && Object.keys(probeCache.tools || {}).length + (probeCache.xcode ? 1 : 0)) { if (DevDock.tab === 'storage') DevDockViews.storage?.render?.(); }
+        if (probeCache && Object.keys(probeCache.tools || {}).length + (probeCache.xcode ? 1 : 0)) { if (Hunt.tab === 'storage') HuntViews.storage?.render?.(); }
         else if (!probeCache) { probeFails++; probeRetry = Date.now() + 60000; }
       });
       return null;
@@ -257,7 +257,7 @@
     custom: { title: 'Custom command', sub: 'Anything your shell can run', sched: { kind: 'daily', time: '09:00' } },
     clean: { title: 'Clean a cache', sub: 'pnpm, npm, Homebrew, Docker, a folder', sched: { kind: 'weekly', days: [0], time: '10:00' },
       fields: { cleaners: [], dir: '~/Downloads', older: 30 },
-      label: v => { const c = v.cleaners || []; return c.length > 1 ? 'dev.devdock.clean-caches' : c[0] === 'folder' ? slug(`clean ${v.dir}`) : `dev.devdock.clean-${c[0] || 'caches'}`; } },
+      label: v => { const c = v.cleaners || []; return c.length > 1 ? 'dev.hunt.clean-caches' : c[0] === 'folder' ? slug(`clean ${v.dir}`) : `dev.hunt.clean-${c[0] || 'caches'}`; } },
     script: { title: 'Run a script', sub: 'A file of yours, on a schedule', sched: { kind: 'daily', time: '09:00' }, command: '~/' },
     backup: { title: 'Backup a folder', sub: 'rsync, restic or a plain copy', sched: { kind: 'daily', time: '02:00' },
       fields: { tool: '', from: '~/Documents', to: '~/Backups/Documents' },
@@ -267,11 +267,11 @@
     open: { title: 'Open a URL or app', sub: 'Standup notes every morning', sched: { kind: 'weekly', days: [1, 2, 3, 4, 5], time: '09:00' },
       fields: { target: 'https://' },
       build: v => /^[a-z][\w+.-]*:/i.test(v.target) ? `/usr/bin/open ${quote(v.target)}` : `/usr/bin/open -a ${quote(v.target)}`,
-      label: v => 'dev.devdock.open-' + (String(v.target).replace(/^[a-z]+:\/\//i, '').replace(/[^a-z0-9]+/gi, '-').replace(/^-+|-+$/g, '').toLowerCase().slice(0, 30) || 'url') },
+      label: v => 'dev.hunt.open-' + (String(v.target).replace(/^[a-z]+:\/\//i, '').replace(/[^a-z0-9]+/gi, '-').replace(/^-+|-+$/g, '').toLowerCase().slice(0, 30) || 'url') },
     git: { title: 'Git pull a repo', sub: 'Start each morning up to date', sched: { kind: 'weekly', days: [1, 2, 3, 4, 5], time: '08:30' },
       fields: { repo: '~/' },
       build: (v, probe) => `${quote(probe?.tools?.git || '/usr/bin/git')} -C ${qpath(v.repo)} pull --ff-only`,
-      label: v => slug(`git ${v.repo}`).replace('dev.devdock.git-', 'dev.devdock.pull-') },
+      label: v => slug(`git ${v.repo}`).replace('dev.hunt.git-', 'dev.hunt.pull-') },
   };
 
   // ── Previews: what gets written ──
@@ -300,7 +300,7 @@
 
   // What the command box shows and whether it can change: a Hunt-made [/bin/sh, -c, X] job (or one
   // with Hunt's timeout in front) edits X; any other argv is shown shell-quoted and left alone
-  const { shq: quote, rowMenu, hidden } = typeof DevDockRow !== 'undefined' ? DevDockRow : require('../rowmenu.js');
+  const { shq: quote, rowMenu, hidden } = typeof HuntRow !== 'undefined' ? HuntRow : require('../rowmenu.js');
   function commandOf(j) {
     if (!j || j.kind === 'cron') return { text: j?.program || '', editable: true };
     const a = j.args || [];
@@ -309,7 +309,7 @@
     return { text: a.length ? a.map(quote).join(' ') : j.program || '', editable: false };
   }
 
-  const editable = j => j.kind === 'cron' || (j.kind === 'launchd' && j.scope === 'user');
+  const editable = j => j.kind === 'cron' || (j.kind === 'launchd' && j.scope === 'user' && !j.pendingHandoff);
   const PRESETS = [['minutes', 'Minutes'], ['hours', 'Hours'], ['daily', 'Daily'], ['weekly', 'Weekly'], ['monthly', 'Monthly'], ['login', 'At login'], ['keepalive', 'Keep alive'], ['boot', 'At boot'], ['cron', 'Cron']];
   const ONLY = { login: 'launchd', keepalive: 'launchd', boot: 'cron', cron: 'cron' };
   // the Schedule kinds a scheduler offers
@@ -443,7 +443,7 @@
         ${!edit && schedulers.includes('cron') ? `<div class="jc-schedbox"><span class="jc-h2">Scheduler</span><div class="jc-sched" role="radiogroup" aria-label="Scheduler">${['launchd', 'cron'].filter(x => schedulers.includes(x)).map(x => `<label><input type="radio" name="scheduler" value="${x}"${x === sched ? ' checked' : ''}><span>${x}${x === 'launchd' ? '<em>Recommended</em>' : ''}</span></label>`).join('')}</div>
           <span class="job-hint jc-sched-hint"></span><span class="jc-sched-why"></span></div>` : ''}
         <details class="jc-more" data-for="launchd"><summary>More</summary><div class="jc-dbody">
-          <label>Label<input name="label" class="code" required pattern="[A-Za-z0-9._\\-]+" placeholder="dev.devdock.backup" value="${esc(j?.kind === 'launchd' ? j.label : o.label || '')}"${edit ? ' disabled' : ''} spellcheck="false" autocomplete="off"><span class="jc-field-err"></span></label>
+          <label>Label<input name="label" class="code" required pattern="[A-Za-z0-9._\\-]+" placeholder="dev.hunt.backup" value="${esc(j?.kind === 'launchd' ? j.label : o.label || '')}"${edit ? ' disabled' : ''} spellcheck="false" autocomplete="off"><span class="jc-field-err"></span></label>
           <label class="jc-check-row"><input type="checkbox" name="runAtLoad"${p.runAtLoad ? ' checked' : ''}> Also run at login</label>
         </div></details>
         <details class="jc-adv" data-for="launchd"><summary>Advanced</summary><div class="jc-dbody">
@@ -477,7 +477,7 @@
   async function form(j, o = {}) {
     if (opening || document.querySelector('.jc-ov')) return;
     opening = true;
-    const schedulers = DevDock.sourceData.jobs?.schedulers || ['launchd'];
+    const schedulers = Hunt.sourceData.jobs?.schedulers || ['launchd'];
     const taken = data().filter(x => x.kind === 'launchd').map(x => x.label);
     const pr = await probe().finally(() => { opening = false; });
     const cmd = commandOf(j);
@@ -488,7 +488,7 @@
     const f = el.querySelector('form'), body = f.querySelector('.jc-body'), err = f.querySelector('.job-form-err');
     const st = { tpl: j ? null : 'custom', vals: {}, cmdTouched: !!j, labelTouched: !!j };
     const steps = j ? STEPS.slice(1) : STEPS;
-    const sizes = cleanerSizes(window.DevDockViews?.storage?.cleanItems?.());
+    const sizes = cleanerSizes(window.HuntViews?.storage?.cleanItems?.());
     const scheduler = () => j ? j.kind : f.scheduler?.value || 'launchd';
 
     // a step or template change grows or shrinks the sheet instead of jumping
@@ -679,7 +679,7 @@
       const t = TEMPLATES[st.tpl];
       f.label.value = uniqueLabel(t?.label ? t.label(tplVals()) : slug(f.command.value), taken);
     };
-    const logDefault = () => `~/Library/Logs/DevDock/${f.label.value || 'job'}.log`;
+    const logDefault = () => `~/Library/Logs/Hunt/${f.label.value || 'job'}.log`;
     let logTouched = !!j;
 
     // ── previews ──
@@ -903,11 +903,11 @@
 
   const FILTERS = [['all', 'All'], ['user', 'Mine'], ['app', 'App'], ['system-agent', 'System agents'], ['daemon', 'Daemons'], ['cron', 'Cron']];
   const SCOPE = { user: 'User', app: 'App', 'system-agent': 'System agent', daemon: 'Daemon' };
-  const data = () => DevDock.sourceData.jobs?.jobs || [];
+  const data = () => Hunt.sourceData.jobs?.jobs || [];
   const group = j => j.kind === 'cron' ? 'cron' : j.app ? 'app' : j.scope;
   let filter = 'all', open = null, showSystem = false, flash = null;
   const details = new Map();
-  try { filter = localStorage.getItem('devdock:jobs-filter') || 'all'; showSystem = localStorage.getItem('devdock:jobs-system') === '1'; } catch {}
+  try { filter = localStorage.getItem('hunt:jobs-filter') || 'all'; showSystem = localStorage.getItem('hunt:jobs-system') === '1'; } catch {}
   // your own jobs (Mine and Cron) unless app and system ones are asked for
   const SYSTEM = ['app', 'system-agent', 'daemon'];
   const scoped = (all, sys) => sys ? all : all.filter(j => !SYSTEM.includes(group(j)));
@@ -917,6 +917,7 @@
   const failed = j => !j.pid && j.lastExit > 0;
 
   function status(j) {
+    if (j.pendingHandoff) return '<span class="chip chip-idle" title="Log out and reopen Hunt after signing in to finish the rename">rename pending</span>';
     if (j.pid) return `<span class="chip chip-live" title="PID ${j.pid}">running</span>`;
     if (failed(j)) return `<span class="chip chip-dup" title="It last exited with status ${j.lastExit}">exit ${esc(String(j.lastExit))}</span>`;
     if (j.lastExit < 0) return `<span class="code" title="Last stopped by signal ${-j.lastExit}">stopped</span>`;
@@ -941,13 +942,13 @@
   // what a job offers, for both its ⋯ menu and its open detail: [label, onclick, class, data-v].
   // The id rides in data-id, never inside the script.
   function actionsOf(j) {
-    const a = (act, l, cls = '') => [l, `DevDockViews.jobs.act(this.dataset.id,'${act}')`, cls];
+    const a = (act, l, cls = '') => [l, `HuntViews.jobs.act(this.dataset.id,'${act}')`, cls];
     return [
-      editable(j) && ['Edit', 'DevDockViews.jobs.edit(this.dataset.id)'],
+      editable(j) && ['Edit', 'HuntViews.jobs.edit(this.dataset.id)'],
       editable(j) && (j.loaded === false ? a('enable', 'Enable') : a('disable', 'Disable')),
       editable(j) && j.kind === 'launchd' && j.loaded && a('run', 'Run now'),
-      j.kind === 'launchd' && j.stdout && ['View log', 'DevDockViews.jobs.viewLog(this.dataset.id)'],
-      j.kind === 'launchd' && j.path && ['Show plist in Finder', 'DevDockViews.jobs.reveal(this.dataset.id)'],
+      j.kind === 'launchd' && j.stdout && ['View log', 'HuntViews.jobs.viewLog(this.dataset.id)'],
+      j.kind === 'launchd' && j.path && ['Show plist in Finder', 'HuntViews.jobs.reveal(this.dataset.id)'],
       ['Copy label', `copyText(this.dataset.v, 'Label')`, '', j.label],
       j.program && ['Copy command', `copyText(this.dataset.v, 'Command')`, '', commandOf(j).text],
       editable(j) && a('delete', 'Delete', 'danger'),
@@ -974,6 +975,19 @@
   // non-user job carries becomes that job's scoped key; the bare key stays only while a user job has it
   // a marker in the same store (its own entry, so no "N hidden" list shows it): it runs once, and a later Show sticks
   function migrateHides(jobs) {
+    const previous = hidden.map('jobs');
+    const legacy = Object.keys(previous).filter(k => k.startsWith(HuntMigration.previousJobPrefix));
+    if (legacy.length) {
+      const labels = new Set(jobs.filter(j => j.scope === 'user' && j.kind === 'launchd').map(j => j.label));
+      for (const key of legacy) {
+        const dest = key.replace(HuntMigration.previousJobPrefix, 'dev.hunt.');
+        if (!labels.has(key) && labels.has(dest)) {
+          if (!Object.hasOwn(previous, dest)) previous[dest] = previous[key];
+          delete previous[key];
+          hidden.rewrite('jobs', previous);
+        }
+      }
+    }
     if (hidden.has('jobs:meta', 'scopes')) return;
     hidden.rewrite('jobs:meta', { scopes: '1' });
     const m = hidden.map('jobs');
@@ -1000,8 +1014,8 @@
   }
 
   function render() {
-    if (DevDock.tab !== 'jobs') return;
-    const raw = DevDock.sourceData.jobs?.jobs;
+    if (Hunt.tab !== 'jobs') return;
+    const raw = Hunt.sourceData.jobs?.jobs;
     if (raw) migrateHides(raw);
     const inScope = raw && scoped(raw, showSystem), all = raw && hidden.drop('jobs', inScope, hideKey);
     if (!showSystem && SYSTEM.includes(filter)) filter = 'all';
@@ -1013,10 +1027,10 @@
       <div class="stat"><span class="stat-value">${all.length}</span><span class="stat-label">jobs</span></div>
       ${running ? `<div class="stat"><span class="status-dot running"></span><span class="stat-value">${running}</span><span class="stat-label">running</span></div>` : ''}
       ${broken ? `<div class="stat stat-bad"><span class="status-dot bad"></span><span class="stat-value">${broken}</span><span class="stat-label">failed</span></div>` : ''}` : '';
-    document.getElementById('viewTools').html = all ? '<button class="btn-primary madd-icon" title="New job" aria-label="New job" onclick="DevDockViews.jobs.create()">' + svg('<path d="M12 5v14M5 12h14"/>', 14) + '</button>' : '';
+    document.getElementById('viewTools').html = all ? '<button class="btn-primary madd-icon" title="New job" aria-label="New job" onclick="HuntViews.jobs.create()">' + svg('<path d="M12 5v14M5 12h14"/>', 14) + '</button>' : '';
     setViewResult(list.length, (all || []).length);
-    const seg = `<div class="subbar"><div class="subtabs" role="tablist">${filtersFor(showSystem).map(([k, l]) => `<button role="tab" class="txt" aria-selected="${filter === k}" onclick="DevDockViews.jobs.setFilter('${k}')">${l}${k === 'all' ? '' : `<span class="seg-n">${(all || []).filter(j => group(j) === k).length}</span>`}</button>`).join('')}</div>
-      ${hidden.control('jobs', '', (inScope || []).map(hideKey))}<label class="jobs-sys"><input type="checkbox" onchange="DevDockViews.jobs.setSystem(this.checked)"${showSystem ? ' checked' : ''}> Show app &amp; system jobs</label></div>`;
+    const seg = `<div class="subbar"><div class="subtabs" role="tablist">${filtersFor(showSystem).map(([k, l]) => `<button role="tab" class="txt" aria-selected="${filter === k}" onclick="HuntViews.jobs.setFilter('${k}')">${l}${k === 'all' ? '' : `<span class="seg-n">${(all || []).filter(j => group(j) === k).length}</span>`}</button>`).join('')}</div>
+      ${hidden.control('jobs', '', (inScope || []).map(hideKey))}<label class="jobs-sys"><input type="checkbox" onchange="HuntViews.jobs.setSystem(this.checked)"${showSystem ? ' checked' : ''}> Show app &amp; system jobs</label></div>`;
     // a job just made or saved lights up once, then the highlight goes
     if (flash && list.some(j => made(j) === flash)) { const f = flash; setTimeout(() => { if (flash === f) { flash = null; } }, 2400); }
     document.getElementById('jobsView').html = seg + (list.length ? `
@@ -1068,7 +1082,7 @@
     const sel = vis.map(i => i.raw).filter(editable), own = sel.filter(j => !j.app);
     const mine = own.length ? own : sel, skipped = sel.length - mine.length;
     const note = skipped ? ` Applies to ${mine.length} of your jobs · ${plural(skipped, 'app job')} skipped.` : '';
-    const keep = ids => { if (ids.length) { window.DevDockSelection?.set(ids); return false; } };
+    const keep = ids => { if (ids.length) { window.HuntSelection?.set(ids); return false; } };
     // Hide is view-only (localStorage), so it takes any job, app and system ones too
     const hide = vis.length && { label: 'Hide', title: 'Hide from this list. Nothing changes in launchd or cron', run: () => {
       hidden.hideAll('jobs', Object.fromEntries(vis.map(i => hideEntry(i.raw))));
@@ -1096,7 +1110,7 @@
     return acts;
   }
 
-  const api = { render, pick, rowHTML, menuHTML, actionsOf, scoped, filtersFor, reveal, setSystem(on) { showSystem = !!on; try { localStorage.setItem('devdock:jobs-system', on ? '1' : '0'); } catch {} render(); }, bulk, toggle, schedule, toSchedule, fromSchedule, nextRuns, summary, slug, labelError, uniqueLabel, plistXML, plistOf, cronLine, cleanersFor, cleanerForStorage, autoCleaner, scheduleToSend, TEMPLATES, stepError, firstBad, cleanerSizes, tplPlan, STEPS, commandOf, presetsFor, schedWhy, formHTML, act, viewLog: id => sourceAction('jobs', 'log', { id }), create: o => form(null, o || {}), edit: id => { const j = data().find(x => x.id === id); if (j) form(j); }, leave() { details.clear(); open = null; }, setFilter(f) { filter = f; try { localStorage.setItem('devdock:jobs-filter', f); } catch {} render(); } };
-  if (typeof DevDockViews !== 'undefined') DevDockViews.jobs = api;
+  const api = { render, pick, rowHTML, menuHTML, actionsOf, scoped, filtersFor, reveal, setSystem(on) { showSystem = !!on; try { localStorage.setItem('hunt:jobs-system', on ? '1' : '0'); } catch {} render(); }, bulk, toggle, schedule, toSchedule, fromSchedule, nextRuns, summary, slug, labelError, uniqueLabel, plistXML, plistOf, cronLine, cleanersFor, cleanerForStorage, autoCleaner, scheduleToSend, TEMPLATES, stepError, firstBad, cleanerSizes, tplPlan, STEPS, commandOf, presetsFor, schedWhy, formHTML, act, viewLog: id => sourceAction('jobs', 'log', { id }), create: o => form(null, o || {}), edit: id => { const j = data().find(x => x.id === id); if (j) form(j); }, leave() { details.clear(); open = null; }, setFilter(f) { filter = f; try { localStorage.setItem('hunt:jobs-filter', f); } catch {} render(); } };
+  if (typeof HuntViews !== 'undefined') HuntViews.jobs = api;
   if (typeof module !== 'undefined') module.exports = api;
 })();

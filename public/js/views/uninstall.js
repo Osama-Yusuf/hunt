@@ -6,7 +6,7 @@
   let visit = 0, listedAt = 0;
   const CACHE_MS = 5 * 60_000, MAX_CACHED_ITEMS = 1024; // apps plus their leftovers
   let sort = 'size';
-  try { sort = localStorage.getItem('devdock:uninstall-sort') || 'size'; } catch {}
+  try { sort = localStorage.getItem('hunt:uninstall-sort') || 'size'; } catch {}
   const DAY = 864e5;
   const tilde = p => window.tildify ? tildify(p) : p;
   const leftSize = a => a.left.filter(l => l.sure).reduce((s, l) => s + l.size, 0);
@@ -49,14 +49,19 @@
     loading = true; err = ''; paint();
     const r = await sourceAction('storage', 'apps');
     loading = false;
-    if (r) { list = r.apps; listedAt = Date.now(); sandbox = r.sandbox; } else if (!list) err = "Couldn't list your apps";
+    if (r) {
+      // The previous server can see the replacement bundle while it is running.
+      list = r.apps.filter(app => app.bid !== 'com.hunt.desktop');
+      listedAt = Date.now();
+      sandbox = r.sandbox;
+    } else if (!list) err = "Couldn't list your apps";
     if (el) paint(); else trimCache();
   }
 
   function paint() {
     if (!el) return;
     if (!list) {
-      el.html = err ? emptyHero({ title: err, text: 'Try again in a moment.', act: ['Try again', 'DevDockUninstall.reload()'] })
+      el.html = err ? emptyHero({ title: err, text: 'Try again in a moment.', act: ['Try again', 'HuntUninstall.reload()'] })
         : `<div class="un-loading"><span class="un-spin"></span><b>Sizing your apps…</b><span>Each app and what it keeps in your Library</span></div>`;
       return;
     }
@@ -90,7 +95,7 @@
   // Full Disk Access: macOS only applies a grant after Hunt restarts, and an ad-hoc signed build
   // loses it on every reinstall, so once you've been to Settings this says how to finish
   function fdaNote() {
-    let asked = false; try { asked = !!localStorage.getItem('devdock:storage-fda'); } catch {}
+    let asked = false; try { asked = !!localStorage.getItem('hunt:storage-fda'); } catch {}
     return asked
       ? `<div class="un-note">${I.lock}<span>Turned on Full Disk Access already? macOS applies it once Hunt restarts. Still off after that: remove Hunt from the list in Settings and add it again.</span><button class="linkish" data-act="fda">Open Settings</button><button class="hbtn un-relaunch" data-un="relaunch">Restart Hunt</button></div>`
       : `<div class="un-note">${I.lock}<span>Sandboxed apps keep most of their data in Containers, which macOS hides from Hunt. Give it Full Disk Access to include those.</span><button class="linkish" data-act="fda">Open Settings</button></div>`;
@@ -195,8 +200,8 @@
   }
 
   // Claude if it's installed, else whichever agent is: reads each path, read-only
-  const reviewer = () => { const d = DevDock.sourceData.agents, l = d?.enabled ? d.agents.filter(x => x.installed) : []; return l.find(x => x.id === 'claude') || l[0]; };
-  const askBtn = () => { const r = reviewer(); return r ? `<button class="sel-ask ask-${esc(r.id)} st-ask" id="unAsk" title="${esc(r.label)} looks at each path and flags anything that isn't safe to lose. Read-only: it can't delete anything.">${window.DevDockGlyph?.(r.id) || ''}<span>Ask ${esc(r.label)}</span></button>` : ''; };
+  const reviewer = () => { const d = Hunt.sourceData.agents, l = d?.enabled ? d.agents.filter(x => x.installed) : []; return l.find(x => x.id === 'claude') || l[0]; };
+  const askBtn = () => { const r = reviewer(); return r ? `<button class="sel-ask ask-${esc(r.id)} st-ask" id="unAsk" title="${esc(r.label)} looks at each path and flags anything that isn't safe to lose. Read-only: it can't delete anything.">${window.HuntGlyph?.(r.id) || ''}<span>Ask ${esc(r.label)}</span></button>` : ''; };
   function ask(btn, apps, picked, how, close) {
     if (!btn) return;
     btn.onclick = async () => {
@@ -209,7 +214,7 @@
       btn.disabled = false;
       if (!res) return;
       close();
-      window.DevDockAgents?.show(res.id, { agent: r.id, label: r.label, request, readOnly: true });
+      window.HuntAgents?.show(res.id, { session: res.session, agent: r.id, label: r.label, request, readOnly: true });
     };
   }
 
@@ -276,7 +281,7 @@
     const b = e.target.closest('[data-un]');
     if (!b) return;
     const { un, v } = b.dataset;
-    if (un === 'sort') { sort = v; try { localStorage.setItem('devdock:uninstall-sort', v); } catch {} paint(); }
+    if (un === 'sort') { sort = v; try { localStorage.setItem('hunt:uninstall-sort', v); } catch {} paint(); }
     else if (un === 'reload') load(true);
     else if (un === 'review') review(v);
     else if (un === 'clean') review(v, true);
@@ -287,7 +292,7 @@
   // back from System Settings: pick up a grant without a manual Refresh
   window.addEventListener('focus', () => { if (el?.isConnected && !el.closest('[hidden]')) fdaCheck(); });
 
-  window.DevDockUninstall = {
+  window.HuntUninstall = {
     show(host) {
       if (el !== host) { if (el) this.unmount(); el = host; el.addEventListener('click', onClick); }
       if (Date.now() - listedAt > CACHE_MS) list = null;

@@ -58,10 +58,10 @@ tmp/
 temp/
 
 # Hunt user settings
-devdock-settings.json
+*-settings.json
 
 # Built from native/*.swift
-native/devdock-key
+native/hunt-key
 
 # Written by npm run build:info
 build.json

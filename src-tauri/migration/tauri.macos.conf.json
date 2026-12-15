@@ -1,0 +1,15 @@
+{
+  "bundle": {
+    "macOS": {
+      "files": {
+        "Resources/public/ui": "../public/js",
+        "Resources/public/js": "../build/dashboard-swap/public/js",
+        "Resources/public/index.html": "../build/dashboard-swap/public/index.html",
+        "Resources/views/history.html": "../build/dashboard-swap/views/history.html",
+        "MacOS": "migration/macos",
+        "Resources/native/devdock-key": "../native/hunt-key",
+        "Resources/agent/install-agent.sh": "migration/v1.9.27/install-agent.sh"
+      }
+    }
+  }
+}

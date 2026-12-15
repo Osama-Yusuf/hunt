@@ -516,7 +516,7 @@ mod tests {
     #[tokio::test]
     async fn open_here_focuses_the_requested_herdr_pane_before_attach() {
         use std::os::unix::fs::PermissionsExt;
-        let dir = std::env::temp_dir().join(format!("devdock-herdr-attach-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("hunt-herdr-attach-{}", std::process::id()));
         std::fs::create_dir(&dir).unwrap();
         let bin = dir.join("herdr");
         // Stand-in CLI records argv. It has no connection to a terminal.

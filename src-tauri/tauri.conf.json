@@ -1,9 +1,9 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Hunt",
-  "mainBinaryName": "DevDock",
+  "mainBinaryName": "Hunt",
   "version": "../package.json",
-  "identifier": "com.devdock.desktop",
+  "identifier": "com.hunt.desktop",
   "app": {
     "windows": [],
     "withGlobalTauri": false,
@@ -32,11 +32,12 @@
       "../assets/trayTemplate.png": "assets/trayTemplate.png",
       "../assets/trayTemplate@2x.png": "assets/trayTemplate@2x.png",
       "../assets/icon.png": "assets/icon.png",
-      "../native/devdock-key": "native/devdock-key",
-      "../agent/install-agent.sh": "agent/install-agent.sh",
+      "../native/hunt-key": "native/hunt-key",
+      "../agent/migration/v2/install-agent.sh": "agent/migration/v2/install-agent.sh",
       "../build.json": "build.json"
     },
     "macOS": {
+      "files": { "Helpers/LoginMigration.app": "../build/LoginMigration.app" },
       "minimumSystemVersion": "13.0",
       "entitlements": "Entitlements.plist",
       "dmg": {

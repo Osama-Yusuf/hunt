@@ -120,7 +120,7 @@ pub fn findings(t: &Tree, h: &str, now: i64, running: &[(String, String)], has: 
         if names.is_empty() { continue; }
         // last touched: any folder anywhere in the project (builds count: building is using it)
         let last = n.newest.max(n.mtime) * 1000;
-        // named from the repo it's in: "devdock-desktop/src-tauri", not just "src-tauri"
+        // named from the repo it's in: "hunt-desktop/src-tauri", not just "src-tauri"
         let git = MARKERS.iter().position(|m| *m == ".git").unwrap();
         let mut top = i as u32;
         let mut up = i as u32;

@@ -149,7 +149,7 @@ impl Storage {
     /// The container's volumes, refreshed in the background at most every 30s (a failure is
     /// cached too, so diskutil never runs per poll); the poll never waits. Swap is read fresh.
     pub(super) fn parts(&self) -> Value {
-        let live = std::env::var_os("DEVDOCK_STORAGE_ROOT").is_none();
+        let live = crate::migration::var_os("HUNT_STORAGE_ROOT").is_none();
         let ((macos, stale), empty) = {
             let st = self.st.lock().unwrap();
             (cached_parts(&st.parts, now_ms()), st.parts.is_none())

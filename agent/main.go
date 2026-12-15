@@ -1,25 +1,25 @@
-// devdock-agent: a small, read-mostly exporter for Hunt. See README.md in this folder.
+// hunt-agent: a small, read-mostly exporter for Hunt. See README.md in this folder.
 package main
 
 import (
-	"crypto/sha256"
+	"crypto/tls"
 	"encoding/hex"
 	"flag"
 	"fmt"
 	"io"
 	"log"
 	"os"
-	"os/user"
 	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 )
 
 var version = "dev" // set at build: -ldflags "-X main.version=1.0.0"
 
-const usage = `devdock-agent %s — Hunt's agent for your servers
+const usage = `hunt-agent %s — Hunt's agent for your servers
 
   install    set up this machine (Hunt gives you the full command)
   status     what this agent shares, whether it's paired, and how to reach it
@@ -37,36 +37,41 @@ func main() {
 		fmt.Printf(usage, version)
 		os.Exit(2)
 	}
-	cmd, args := os.Args[1], os.Args[2:]
-	var err error
+	if err := command(os.Args[1], os.Args[2:]); err != nil {
+		fmt.Fprintln(os.Stderr, "hunt-agent:", err)
+		os.Exit(1)
+	}
+}
+
+func command(cmd string, args []string) error {
 	switch cmd {
 	case "run":
-		err = run()
+		return run()
 	case "install":
-		err = install(args)
+		return install(args)
 	case "uninstall":
-		err = uninstall()
+		return uninstall()
 	case "pair":
-		err = repair()
+		return repair()
 	case "status":
-		err = status()
+		return status()
 	case "doctor":
 		fix := len(args) > 0 && args[0] == "--fix"
 		os.Exit(doctor(fix))
 	case "install-updater":
-		err = installUpdater()
+		if len(args) != 0 {
+			return fmt.Errorf("install-updater takes no arguments")
+		}
+		return installUpdater(paths())
 	case "update":
-		err = update(args)
+		return update(args)
 	case "version", "--version", "-v":
 		fmt.Println(version)
 	default:
 		fmt.Printf(usage, version)
 		os.Exit(2)
 	}
-	if err != nil {
-		fmt.Fprintln(os.Stderr, "devdock-agent:", err)
-		os.Exit(1)
-	}
+	return nil
 }
 
 func run() error {
@@ -75,7 +80,8 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	cert, err := loadOrCreateIdentity(p.State)
+	// Installation creates the identity. A partial move must never mint a new one.
+	cert, err := tls.LoadX509KeyPair(filepath.Join(p.State, "cert.pem"), filepath.Join(p.State, "key.pem"))
 	if err != nil {
 		return fmt.Errorf("identity: %w", err)
 	}
@@ -84,7 +90,7 @@ func run() error {
 }
 
 func needRoot() error {
-	if os.Getenv("DEVDOCK_AGENT_HOME") == "" && os.Geteuid() != 0 {
+	if agentEnv("AGENT_HOME") == "" && os.Geteuid() != 0 {
 		return fmt.Errorf("run this with sudo")
 	}
 	return nil
@@ -100,8 +106,8 @@ func (p Paths) commandHint(command string) string {
 		}
 		return "'" + strings.ReplaceAll(path, "'", `'\''`) + "'"
 	}
-	if home := os.Getenv("DEVDOCK_AGENT_HOME"); home != "" {
-		return "DEVDOCK_AGENT_HOME=" + quotePath(home) + " " + quotePath(p.Bin) + " " + command
+	if home := agentEnv("AGENT_HOME"); home != "" {
+		return "HUNT_AGENT_HOME=" + quotePath(home) + " " + quotePath(p.Bin) + " " + command
 	}
 	return "sudo " + quotePath(p.Bin) + " " + command
 }
@@ -136,20 +142,33 @@ func parseScope(s string) (Scope, error) {
 func install(args []string) error {
 	fs := flag.NewFlagSet("install", flag.ContinueOnError)
 	masterFP := fs.String("master", "", "SHA-256 fingerprint of Hunt's key (from the install command)")
-	token := fs.String("token", "", "one-time pairing token; prefer $DEVDOCK_TOKEN, which other users can't read")
+	token := fs.String("token", "", "one-time pairing token; prefer $HUNT_TOKEN, which other users can't read")
 	actionKey := fs.String("action-key", "", "Hunt's Touch ID key, needed for actions")
 	scopeArg := fs.String("scope", "recommended", "what to share: system,processes,ports,containers")
 	port := fs.Int("port", 7337, "port to listen on")
 	networks := fs.String("networks", "private", "who may connect: private (LAN, Tailscale) or any")
+	reinstall := fs.String("reinstall", "", "replace the paired legacy service with this agent fingerprint")
 	noService := fs.Bool("no-service", false, "write config only, don't install a service (containers, tests)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
+	if fs.NArg() != 0 {
+		return fmt.Errorf("unexpected install argument %q", fs.Arg(0))
+	}
+	if *port < 1 || *port > 65535 {
+		return fmt.Errorf("--port must be between 1 and 65535")
+	}
 	if err := needRoot(); err != nil {
 		return err
 	}
+	if *reinstall != "" {
+		if *noService || agentEnv("AGENT_HOME") != "" {
+			return fmt.Errorf("--reinstall needs a managed service")
+		}
+		return reinstallLegacy(*masterFP, *reinstall)
+	}
 	if *token == "" {
-		*token = os.Getenv("DEVDOCK_TOKEN")
+		*token = agentEnv("TOKEN")
 	}
 	if len(*masterFP) != 64 || len(*token) != 64 {
 		return fmt.Errorf("--master and --token come from Hunt: Machines → Add machine")
@@ -172,9 +191,39 @@ func install(args []string) error {
 			return fmt.Errorf("actions need --action-key from Hunt: %v", err)
 		}
 	}
-	p := paths()
+	cfg := &Config{Listen: ":" + strconv.Itoa(*port), MasterFP: strings.ToLower(*masterFP), Networks: *networks, Scope: scope, ActionKey: *actionKey}
+	cfg.ServiceMode = "managed"
+	if *noService {
+		cfg.ServiceMode = "unmanaged"
+	}
+	pair := &Pairing{Token: strings.ToLower(*token), Expires: time.Now().Add(time.Hour)}
+	p := defaultPaths()
+	if agentEnv("AGENT_HOME") != "" {
+		if err := checkTrial(agentEnv("AGENT_HOME")); err != nil {
+			return err
+		}
+		p = paths()
+	} else {
+		if err := requireNoLegacyInstall(legacyPaths()); err != nil {
+			return err
+		}
+		if *noService {
+			managed, err := managedInstall(p)
+			if err != nil {
+				return err
+			}
+			if managed {
+				return fmt.Errorf("--no-service cannot replace a managed installation")
+			}
+		}
+	}
+	return installAgent(p, cfg, pair, false)
+}
+
+func installAgent(p Paths, cfg *Config, pair *Pairing, reinstall bool) error {
+	scope := cfg.Scope
 	svcUser := serviceUser(scope)
-	fmt.Println("Setting up devdock-agent", version)
+	fmt.Println("Setting up hunt-agent", version)
 	step := func(what string, err error) error {
 		if err != nil {
 			fmt.Printf("  ✗ %s: %v\n", what, err)
@@ -183,20 +232,28 @@ func install(args []string) error {
 		fmt.Printf("  ✓ %s\n", what)
 		return nil
 	}
-	if !*noService {
+	if cfg.ServiceMode == "managed" {
 		err := ensureUser(svcUser, scope)
-		svcUser = serviceUser(scope) // the uid exists only now
+		if err == nil {
+			if reinstall && isDarwin() {
+				// The admin running the installer may differ from the login
+				// account whose Docker socket the legacy service monitors.
+				svcUser, err = installedUser(legacyPaths(), scope)
+			} else {
+				svcUser = serviceUser(scope) // the uid exists only now
+			}
+		}
 		if err := step("service user "+svcUser.name, err); err != nil {
 			return err
 		}
 	}
-	if err := step("binary at "+p.Bin, copySelf(p.Bin)); err != nil {
+	if err := step("binary at "+p.Bin, copyBinary(p.Bin)); err != nil {
 		return err
 	}
 	if err := os.MkdirAll(filepath.Dir(p.Config), 0o755); err != nil {
 		return err
 	}
-	cfg := &Config{Listen: ":" + strconv.Itoa(*port), MasterFP: strings.ToLower(*masterFP), Networks: *networks, Scope: scope, ActionKey: *actionKey}
+
 	if err := step("config (only root can change what's shared)", writeJSON(p.Config, cfg, 0o640)); err != nil {
 		return err
 	}
@@ -207,21 +264,77 @@ func install(args []string) error {
 	if err := step("this machine's key", err); err != nil {
 		return err
 	}
-	if err := step("pairing code (valid 1 hour)", savePairing(p.State, &Pairing{Token: strings.ToLower(*token), Expires: time.Now().Add(time.Hour)})); err != nil {
+	if err := step("pairing state", savePairing(p.State, pair)); err != nil {
 		return err
 	}
-	if !*noService {
+	if cfg.ServiceMode == "managed" {
 		chown(p.Config, 0, svcUser.gid)
-		chownR(p.State, svcUser.uid, svcUser.gid)
-		if err := step("service started", installService(p, svcUser)); err != nil {
+		start := func() error {
+			chownR(p.State, svcUser.uid, svcUser.gid)
+			return step("service started", installService(p, svcUser, reinstall))
+		}
+		if reinstall {
+			return switchLegacyService(p, start)
+		}
+		if err := start(); err != nil {
 			return err
 		}
-		if err := installUpdater(); err != nil {
+		if err := installUpdater(p); err != nil {
 			return err
 		}
 	}
-	fmt.Printf("\nDone. Hunt will find this machine on port %d.\n\n  Agent key: %s\n\nHunt will show a key too: pair only if the two match.\n", *port, keyCode(fingerprint(cert.Certificate[0])))
+	fmt.Printf("\nDone. Hunt will find this machine at %s.\n\n  Agent key: %s\n\nHunt will show a key too: pair only if the two match.\n", cfg.Listen, keyCode(fingerprint(cert.Certificate[0])))
 	return nil
+}
+
+func requireNoLegacyInstall(old Paths) error {
+	for _, path := range []string{old.Config, old.State, old.Bin} {
+		found, err := present(path)
+		if err != nil {
+			return err
+		}
+		if found {
+			return fmt.Errorf("legacy installation at %s; use Reinstall agent in Hunt", path)
+		}
+	}
+	return nil
+}
+
+// Older --no-service installs have no receipt. Check all supported unit locations
+// even in a container where its host's service manager is unavailable.
+func managedInstall(p Paths) (bool, error) {
+	for _, manager := range []string{"systemd", "openrc", "launchd"} {
+		if found, err := present(p.unitPath(manager)); err != nil || found {
+			return found, err
+		}
+	}
+	cfg, err := loadConfig(p.Config)
+	if err == nil && cfg.ServiceMode == "managed" {
+		return false, fmt.Errorf("managed installation is missing its service definition")
+	}
+	if err != nil && !os.IsNotExist(err) {
+		return false, err
+	}
+	return false, nil
+}
+
+func pairingOwner(p Paths, managed bool, scope Scope) (int, int, error) {
+	if managed {
+		u, err := installedUser(p, scope)
+		return u.uid, u.gid, err
+	}
+	info, err := os.Lstat(filepath.Join(p.State, "pairing.json"))
+	if os.IsNotExist(err) {
+		info, err = os.Lstat(p.State)
+	}
+	if err != nil {
+		return -1, -1, err
+	}
+	if !info.Mode().IsRegular() && !info.IsDir() {
+		return -1, -1, fmt.Errorf("unexpected pairing owner file")
+	}
+	st := info.Sys().(*syscall.Stat_t)
+	return int(st.Uid), int(st.Gid), nil
 }
 
 func repair() error {
@@ -233,14 +346,20 @@ func repair() error {
 	if err != nil {
 		return err
 	}
-	t := newToken()
-	if err := savePairing(p.State, &Pairing{Token: t, Expires: time.Now().Add(time.Hour)}); err != nil {
-		return err
+	uid, gid := -1, -1
+	if agentEnv("AGENT_HOME") == "" {
+		managed, err := managedInstall(p)
+		if err != nil {
+			return err
+		}
+		uid, gid, err = pairingOwner(p, managed, cfg.Scope)
+		if err != nil {
+			return err
+		}
 	}
-	if u, err := user.Lookup(serviceUser(cfg.Scope).name); err == nil {
-		uid, _ := strconv.Atoi(u.Uid)
-		gid, _ := strconv.Atoi(u.Gid)
-		chown(filepath.Join(p.State, "pairing.json"), uid, gid)
+	t := newToken()
+	if err := writeOwnedJSON(filepath.Join(p.State, "pairing.json"), &Pairing{Token: t, Expires: time.Now().Add(time.Hour)}, 0600, uid, gid); err != nil {
+		return err
 	}
 	fmt.Printf("Pairing code (1 hour): %s\nIn Hunt: Machines → this machine → Pair again, and paste it.\n", t)
 	return nil
@@ -265,33 +384,46 @@ func status() error {
 		}
 		return "no"
 	}
-	fmt.Printf("devdock-agent %s\n  paired:      %s\n  listening:   %s, from %s networks\n  agent key:   %s\n  master key:  %s…\n",
+	fmt.Printf("hunt-agent %s\n  paired:      %s\n  listening:   %s, from %s networks\n  agent key:   %s\n  master key:  %s…\n",
 		version, on(pr.Paired), cfg.Listen, cfg.Networks, fp, cfg.MasterFP[:16])
+	if p.serviceName() == oldAgent {
+		fmt.Println("  legacy install")
+	}
 	s := cfg.Scope
 	fmt.Printf("  shares:      system %s, processes %s, ports %s, containers %s\n  can act:     actions %s, terminal %s\n",
 		on(s.System), on(s.Processes), on(s.Ports), on(s.Containers), on(s.Actions), on(s.Terminal))
 	return nil
 }
 
-func copySelf(dst string) error {
+func copyBinary(dst string) error {
 	self, err := os.Executable()
 	if err != nil {
 		return err
-	}
-	if self, _ = filepath.EvalSymlinks(self); self == dst {
-		return nil
 	}
 	src, err := os.Open(self)
 	if err != nil {
 		return err
 	}
 	defer src.Close()
+
+	from, err := src.Stat()
+	if err != nil {
+		return err
+	}
+	if to, err := os.Lstat(dst); err == nil && os.SameFile(from, to) {
+		return nil
+	}
 	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
 		return err
 	}
-	tmp := dst + ".new"
-	out, err := os.OpenFile(tmp, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o755)
+	out, err := os.CreateTemp(filepath.Dir(dst), ".hunt-install-*")
 	if err != nil {
+		return err
+	}
+	tmp := out.Name()
+	defer os.Remove(tmp)
+	if err := out.Chmod(0755); err != nil {
+		out.Close()
 		return err
 	}
 	if _, err := io.Copy(out, src); err != nil {
@@ -302,17 +434,6 @@ func copySelf(dst string) error {
 		return err
 	}
 	return os.Rename(tmp, dst)
-}
-
-func fileSHA(p string) string {
-	f, err := os.Open(p)
-	if err != nil {
-		return ""
-	}
-	defer f.Close()
-	h := sha256.New()
-	_, _ = io.Copy(h, f)
-	return hex.EncodeToString(h.Sum(nil))
 }
 
 func isDarwin() bool { return runtime.GOOS == "darwin" }

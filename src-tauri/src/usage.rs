@@ -346,7 +346,7 @@ mod tests {
 
     #[test]
     fn a_period_is_the_average_of_its_minutes_and_the_busiest_one() {
-        let dir = std::env::temp_dir().join(format!("devdock-usage-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("hunt-usage-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let u = Usage::default();
         let now = now_ms();
@@ -381,7 +381,7 @@ mod tests {
 
     #[test]
     fn query_weights_each_group_in_file_order() {
-        let dir = std::env::temp_dir().join(format!("devdock-usage-query-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("hunt-usage-query-{}", std::process::id()));
         std::fs::create_dir(&dir).unwrap();
         let now = now_ms();
         let line = |ago, s, ns, g: Value| json!({ "t": now - ago * 60_000i64, "s": s, "ns": ns, "cpu": 10, "rx": 100, "tx": 10, "g": g });
@@ -405,7 +405,7 @@ mod tests {
     #[test]
     fn prune_replaces_only_when_lines_drop_and_retains_their_keys() {
         use std::os::unix::fs::MetadataExt;
-        let dir = std::env::temp_dir().join(format!("devdock-usage-prune-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("hunt-usage-prune-{}", std::process::id()));
         std::fs::create_dir(&dir).unwrap();
         let path = dir.join(FILE);
         let kept = "{\"t\":2, \"g\":[[\"b\"],[\"c\"]]}\n{\"t\":3, \"g\":[]}\n";

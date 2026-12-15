@@ -58,16 +58,16 @@ export async function gallery({cdp, js, png, root, tmp, signal}) {
     await tab(id);
     await still(name);
   }
-  await js("DevDockViews.containers.setMode('k8s')");
+  await js("HuntViews.containers.setMode('k8s')");
   const pod = 'api-7c9d5-x2k4p';
   await visible('[data-kname="' + pod + '"]');
-  await js("DevDockViews.containers.openDetail('pods'," + JSON.stringify(pod) + ",'logs')");
+  await js("HuntViews.containers.openDetail('pods'," + JSON.stringify(pod) + ",'logs')");
   await until(q('.k8s-pre') + "?.textContent.includes('/api/orders/')", 'seeded pod logs');
   await still('k8s-logs');
-  await js("DevDockViews.containers.closeDetail(); DevDockViews.containers.setKind('jobs')");
+  await js("HuntViews.containers.closeDetail(); HuntViews.containers.setKind('jobs')");
   await visible('[data-kname="db-migrate-29881"]');
   await still('k8s-jobs');
-  await js("DevDockViews.containers.pickContext()");
+  await js("HuntViews.containers.pickContext()");
   await js(`[...document.querySelectorAll('.ssel-pop [role=option]')].find(e => e.textContent.trim() === 'demo-error-auth')
     .dispatchEvent(new MouseEvent('mousedown', { bubbles:true }))`);
   await until("document.body.innerText.includes(\"Couldn't sign in to demo-error-auth\")", 'demo sign-in error');

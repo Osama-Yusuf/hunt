@@ -57,10 +57,10 @@ fn set(f: impl FnOnce(&mut Status)) {
 
 fn auto() -> bool { ctx().settings.get()["autoUpdate"] != json!(false) }
 
-/// The GitHub endpoint from tauri.conf.json; DEVDOCK_UPDATE_URL points a test build at a local
+/// The GitHub endpoint from tauri.conf.json; HUNT_UPDATE_URL points a test build at a local
 /// latest.json. Either way the download must carry a signature from the built-in key.
 fn updater(app: &AppHandle) -> tauri_plugin_updater::Result<tauri_plugin_updater::Updater> {
-    match std::env::var("DEVDOCK_UPDATE_URL").ok().and_then(|u| u.parse().ok()) {
+    match crate::migration::var("HUNT_UPDATE_URL").ok().and_then(|u| u.parse().ok()) {
         Some(url) => app.updater_builder().endpoints(vec![url])?.build(),
         None => app.updater(),
     }

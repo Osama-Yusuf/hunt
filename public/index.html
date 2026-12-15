@@ -5,6 +5,7 @@
   <link rel="icon" href="/lock/icon.png" type="image/png">
   <title>Hunt</title>
   <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <script src="/js/migration.js"></script>
   <script src="/js/appearance.js"></script>
   <link rel="stylesheet" href="/css/dashboard.css" />
   <link rel="stylesheet" href="/css/palettes.css" />
@@ -13,7 +14,7 @@
 <body>
   <svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs id="sparkGradients"></defs></svg>
   <div class="titlebar" data-tauri-drag-region></div>
-  <script>window.__DEVDOCK_APP__ && document.documentElement.classList.add('app')</script>
+  <script>window.__HUNT_APP__ && document.documentElement.classList.add('app')</script>
   <div id="navSentinel" aria-hidden="true"></div>
   <div class="card">
     <div class="inner">
@@ -399,7 +400,7 @@
               <div class="settings-row">
                 <div><label>Open sessions in</label><div class="sub">Where tmux, Zellij, screen and herdr sessions open</div></div>
                 <select class="refresh-select" id="tmuxOpen">
-                  <option value="devdock">Hunt</option>
+                  <option value="hunt">Hunt</option>
                   <option value="terminal">Terminal</option>
                 </select>
               </div>

@@ -1,5 +1,5 @@
 // Agent runs: one window with what the agent is doing, minimized runs wait in a dock.
-// src-tauri/src/sources/agents.rs publishes DevDock.sourceData.agents.runs.
+// src-tauri/src/sources/agents.rs publishes Hunt.sourceData.agents.runs.
 // src-tauri/src/runner/adapters.rs translates agent events into milestones.
 // The agent itself runs in tmux; "Open in terminal" attaches to it, and once it's done,
 // Enter there continues the same conversation interactively.
@@ -39,7 +39,7 @@
   const MAX_MISSES = 3;
   let tick = null;
 
-  const runs = () => DevDock.sourceData.agents?.runs || [];
+  const runs = () => Hunt.sourceData.agents?.runs || [];
   const runOf = id => runs().find(r => r.id === id) || (pending?.id === id ? pending : null);
 
   const win = Object.assign(document.createElement('div'), { className: 'agent-win', hidden: true });
@@ -108,7 +108,7 @@
 
   // agents print container ids; show the names people know them by
   function names(text) {
-    const ctrs = DevDock.sourceData.containers?.containers;
+    const ctrs = Hunt.sourceData.containers?.containers;
     if (!ctrs) return text;
     return text.replace(/\b[0-9a-f]{12,64}\b/g, id => ctrs.find(c => c.id.startsWith(id))?.name || id);
   }
@@ -154,7 +154,7 @@
   // Size: drag the top-left grip (the window is pinned bottom-right); remembered per Mac
   function applySize() {
     let sz = null;
-    try { sz = JSON.parse(localStorage.getItem('devdock:agent-size')); } catch {}
+    try { sz = JSON.parse(localStorage.getItem('hunt:agent-size')); } catch {}
     win.style.setProperty('--aw-w', sz ? sz.w + 'px' : '');
     win.style.setProperty('--aw-h', sz ? sz.h + 'px' : '');
   }
@@ -169,7 +169,7 @@
       const h = Math.round(Math.min(innerHeight - 100, Math.max(320, r.bottom - ev.clientY)));
       win.style.setProperty('--aw-w', w + 'px');
       win.style.setProperty('--aw-h', h + 'px');
-      try { localStorage.setItem('devdock:agent-size', JSON.stringify({ w, h })); } catch {}
+      try { localStorage.setItem('hunt:agent-size', JSON.stringify({ w, h })); } catch {}
     };
     win.classList.add('resizing');
     addEventListener('pointermove', move);
@@ -184,7 +184,7 @@
   });
   win.addEventListener('dblclick', e => {
     if (!e.target.classList.contains('aw-grip')) return;
-    try { localStorage.removeItem('devdock:agent-size'); } catch {}
+    try { localStorage.removeItem('hunt:agent-size'); } catch {}
     applySize();
   });
   document.addEventListener('click', e => { if (!win.contains(e.target)) closeMenus(); });
@@ -257,7 +257,7 @@
 
     win.className = `agent-win st-${run.state}${['in', 'has-text', 'big'].filter(c => win.classList.contains(c)).map(c => ' ' + c).join('')}`;
     win.querySelector('.aw-head').html = `
-      ${DevDockGlyph(run.agent)}
+      ${HuntGlyph(run.agent)}
       <div class="aw-title">
         <div class="aw-req" title="${esc(run.request)}">${esc(run.request)}</div>
         <div class="aw-sub"><span>${esc(run.label)}</span>${run.items?.length ? `<span title="${esc(run.items.map(i => `${i.kind}: ${i.name}`).join('\n'))}">${run.items.length} item${run.items.length > 1 ? 's' : ''}</span>` : ''}${turns.length > 1 ? `<span>${turns.length} messages</span>` : ''}<span class="aw-clock"></span></div>
@@ -343,7 +343,7 @@
 
   function show(id, optimistic) {
     if (optimistic && !runs().some(r => r.id === id)) {
-      pending = { id, ...optimistic, state: 'starting', alive: true, events: [], createdAt: Date.now(), session: 'devdock-agent-' + id };
+      pending = { id, ...optimistic, state: 'starting', alive: true, events: [], createdAt: Date.now() };
     }
     openId = id;
     if (!states.has(id)) states.set(id, 'running');
@@ -388,7 +388,7 @@
     if (act === 'dismiss') {
       if (await sourceAction('agents', 'dismiss', { id: run.id })) {
         delete replyRO[run.id];
-        DevDock.sourceData.agents.runs = runs().filter(r => r.id !== run.id);
+        Hunt.sourceData.agents.runs = runs().filter(r => r.id !== run.id);
         minimize();
       }
     }
@@ -411,7 +411,7 @@
     document.body.classList.toggle('has-agent-dock', list.length > 0);
     Live.reconcile(dock, list.map(r => [r.id, `<button class="ad-pill st-${r.state} ${r.id === openId ? 'is-open' : ''} ${unseen.has(r.id) ? 'unseen' : ''}" data-run="${r.id}"
         title="${esc(`${r.request}\n${r.label} · ${{ running: 'working', done: 'done', failed: 'failed', stopped: 'stopped' }[r.state] || r.state}`)}">
-        ${DevDockGlyph(r.agent)}<span class="ad-ring"></span></button>`]), Live.markup);
+        ${HuntGlyph(r.agent)}<span class="ad-ring"></span></button>`]), Live.markup);
   }
   dock.addEventListener('click', e => {
     const b = e.target.closest('[data-run]');
@@ -421,7 +421,7 @@
   });
 
   // ── data in ──────────────────────────────────────────────────────
-  document.addEventListener('devdock:source', e => {
+  document.addEventListener('hunt:source', e => {
     if (e.detail !== 'agents') return;
     if (pending && runs().some(r => r.id === pending.id)) pending = null;
     const live = new Set(runs().map(r => r.id));
@@ -481,5 +481,5 @@
     }).join('');
   }
 
-  window.DevDockAgents = { show, minimize };
+  window.HuntAgents = { show, minimize };
 })();

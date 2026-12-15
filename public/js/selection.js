@@ -7,8 +7,8 @@
 //   ⌥-drag                   selects text, as usual
 //
 // Each tab answers two questions (dashboard.js, views/*.js):
-//   DevDockViews[tab].pick(key, pageScoped) -> { kind, name, facts, ref?, cwd?, raw } or null when it's gone
-//   DevDockViews[tab].bulk(items, shown: Set of on-screen keys) -> [{ label, icon?, danger?, run() }]
+//   HuntViews[tab].pick(key, pageScoped) -> { kind, name, facts, ref?, cwd?, raw } or null when it's gone
+//   HuntViews[tab].bulk(items, shown: Set of on-screen keys) -> [{ label, icon?, danger?, run() }]
 // Selections survive searching: pick what one search finds, search again, add more.
 (function () {
   const ROWS = { servers: '#tableBody', sessions: '#sessionsView', containers: '#containersView', apps: '#appsView', coding: '#codingView', jobs: '#jobsView' };
@@ -19,12 +19,12 @@
   let sel = new Map(); // key -> whether a pattern chip selected it from the current page
   let anchor = null;
 
-  const view = () => DevDockViews[DevDock.tab];
-  const container = () => ROWS[DevDock.tab] && document.querySelector(ROWS[DevDock.tab]);
+  const view = () => HuntViews[Hunt.tab];
+  const container = () => ROWS[Hunt.tab] && document.querySelector(ROWS[Hunt.tab]);
   const rows = () => [...(container()?.querySelectorAll('tr[data-key]') || [])].filter(r => !r.classList.contains('group-row') && r.offsetParent);
   const pick = key => view()?.pick?.(key, sel.get(key));
   const items = () => [...sel.keys()].map(pick).filter(Boolean);
-  const agentsData = () => DevDock.sourceData.agents;
+  const agentsData = () => Hunt.sourceData.agents;
   const agentsOn = () => !!agentsData()?.enabled && agentsData().agents.some(a => a.installed);
 
   // ── painting ─────────────────────────────────────────────────────
@@ -44,14 +44,14 @@
     if (el) mo.observe(el, { childList: true, subtree: true, attributes: true, attributeFilter: ['class'] });
   }
   observeRows();
-  document.addEventListener('devdock:enter', e => {
+  document.addEventListener('hunt:enter', e => {
     const savedSelection = saved[e.detail];
     ({ sel, anchor } = savedSelection || { sel: new Map(), anchor: null });
     delete saved[e.detail];
     if (savedSelection) paint();
     observeRows();
   });
-  document.addEventListener('devdock:leave', e => {
+  document.addEventListener('hunt:leave', e => {
     cleanup.flush();
     cancelAnimationFrame(drag?.frame);
     drag?.box?.remove();
@@ -65,7 +65,7 @@
       if (group && scope.split(':')[0] === e.detail) active[scope] = { id: group.id, keys: [] };
     }
   });
-  document.addEventListener('devdock:source', () => { if (sel.size) paint(); else renderBar(); });
+  document.addEventListener('hunt:source', () => { if (sel.size) paint(); else renderBar(); });
 
   function set(keys, pageScoped = false) { sel.clear(); keys.forEach(k => sel.set(k, pageScoped)); paint(); }
   function toggle(key) { sel.has(key) ? sel.delete(key) : sel.set(key, false); anchor = key; paint(); }
@@ -236,7 +236,7 @@
     if (!sel.size || !agentsOn()) return;
     composerOpen = true;
     runAgent = null; readOnly = null;
-    window.DevDockAgents?.minimize(); // one floating panel at a time
+    window.HuntAgents?.minimize(); // one floating panel at a time
     renderComposer();
     renderBar();
     dock.querySelector('.cmp-input textarea')?.focus();
@@ -253,7 +253,7 @@
     const its = items();
     const agent = currentAgent();
     const ro = runReadOnly();
-    const sugs = window.DevDockSuggest(its);
+    const sugs = window.HuntSuggest(its);
     const counts = {};
     its.forEach(i => { counts[i.kind] = (counts[i.kind] || 0) + 1; });
     const old = dock.querySelector('.composer');
@@ -338,20 +338,20 @@
       dock.querySelector('.composer')?.remove();
       clear();
     } else selected.clear();
-    window.DevDockAgents?.show(res.id, { agent: agent.id, label: agent.label, request, readOnly: ro });
+    window.HuntAgents?.show(res.id, { session: res.session, agent: agent.id, label: agent.label, request, readOnly: ro });
   }
 
   // Agent marks: a colored initial, not a logo
   function glyph(id) { return `<span class="agent-glyph g-${id}">${{ claude: '✻', codex: '◎', opencode: '⌬' }[id] || '✦'}</span>`; }
-  window.DevDockGlyph = glyph;
-  window.DevDockSelection = { clear, items, set, blocked: overlayOpen, get size() { return sel.size; } };
+  window.HuntGlyph = glyph;
+  window.HuntSelection = { clear, items, set, blocked: overlayOpen, get size() { return sel.size; } };
 
   // ── Pattern chips: groups worth acting on together ───────────────
   // A view lists rules; each rule maps an item to a group ({ id, label, title, min }) or
   // nothing. Groups big enough become chips. A click filters the view to the group and
   // selects it; another click shows everything again. Per view, not saved.
   const active = {}; // view -> group
-  window.DevDockPatterns = {
+  window.HuntPatterns = {
     find(scope, items, keyOf, rules) {
       const g = {};
       for (const it of items) for (const rule of rules) {
@@ -370,13 +370,13 @@
     html(scope, groups) {
       return groups.map(p => {
         const on = active[scope]?.id === p.id;
-        return `<button class="pattern ${on ? 'active' : ''}" data-scope="${esc(scope)}" data-p="${esc(p.id)}" onclick="DevDockPatterns.toggle(this.dataset.scope, this.dataset.p)" title="${esc(p.title)}. ${on ? 'Click to show all' : 'Click to filter and select them'}">${esc(p.label)}<span>${p.keys.length}</span></button>`;
+        return `<button class="pattern ${on ? 'active' : ''}" data-scope="${esc(scope)}" data-p="${esc(p.id)}" onclick="HuntPatterns.toggle(this.dataset.scope, this.dataset.p)" title="${esc(p.title)}. ${on ? 'Click to show all' : 'Click to filter and select them'}">${esc(p.label)}<span>${p.keys.length}</span></button>`;
       }).join('');
     },
     toggle(scope, id) {
       const was = active[scope];
       active[scope] = was?.id === id ? null : { id, keys: [] };
-      DevDockViews[scope.split(':')[0]].render(); // find() fills in the keys
+      HuntViews[scope.split(':')[0]].render(); // find() fills in the keys
       if (active[scope]) set(view()?.matchingKeys?.() || rows().map(r => r.dataset.key), true);
       else if (was) clear();
     },

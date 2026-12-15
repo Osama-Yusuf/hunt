@@ -88,11 +88,14 @@ type Port struct {
 }
 
 type Snapshot struct {
+	LegacyInstall bool `json:"legacyInstall,omitempty"`
+
 	Updater    bool        `json:"updater"`
 	Services   []Service   `json:"services,omitempty"`
 	DiskIO     *DiskIO     `json:"diskIO,omitempty"`
 	DockerDisk *DockerDisk `json:"dockerDisk,omitempty"`
 	Version    string      `json:"version"`
+	Binary     string      `json:"binary"`
 	At         int64       `json:"at"`
 	Uptime     int64       `json:"uptime"`
 	Scope      Scope       `json:"scope"`
@@ -131,7 +134,7 @@ func (c *Collector) Snapshot(s Scope) *Snapshot {
 	if c.prevAt.IsZero() || secs <= 0 {
 		secs = 0 // first call: no rates yet
 	}
-	snap := &Snapshot{Updater: updaterInstalled(), Version: version, At: now.Unix(), Scope: s}
+	snap := &Snapshot{Version: version, At: now.Unix(), Scope: s}
 	fail := func(what string, err error) {
 		if err != nil {
 			snap.Errors = append(snap.Errors, what+": "+err.Error())
@@ -254,7 +257,7 @@ func machineID(raw string) string {
 	if raw == "" {
 		raw, _ = os.Hostname()
 	}
-	h := sha256.Sum256([]byte("devdock-machine-v1|" + raw))
+	h := sha256.Sum256([]byte(machineDomain + raw))
 	return hex.EncodeToString(h[:8])
 }
 

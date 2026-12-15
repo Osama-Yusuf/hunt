@@ -1,4 +1,4 @@
-//! Machines tab: your servers running devdock-agent (agent/ in this repo).
+//! Machines tab: your servers running hunt-agent (agent/ in this repo).
 //!
 //! Trust: Hunt has its own P-256 key (made once with the system's openssl). The install
 //! command carries its fingerprint and a one-time token. At pairing, the agent proves it
@@ -6,8 +6,8 @@
 //! that certificate and from then on talks only to it. No passwords, no certificate authority.
 //!
 //! Everything lives outside the app bundle, so updates keep it (the same files the Node app wrote):
-//!   ~/Library/Application Support/DevDock/master-key.pem   (0600)
-//!   ~/Library/Application Support/DevDock/machines.json    (0600)
+//!   ~/Library/Application Support/Hunt/master-key.pem   (0600)
+//!   ~/Library/Application Support/Hunt/machines.json    (0600)
 use crate::sources::home::{leak, runaway, Sample, MIN};
 use crate::sources::TermSpec;
 use crate::state::Ctx;
@@ -29,7 +29,8 @@ mod history;
 const PRUNE_REQUEST_TIMEOUT: Duration = Duration::from_secs(150);
 const KEEP: i64 = 15 * 60 * 1000;
 // what people compare by eye: the agent prints the same groups when it installs (agent keyCode)
-const READY: &str = "devdock-install";
+const INSTALLER_RESOURCE: &str = "agent/migration/v2/install-agent.sh";
+const READY: &str = "hunt-install";
 static PORT_CHECKS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(8);
 const SCOPES: [&str; 5] = ["system", "processes", "ports", "containers", "actions"];
 const COLORS: [&str; 6] = ["#60a5fa", "#a78bfa", "#34d399", "#f472b6", "#fbbf24", "#22d3ee"];
@@ -117,6 +118,8 @@ pub fn clean(b: &Value) -> Option<Value> {
     let b = obj(b)?;
     let mut o = Map::new();
     o.insert("updater".into(), json!(b["updater"] == json!(true)));
+    o.insert("huntAgent".into(), json!(b["binary"] == "hunt-agent"));
+    o.insert("legacyInstall".into(), json!(b["legacyInstall"] == true || b["binary"] == crate::migration::OLD_AGENT || b["binary"].is_null()));
     o.insert("version".into(), bounded_text(&b["version"], 32));
     o.insert("at".into(), json_number(&b["at"]));
     o.insert("uptime".into(), json_number(&b["uptime"]));
@@ -364,7 +367,8 @@ fn write_private(f: &Path, bytes: &[u8]) -> std::io::Result<()> {
     use std::io::Write;
     use std::os::unix::fs::OpenOptionsExt;
     let mut h = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(f)?;
-    h.write_all(bytes)
+    h.write_all(bytes)?;
+    h.sync_all()
 }
 
 fn load(data: &Path) -> Vec<Value> {
@@ -378,19 +382,22 @@ fn save_locked(dir: &Path, list: &[Value], paired: &mut Option<Arc<[Value]>>) ->
     let p = paths(dir);
     let tmp = p.file.with_extension("json.tmp");
     mkdir(&p.dir).and_then(|_| write_private(&tmp, serde_json::to_string_pretty(list).unwrap().as_bytes())).and_then(|_| std::fs::rename(&tmp, &p.file))
+        .and_then(|_| std::fs::File::open(&p.dir)?.sync_all())
         .map_err(|e| ApiErr::new(500, format!("Could not save your machines: {e}")))?;
     *paired = Some(history::paired(list));
     Ok(())
 }
 fn merge_pairings(list: &mut [Value], results: Vec<(Value, Value)>) {
-    for (token, paired) in results {
-        if let Some(m) = list.iter_mut().find(|m| m["id"] == paired["id"] && m["token"] == token && !has(m, "agentFp")
-            && m["host"] == paired["host"] && m["port"] == paired["port"]) {
-            for k in ["agentFp", "agentCert", "pairedAt", "confirmed"] { m[k] = paired[k].clone(); }
-            m.as_object_mut().unwrap().remove("token");
+    for (before, paired) in results {
+        let Some(m) = list.iter_mut().find(|m| ["id", "host", "port", "token", "agentFp"]
+            .iter().all(|key| m[*key] == before[*key])) else { continue };
+        for key in ["agentFp", "agentCert", "pairedAt", "confirmed", "token"] {
+            if let Some(value) = paired.get(key) { m[key] = value.clone(); }
+            else { m.as_object_mut().unwrap().remove(key); }
         }
     }
 }
+
 fn find<'a>(list: &'a mut [Value], id: &str) -> ApiResult<&'a mut Value> {
     list.iter_mut().find(|m| m.str_of("id") == id).ok_or_else(|| ApiErr::gone("That machine is gone"))
 }
@@ -415,11 +422,11 @@ fn hostname() -> String {
     String::from_utf8_lossy(&b[..b.iter().position(|x| *x == 0).unwrap_or(0)]).into_owned()
 }
 
-/// The Touch ID key in the Secure Enclave (native/devdock-key.swift); signs every action.
+/// The Touch ID key in the Secure Enclave (native/hunt-key.swift); signs every action.
 /// 45 s for the finger: the signed action itself expires 60 s after it's made.
 async fn keytool(c: &Ctx, args: &[&str], input: Option<&str>) -> ApiResult<String> {
     use tokio::io::AsyncWriteExt;
-    let mut cmd = tokio::process::Command::new(c.res.join("native/devdock-key"));
+    let mut cmd = tokio::process::Command::new(c.res.join("native/hunt-key"));
     cmd.args(args).kill_on_drop(true).stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped());
     let mut child = cmd.spawn().map_err(|e| ApiErr::new(500, format!("Touch ID key: {e}")))?;
     let mut stdin = child.stdin.take().unwrap();
@@ -478,11 +485,14 @@ impl Machines {
         if let Some(m) = self.master.lock().unwrap().clone() { return Ok(m); }
         let p = paths(&c.data);
         mkdir(&p.dir).map_err(|e| ApiErr::new(500, e.to_string()))?;
-        if !p.key.exists() || !p.cert.exists() {
+        let exists = |path: &Path| path.try_exists().map_err(|e| ApiErr::new(500, format!("Could not access machine identity: {e}")));
+        let (key_exists, cert_exists) = (exists(&p.key)?, exists(&p.cert)?);
+        if key_exists != cert_exists { return Err(ApiErr::new(409, "Machine identity is incomplete. Restore the matching master key and certificate from backup.")); }
+        if !key_exists {
             let (k, ce) = (p.key.to_string_lossy().into_owned(), p.cert.to_string_lossy().into_owned());
             let r = run("/usr/bin/openssl", &["req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1",
                 "-pkeyopt", "ec_param_enc:named_curve", "-nodes", // LibreSSL's default spells the curve out, which Go rejects
-                "-keyout", &k, "-out", &ce, "-days", "7300", "-subj", &format!("/CN=devdock-master {}", hostname())], secs(10)).await;
+                "-keyout", &k, "-out", &ce, "-days", "7300", "-subj", &format!("/CN=hunt-master {}", hostname())], secs(10)).await;
             if r.code != 0 { return Err(ApiErr::new(500, format!("Could not create Hunt's key: {}", r.stderr))); }
         }
         use std::os::unix::fs::PermissionsExt;
@@ -514,10 +524,14 @@ impl Machines {
         let mut args = format!("--master {} --scope {scope} --port {}", master.fp, m["port"]);
         if m.str_of("networks") == "any" { args.push_str(" --networks any"); }
         if m["scope"]["actions"] == json!(true) { args.push_str(&format!(" --action-key {}", master.action_key.as_deref().unwrap_or("null"))); }
-        let url = std::env::var("DEVDOCK_INSTALL_URL").unwrap_or_else(|_| format!("https://github.com/Osama-Yusuf/hunt/releases/download/v{}/install-agent.sh", c.version));
+        Self::installer(c, &args, m.str_of("token"), via_ssh)
+    }
+
+    fn installer(c: &Ctx, args: &str, token: &str, via_ssh: bool) -> String {
+        let url = crate::migration::var("HUNT_INSTALL_URL").unwrap_or_else(|_| format!("https://github.com/Osama-Yusuf/hunt/releases/download/v{}/install-agent.sh", c.version));
         // the installer must hash to the copy we ship: a swapped file on GitHub, or anyone in between, fails before sudo runs anything
-        let sha = std::fs::read(c.res.join("agent/install-agent.sh")).map(|b| sha256_hex(&b)).unwrap_or_default();
-        Self::install_shell(&url, &sha, &args, m.str_of("token"), via_ssh)
+        let sha = std::fs::read(c.res.join(INSTALLER_RESOURCE)).map(|b| sha256_hex(&b)).unwrap_or_default();
+        Self::install_shell(&url, &sha, args, token, via_ssh)
     }
 
     fn install_shell(url: &str, sha: &str, args: &str, token: &str, via_ssh: bool) -> String {
@@ -590,10 +604,11 @@ impl Machines {
         let mut pending: HashMap<String, String> = HashMap::new();
         let mut results = Vec::new();
         for m in list.iter_mut().filter(|m| !has(m, "agentFp")) {
-            let token = m["token"].clone();
+            let before = m.clone();
             match self.try_pair(&master, m).await? {
                 Some(note) => { pending.insert(m.str_of("id").to_string(), note); }
-                None => results.push((token, m.clone())),
+                None if *m != before => results.push((before, m.clone())),
+                None => {}
             }
         }
         if !results.is_empty() {
@@ -621,7 +636,8 @@ impl Machines {
         if r.status != 200 {
             return Err(r.body.as_ref().and_then(|b| b["error"].as_str()).map(String::from).unwrap_or_else(|| format!("answered {}", r.status)));
         }
-        r.body.as_ref().and_then(clean).ok_or_else(|| "Invalid snapshot".to_string())
+        let body = r.body.as_ref().ok_or("Missing snapshot")?;
+        clean(body).ok_or_else(|| "Invalid snapshot".into())
     }
 
     /// Read the machine's snapshot and keep its history
@@ -656,7 +672,6 @@ impl Machines {
         base.insert("picture".into(), or_null("picture"));
         base.insert("pairedAt".into(), or_null("pairedAt"));
         base.insert("ssh".into(), json!(m.str_of("ssh")));
-        let with = |mut extra: Value| { for (k, v) in &base { if extra.get(k).is_none() { extra[k] = v.clone(); } } extra };
         if !has(m, "agentFp") {
             let mut v = Value::Object(base.clone());
             v["status"] = json!("pending");
@@ -678,6 +693,10 @@ impl Machines {
         let untrusted = st.error.as_deref().is_some_and(|e| e.contains("key changed"));
         let online = !untrusted && st.at.is_some_and(|a| now - a < 15_000);
         let status = if untrusted { "untrusted" } else if online { "online" } else { "offline" };
+        if online && st.snap.as_ref().is_some_and(|s| s["legacyInstall"] == true) {
+            let args = format!("--reinstall {} --master {}", m.str_of("agentFp"), master.fp);
+            base.insert("reinstallCommand".into(), json!(Self::installer(c, &args, "", false)));
+        }
         let items = attention(m, st, status, now); // also refreshes st.agents
         let empty = vec![];
         let list = |k: &str| -> &Vec<Value> { if online { st.snap.as_ref().and_then(|s| s[k].as_array()).unwrap_or(&empty) } else { &empty } };
@@ -699,6 +718,7 @@ impl Machines {
             v
         }).collect();
         let h = |f: fn(&Hist) -> f64| json!(series(&st.hist.iter().map(f).collect::<Vec<_>>()));
+        let with = |mut extra: Value| { for (k, v) in &base { if extra.get(k).is_none() { extra[k] = v.clone(); } } extra };
         with(json!({
             "items": items, "agents": agents, "procSpark": proc_spark, "ctrSpark": ctr_spark,
             "status": status, "error": if online { Value::Null } else { json!(st.error) }, "lastSeen": st.at,
@@ -768,7 +788,7 @@ impl Machines {
                 let id = p.str_of("id");
                 let m = find(&mut list, id)?;
                 let token = p.str_of("token").trim();
-                if !re("^[0-9a-f]{64}$").is_match(token) { return Err(bad("Paste the 64-character code `sudo /usr/local/bin/devdock-agent pair` printed")); }
+                if !re("^[0-9a-f]{64}$").is_match(token) { return Err(bad("Paste the 64-character code printed by the installed agent’s pair command")); }
                 let o = m.as_object_mut().unwrap();
                 o.insert("token".into(), json!(token));
                 for k in ["agentFp", "agentCert", "pairedAt"] { o.remove(k); }
@@ -779,13 +799,21 @@ impl Machines {
             }
             // you compared the key Hunt shows with the one the install printed
             "confirm" => {
+                if c.demo { return Ok(json!({})); }
+                let mut paired = self.paired.lock().unwrap();
                 let mut list = load(&c.data);
-                let id = p.str_of("id").to_string();
-                let m = find(&mut list, &id)?;
-                if m["confirmed"] != json!(false) { return Ok(json!({})); }
-                if p["matches"] != json!(true) { return self.forget(c, list, &id); }
+                let id = p.str_of("id");
+                let m = find(&mut list, id)?;
+                if m["confirmed"] != false { return Ok(json!({})); }
+                if let Some(shown) = p["keyCode"].as_str() {
+                    if shown != key_code(m.str_of("agentFp")) { return Err(bad("The pairing key changed. Compare it again.")); }
+                }
+                if p["matches"] != true {
+                    drop(paired);
+                    return self.forget(c, list, id);
+                }
                 m["confirmed"] = json!(true);
-                save(c, &list)?;
+                save_locked(&c.data, &list, &mut paired)?;
                 Ok(json!({}))
             }
             "remove" => {
@@ -849,7 +877,7 @@ impl Machines {
         if !(port > 0.0 && port < 65536.0) || port.fract() != 0.0 { return Err(bad("Port must be 1 to 65535")); }
         let scope = p.get("scope").filter(|s| s.is_object()).cloned().unwrap_or(json!({}));
         let truthy = |v: &Value| !matches!(v, Value::Null | Value::Bool(false)) && v != &json!(0) && v != &json!("");
-        if truthy(&scope["actions"]) && master.action_key.is_none() { return Err(bad("Actions need Touch ID, and this Mac's Secure Enclave key couldn't be made")); }
+        if truthy(&scope["actions"]) && master.action_key.is_none() { return Err(bad("Hunt could not access its Secure Enclave action key. Unlock your Mac and retry. If access has changed, preserve action-key.blob in a backup before setting up a replacement key and pairing your machines again.")); }
         let mut list = load(&c.data);
         if list.iter().any(|m| m.str_of("host") == host && m["port"].as_f64() == Some(port)) { return Err(bad(format!("{host}:{port} is already in your machines"))); }
         let name = match &p["name"] { Value::String(s) if !s.is_empty() => s.clone(), _ => default_name(&host).to_string() };
@@ -884,7 +912,7 @@ impl Machines {
         if prune && (!target.is_empty() || m["scope"]["containers"] != json!(true)) { return Err(bad("Cleanup requires shared containers and an empty target")); }
         let nonce = random_hex(16);
         let expires = now_ms() / 1000 + 60;
-        let text = format!("devdock-action-v1\n{}\n{action}\n{target}\n{nonce}\n{expires}", m.str_of("agentFp"));
+        let text = format!("{}\n{}\n{action}\n{target}\n{nonce}\n{expires}", crate::migration::ACTION_DOMAIN, m.str_of("agentFp"));
         // the Touch ID prompt describes what is actually signed: the caller's label never reaches it
         let what = {
             let live = self.live.lock().unwrap();
@@ -1106,7 +1134,7 @@ fn picture(c: &Ctx, p: &Value) -> ApiResult<Value> {
 fn pair_proof_ok(token: &str, agent_fp: &str, master_fp: &str, proof: &str) -> bool {
     let Some(got) = hex_decode(proof) else { return false };
     let mut mac = Hmac::<Sha256>::new_from_slice(token.as_bytes()).unwrap();
-    mac.update(format!("devdock-pair-v1|{agent_fp}|{master_fp}").as_bytes());
+    mac.update(format!("{}{agent_fp}|{master_fp}", crate::migration::PAIR_DOMAIN).as_bytes());
     mac.verify_slice(&got).is_ok() // constant time
 }
 
@@ -1285,6 +1313,17 @@ mod tests {
     }
 
     #[test]
+    fn bundled_installer_matches_the_release_asset_and_development_copy() {
+        let config: Value = serde_json::from_str(include_str!("../../tauri.conf.json")).unwrap();
+        let resources = config["bundle"]["resources"].as_object().unwrap();
+        let (source, _) = resources.iter().find(|(_, dest)| **dest == INSTALLER_RESOURCE).unwrap();
+        let tauri = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let release = include_bytes!("../../../agent/install-agent.sh").as_slice();
+        assert_eq!(std::fs::read(tauri.join(source)).unwrap(), release);
+        assert_eq!(std::fs::read(tauri.parent().unwrap().join(INSTALLER_RESOURCE)).unwrap(), release);
+    }
+
+    #[test]
     fn embedded_agent_key_matches_install_script() {
         let script = include_str!("../../../agent/install-agent.sh");
         let line = script.lines().find_map(|l| l.strip_prefix("RELEASE_KEY=\"ssh-ed25519 ")).unwrap();
@@ -1367,6 +1406,14 @@ mod tests {
     }
 
     #[test]
+    fn legacy_install_status_accepts_older_agent_snapshots() {
+        for (snapshot, expected) in [(json!({}), true), (json!({"binary":crate::migration::OLD_AGENT}), true),
+            (json!({"binary":"hunt-agent"}), false), (json!({"legacyInstall":true}), true)] {
+            assert_eq!(clean(&snapshot).unwrap()["legacyInstall"], expected);
+        }
+    }
+
+    #[test]
     fn listener_metadata_survives_cleaning() {
         let s = clean(&json!({ "ports": [{"user":"svc","addr":"::1","unit":"x".repeat(150),"pid":1,"start":123}, {}], "containers": [{"ports":[{"publicPort":8080,"type":"tcp","ip":"::1","extra":1}]}, {}] })).unwrap();
         assert_eq!(s["ports"][0]["unit"], "x".repeat(128));
@@ -1397,12 +1444,10 @@ mod tests {
 
     #[test]
     fn pairing_proof_matches_the_agents_hmac() {
-        // agent/identity.go pairProof: HMAC-SHA256(token, "devdock-pair-v1|" + agentFP + "|" + masterFP), hex
-        let mut mac = Hmac::<Sha256>::new_from_slice(b"tok").unwrap();
-        mac.update(b"devdock-pair-v1|aa|bb");
-        let proof: String = mac.finalize().into_bytes().iter().map(|x| format!("{x:02x}")).collect();
-        assert!(pair_proof_ok("tok", "aa", "bb", &proof));
-        assert!(!pair_proof_ok("tok", "aa", "bc", &proof));
+        // Golden v1 pairing proof shared with the Go agent.
+        let proof = "42e11d207e7851fa3abe35d6bc73f4a3b224a7fd77332a47ea642ac8cc787740";
+        assert!(pair_proof_ok("tok", "aa", "bb", proof));
+        assert!(!pair_proof_ok("tok", "aa", "bc", proof));
         assert!(!pair_proof_ok("tok", "aa", "bb", &proof[..10]));
         assert!(!pair_proof_ok("tok", "aa", "bb", "zz"));
         assert_eq!(key_code("abcdef0123456789ffff"), "ABCD EF01 2345 6789");
@@ -1507,7 +1552,7 @@ mod tests {
 
     #[test]
     fn pairing_preserves_concurrent_edits_and_removals() {
-        let result = |id| (json!("original"), json!({"id":id,"agentFp":"fp","confirmed":false}));
+        let result = |id| (json!({"id":id,"token":"original"}), json!({"id":id,"agentFp":"fp","confirmed":false}));
         let mut list = vec![json!({"id":"keep","token":"original","name":"renamed"}), json!({"id":"retry","token":"new"})];
         merge_pairings(&mut list, vec![result("gone"), result("keep"), result("retry")]);
         assert_eq!(list.len(), 2);
@@ -1520,14 +1565,14 @@ mod tests {
     #[test]
     fn the_saved_machines_still_load() {
         // read-only: the file the Node app wrote parses, and each paired machine has a pin to check against
-        let f = home().join("Library/Application Support/DevDock/machines.json");
+        let f = home().join("Library/Application Support/Hunt/machines.json");
         let Ok(text) = std::fs::read_to_string(&f) else { return };
         let list: Vec<Value> = serde_json::from_str(&text).expect("machines.json parses");
         for m in list.iter().filter(|m| has(m, "agentFp")) {
             let cert = m.str_of("agentCert");
             assert_eq!(pin::pem_fingerprint(cert).as_deref(), Some(m.str_of("agentFp")), "agentCert hashes to agentFp");
         }
-        let dir = home().join("Library/Application Support/DevDock");
+        let dir = home().join("Library/Application Support/Hunt");
         if let (Ok(key), Ok(cert)) = (std::fs::read_to_string(dir.join("master-key.pem")), std::fs::read_to_string(dir.join("master-cert.pem"))) {
             let master = Master { fp: pin::pem_fingerprint(&cert).unwrap(), key, cert, action_key: None };
             pin::client(&master, Some("00")).expect("the master key loads into rustls");

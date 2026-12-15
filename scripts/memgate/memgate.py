@@ -16,19 +16,20 @@ import tempfile
 import threading
 import time
 
-
-
+# The comparison build may still use the previous desktop globals.
+PREVIOUS = json.loads(Path(__file__).with_name("migration.json").read_text())
 PROBE_DIR = None
 
 
 def build_probe():
-    """DEVDOCK_PROBE if set (a prebuilt probe, so CI compiles once per job), else compile probe.swift
+    """HUNT_PROBE if set (a prebuilt probe, so CI compiles once per job), else compile probe.swift
     once per process into a temp dir that lives until exit."""
     global PROBE_DIR
-    if os.environ.get("DEVDOCK_PROBE"):
-        return Path(os.environ["DEVDOCK_PROBE"]).resolve()
+    probe = os.environ.get("HUNT_PROBE", os.environ.get(PREVIOUS["probeEnv"]))
+    if probe:
+        return Path(probe).resolve()
     if PROBE_DIR is None:
-        tmp = tempfile.TemporaryDirectory(prefix="devdock-probe-")
+        tmp = tempfile.TemporaryDirectory(prefix="hunt-probe-")
         result = subprocess.run(["swiftc", "-O", Path(__file__).with_name("probe.swift"),
                                  "-o", Path(tmp.name) / "probe"], capture_output=True, text=True)
         if result.returncode:
@@ -41,18 +42,19 @@ def build_probe():
 # The probe may find its WebKit PIDs by elimination, so only one probe starts at a time.
 STARTING = threading.Lock()
 TOUR = Path(__file__).with_name("tour.js").read_text() + r"""await (async () => {
+    const machineView = (window.HuntViews || window[""" + json.dumps(PREVIOUS["views"]) + r"""]).machines;
     const pause = () => new Promise(resolve => setTimeout(resolve, 4000));
     for (const tab of dashboardTabs()) {
         setTab(tab);
         await pause();
     }
     setTab('machines');
-    DevDockViews.machines.open(DEMO_MACHINE);
+    machineView.open(DEMO_MACHINE);
     await pause();
     const keys = machineTabs();
     if (!keys.length) throw Error('missing demo machine tabs');
     for (const key of keys) {
-        DevDockViews.machines.tab(key);
+        machineView.tab(key);
         await pause();
     }
     setTab('home');
@@ -131,21 +133,30 @@ def footprint(pid, web):
     return tuple(value / 2**20 for value in (int(total[1]), js, gfx))
 
 
+def app_name(resources):
+    return json.loads((resources / "package.json").read_text())["name"].removesuffix("-desktop")
+
+
 @contextmanager
 def demo_server(binary, resources):
     with tempfile.TemporaryDirectory() as tmp, ExitStack() as stack:
         root = Path(tmp)
         port = free_port()
-        env = dict(os.environ, HOME=tmp, CFFIXED_USER_HOME=tmp, DEVDOCK_DEMO="1", DEVDOCK_DATA=tmp,
-                   DEVDOCK_SETTINGS=str(root / "settings.json"), DEVDOCK_STORAGE_ROOT=tmp,
-                   DEVDOCK_PORT=str(port), DEVDOCK_RES=str(resources.resolve()))
+        env = dict(os.environ, HOME=tmp, CFFIXED_USER_HOME=tmp, HUNT_DEMO="1", HUNT_DATA=tmp,
+                   HUNT_SETTINGS=str(root / "settings.json"), HUNT_STORAGE_ROOT=tmp,
+                   HUNT_PORT=str(port), HUNT_RES=str(resources.resolve()))
+        # A comparison against a pre-rename release must also isolate that binary.
+        prefix = app_name(resources).upper()
+        env.update({prefix + key[4:]: env[key] for key in
+                    ("HUNT_PORT", "HUNT_DATA", "HUNT_DEMO", "HUNT_SETTINGS", "HUNT_STORAGE_ROOT", "HUNT_RES")})
         server = launch(stack, [binary.resolve(), "serve"], root / "serve.log", env)
         url = wait_log(server, root / "serve.log", rf"http://[^/\s]+:{port}/__auth/\S+", 20, "serve")
         yield stack, server, url, root / "probe.log"
 
 
 def start_probe(stack, binary, url, script, options, log, pre=""):
-    return launch(stack, [binary, url, "--pre", "window.__DEVDOCK_APP__=true;" + pre,
+    flags = f'window.__HUNT_APP__=true;window[{json.dumps(PREVIOUS["appFlag"])}]=true;'
+    return launch(stack, [binary, url, "--pre", flags + pre,
                           "--js", script, *options], log)
 
 

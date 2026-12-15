@@ -2,8 +2,6 @@
 
 <h1 align="center">Hunt</h1>
 
-Formerly DevDock.
-
 Find which project or coding agent started a dev server on your Mac, then jump to its session or stop the server.
 
 <picture>
@@ -19,7 +17,7 @@ Open **Ports** (⌘2), search for `3000` and group by agent session to see who s
 
 ## Install
 
-**Upgrading from DevDock?** In DevDock, choose **Settings > Check for updates** to update in place and keep `DevDock.app`. If you prefer the disk image, quit DevDock and move `DevDock.app` to the Trash before installing `Hunt.app`.
+**Already installed?** Update from the app as usual. Your data, settings and schedules carry over. Re-grant Full Disk Access and Automation once when prompted. If a remote machine needs a step, Machines shows the one command to run.
 
 Download the `.dmg` from the [latest release](https://github.com/Osama-Yusuf/hunt/releases/latest) and drag Hunt to Applications. Official releases are signed and notarized.
 
@@ -80,7 +78,7 @@ Needs Rust, Node and Xcode's command line tools. Packaging with `npm run build:m
 
 ```bash
 git clone https://github.com/Osama-Yusuf/hunt.git
-cd devdock
+cd hunt
 npm install          # builds the icon and emoji pickers
 npm start            # run the app
 npm test             # node and cargo tests
@@ -91,7 +89,7 @@ npm run build:mac    # Hunt.app and the .dmg in src-tauri/target/release/bundle
 
 If Gatekeeper blocks an unsigned or unnotarized build you trust, use System Settings > Privacy & Security > Open Anyway. To clear quarantine for that copy in Applications, run `xattr -dr com.apple.quarantine /Applications/Hunt.app`.
 
-The screenshots come from demo mode, which runs the real UI on seeded data: `DEVDOCK_DEMO=1 DEVDOCK_PORT=4010 cargo run -- serve` in `src-tauri`, then open the link it prints. Use `serve` only for that: in a browser, every other server on 127.0.0.1 gets the key cookie too.
+The screenshots come from demo mode, which runs the real UI on seeded data: `HUNT_DATA="$(mktemp -d)" HUNT_DEMO=1 HUNT_PORT=4010 cargo run -- serve` in `src-tauri`, then open the link it prints. Use `serve` only for that: in a browser, every other server on 127.0.0.1 gets the key cookie too.
 
 To regenerate the trailer, poster and screenshots, follow the [trailer capture instructions](scripts/trailer/README.md).
 

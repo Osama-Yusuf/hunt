@@ -19,9 +19,9 @@ Quit any previous **trailer instance**. Run this launch block for **each take**,
 ```sh
 trailer_data=$(mktemp -d)
 trailer_port=$(node -p "require('node:crypto').randomInt(20000, 30000)")
-printf '%s\n' '{"notifications":false,"theme":"dark","palette":"hunt"}' > "$trailer_data/devdock-settings.json"
-open -n --env DEVDOCK_DEMO=1 --env "DEVDOCK_DATA=$trailer_data" \
-  --env "DEVDOCK_PORT=$trailer_port" src-tauri/target/debug/bundle/macos/Hunt.app
+printf '%s\n' '{"notifications":false,"theme":"dark","palette":"hunt"}' > "$trailer_data/hunt-settings.json"
+open -n --env HUNT_DEMO=1 --env "HUNT_DATA=$trailer_data" \
+  --env "HUNT_PORT=$trailer_port" src-tauri/target/debug/bundle/macos/Hunt.app
 ```
 
 Unlock Hunt with Touch ID. Place its entire window on the primary 2× Retina display. The recorder expects 1400 × 850 points at the default page zoom. Set the window size with:

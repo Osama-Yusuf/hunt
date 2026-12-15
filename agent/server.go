@@ -14,6 +14,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"path/filepath"
 	"sync"
 	"time"
 )
@@ -169,13 +170,14 @@ func (c *slotConn) Close() error {
 }
 
 type Agent struct {
-	cfg     *Config
-	p       Paths
-	cert    tls.Certificate
-	agentFP string
-	collect *Collector
-	pairMu  sync.Mutex
-	started time.Time
+	notifyInstaller sync.Once
+	cfg             *Config
+	p               Paths
+	cert            tls.Certificate
+	agentFP         string
+	collect         *Collector
+	pairMu          sync.Mutex
+	started         time.Time
 }
 
 func (a *Agent) routes() http.Handler {
@@ -183,10 +185,16 @@ func (a *Agent) routes() http.Handler {
 	mux.HandleFunc("GET /v1/info", func(w http.ResponseWriter, r *http.Request) {
 		p := loadPairing(a.p.State)
 		reply(w, 200, map[string]any{"version": version, "agentFp": a.agentFP, "scope": a.cfg.Scope, "paired": p.Paired, "networks": a.cfg.Networks,
-			"started": a.started.Unix()})
+			"started": a.started.Unix(), "legacyInstall": a.p.serviceName() == oldAgent})
 	})
 	mux.HandleFunc("GET /v1/snapshot", func(w http.ResponseWriter, r *http.Request) {
-		reply(w, 200, a.collect.Snapshot(a.cfg.Scope))
+		snap := a.collect.Snapshot(a.cfg.Scope)
+		snap.Updater = updaterInstalled(a.p)
+		snap.Binary = filepath.Base(a.p.Bin)
+		snap.LegacyInstall = a.p.serviceName() == oldAgent
+		if reply(w, 200, snap) {
+			a.notifyInstaller.Do(func() { notifyReinstall(a.p) })
+		}
 	})
 	mux.HandleFunc("POST /v1/pair", a.pair)
 	mux.HandleFunc("POST /v1/action", a.action)
@@ -199,6 +207,10 @@ func (a *Agent) pair(w http.ResponseWriter, r *http.Request) {
 	a.pairMu.Lock()
 	defer a.pairMu.Unlock()
 	p := loadPairing(a.p.State)
+	var body struct {
+		TokenHint string `json:"tokenHint"` // first 8 chars, so a stale command fails clearly
+	}
+	_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&body)
 	if p.Paired {
 		reply(w, 409, map[string]any{"error": "already paired; run `" + a.p.commandHint("pair") + "` on this machine to pair again"})
 		return
@@ -207,16 +219,13 @@ func (a *Agent) pair(w http.ResponseWriter, r *http.Request) {
 		reply(w, 410, map[string]any{"error": "pairing code expired; run `" + a.p.commandHint("pair") + "` on this machine for a new one"})
 		return
 	}
-	var body struct {
-		TokenHint string `json:"tokenHint"` // first 8 chars, so a stale command fails clearly
-	}
-	_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&body)
 	if subtle.ConstantTimeCompare([]byte(body.TokenHint), []byte(p.Token[:8])) != 1 {
 		reply(w, 403, map[string]any{"error": "this machine was set up with a different pairing code"})
 		return
 	}
 	proof := pairProof(p.Token, a.agentFP, a.cfg.MasterFP)
-	if err := savePairing(a.p.State, &Pairing{Paired: true, At: time.Now()}); err != nil {
+	paired := &Pairing{Paired: true, At: time.Now()}
+	if err := savePairing(a.p.State, paired); err != nil {
 		reply(w, 500, map[string]any{"error": "could not save pairing: " + err.Error()})
 		return
 	}
@@ -224,11 +233,11 @@ func (a *Agent) pair(w http.ResponseWriter, r *http.Request) {
 	reply(w, 200, map[string]any{"agentFp": a.agentFP, "proof": proof, "version": version})
 }
 
-func reply(w http.ResponseWriter, code int, v any) {
+func reply(w http.ResponseWriter, code int, v any) bool {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(code)
-	_ = json.NewEncoder(w).Encode(v)
+	return json.NewEncoder(w).Encode(v) == nil
 }
 
 func (a *Agent) Serve() error {
@@ -256,7 +265,7 @@ func (a *Agent) Serve() error {
 			}
 		},
 	}
-	log.Printf("devdock-agent %s listening on %s (networks: %s)", version, a.cfg.Listen, a.cfg.Networks)
+	log.Printf("hunt-agent %s listening on %s (networks: %s)", version, a.cfg.Listen, a.cfg.Networks)
 	err = srv.ServeTLS(g, "", "")
 	if errors.Is(err, http.ErrServerClosed) {
 		return nil

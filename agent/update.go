@@ -102,6 +102,9 @@ func update(args []string) error {
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
+	if fs.NArg() != 0 {
+		return fmt.Errorf("unexpected update argument %q", fs.Arg(0))
+	}
 	body, err := fetch(*src, 1<<20)
 	if err != nil {
 		return err
@@ -116,7 +119,7 @@ func update(args []string) error {
 	}
 	if !newer(m.Version, version) {
 		if !*check && os.Geteuid() == 0 {
-			if err := installUpdater(); err != nil {
+			if err := installUpdater(paths()); err != nil {
 				return err
 			}
 		}
@@ -143,10 +146,8 @@ func update(args []string) error {
 		return fmt.Errorf("the download doesn't match the signed checksum: not installing it")
 	}
 	p := paths()
-	manager := initSystem()
-	systemInstall := os.Getenv("DEVDOCK_AGENT_HOME") == ""
-	hasUpdater := systemInstall && (manager == "systemd" || manager == "launchd")
-	file, err := os.CreateTemp(filepath.Dir(p.Bin), ".devdock-agent-*")
+	systemInstall := agentEnv("AGENT_HOME") == ""
+	file, err := os.CreateTemp(filepath.Dir(p.Bin), ".hunt-agent-*")
 	if err != nil {
 		return err
 	}
@@ -158,15 +159,24 @@ func update(args []string) error {
 	if err = errors.Join(err, file.Close()); err != nil {
 		return err
 	}
+	manager := initSystem()
+	managed := false
+	if systemInstall {
+		managed, err = managedInstall(p)
+		if err != nil {
+			return err
+		}
+	}
+	hasUpdater := managed && (manager == "systemd" || manager == "launchd")
 	if err := os.Rename(tmp, p.Bin); err != nil {
 		return err
 	}
 	fmt.Printf("Updated %s → %s\n", version, m.Version)
 	var restartErr error
-	if systemInstall && manager != "none" {
-		restartErr = restartService()
+	if managed && manager != "none" {
+		restartErr = restartService(p)
 	}
-	if hasUpdater {
+	if hasUpdater && p.serviceName() != oldAgent {
 		return errors.Join(restartErr, sh(p.Bin, "install-updater"))
 	}
 	return restartErr

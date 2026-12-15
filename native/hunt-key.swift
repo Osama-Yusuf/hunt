@@ -1,12 +1,12 @@
-// devdock-key: Hunt's action key, kept in the Secure Enclave.
+// hunt-key: Hunt's action key, kept in the Secure Enclave.
 // The private key never leaves the chip; the file only holds a blob this Mac's
 // Secure Enclave can use. Every signature needs Touch ID (or the login password).
 //
-//   devdock-key pubkey <keyfile>          creates the key if missing, prints its public key (base64 SPKI)
-//   devdock-key sign <keyfile> <reason>   signs stdin, prints base64 DER ECDSA P-256/SHA-256
-//   devdock-key unlock <reason>           Touch ID (or the login password) to open Hunt; exit 0 = you
+//   hunt-key pubkey <keyfile>          creates the key if missing, prints its public key (base64 SPKI)
+//   hunt-key sign <keyfile> <reason>   signs stdin, prints base64 DER ECDSA P-256/SHA-256
+//   hunt-key unlock <reason>           Touch ID (or the login password) to open Hunt; exit 0 = you
 //
-// Build: swiftc -O native/devdock-key.swift -o native/devdock-key
+// Build: swiftc -O native/hunt-key.swift -o native/hunt-key
 import CryptoKit
 import Foundation
 import LocalAuthentication
@@ -24,21 +24,33 @@ if args.count == 3 && args[1] == "unlock" {
   done.wait()
   exit(ok ? 0 : 2)
 }
-guard args.count >= 3 else { fail("usage: devdock-key pubkey|sign <keyfile> [reason]") }
+guard args.count >= 3 else { fail("usage: hunt-key pubkey|sign <keyfile> [reason]") }
 guard SecureEnclave.isAvailable else { fail("This Mac has no Secure Enclave", 3) }
 let file = URL(fileURLWithPath: args[2])
 
 func load(_ ctx: LAContext? = nil) throws -> SecureEnclave.P256.Signing.PrivateKey {
-  if let blob = try? Data(contentsOf: file) {
+  do {
+    let blob = try Data(contentsOf: file)
     return try SecureEnclave.P256.Signing.PrivateKey(dataRepresentation: blob, authenticationContext: ctx)
+  } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+    // Only a missing blob permits key creation. Preserve an inaccessible key.
   }
   var err: Unmanaged<CFError>?
   guard let access = SecAccessControlCreateWithFlags(nil, kSecAttrAccessibleWhenUnlockedThisDeviceOnly,
                                                      [.privateKeyUsage, .userPresence], &err) else { fail("access control: \(String(describing: err))") }
   let key = try SecureEnclave.P256.Signing.PrivateKey(accessControl: access)
   try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-  try key.dataRepresentation.write(to: file, options: .atomic)
-  try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
+  // Publish a complete, owner-only blob without replacing a concurrently created key.
+  let scratch = file.deletingLastPathComponent().appendingPathComponent(".key-" + UUID().uuidString)
+  try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+  defer { try? FileManager.default.removeItem(at: scratch) }
+  let staged = scratch.appendingPathComponent("key")
+  try key.dataRepresentation.write(to: staged)
+  try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: staged.path)
+  do { try FileManager.default.linkItem(at: staged, to: file) }
+  catch let error as CocoaError where error.code == .fileWriteFileExists {
+    return try SecureEnclave.P256.Signing.PrivateKey(dataRepresentation: Data(contentsOf: file), authenticationContext: ctx)
+  }
   return key
 }
 

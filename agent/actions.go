@@ -5,7 +5,7 @@ package main
 // Touch ID for every single use. So a stolen master key file, or malware on the Mac
 // calling Hunt's API, still can't act without a finger on the sensor.
 //
-// Signed text: devdock-action-v1\n<agent fingerprint>\n<action>\n<target>\n<nonce>\n<expires unix>
+// Signed text: actionDomain\n<agent fingerprint>\n<action>\n<target>\n<nonce>\n<expires unix>
 // Bound to this agent, one action, one target, used once, valid at most 60 seconds.
 
 import (
@@ -33,7 +33,7 @@ type ActionReq struct {
 }
 
 func actionMessage(agentFP string, r *ActionReq) []byte {
-	return []byte(fmt.Sprintf("devdock-action-v1\n%s\n%s\n%s\n%s\n%d", agentFP, r.Action, r.Target, r.Nonce, r.Expires))
+	return []byte(fmt.Sprintf(actionDomain+"\n%s\n%s\n%s\n%s\n%d", agentFP, r.Action, r.Target, r.Nonce, r.Expires))
 }
 
 var used = struct {
@@ -143,7 +143,7 @@ func (a *Agent) do(action, target string) error {
 		if target != "" {
 			return fmt.Errorf("update requires an empty target")
 		}
-		return requestUpdate(a.p.State, updaterInstalled())
+		return requestUpdate(a.p.State, updaterInstalled(a.p))
 	case "process-stop", "process-kill", "process-hup":
 		pid, err := strconv.ParseInt(target, 10, 32)
 		if err != nil || pid <= 1 {

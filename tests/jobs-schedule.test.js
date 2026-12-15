@@ -105,6 +105,11 @@ test('job row menus: your jobs can change, system ones only copy and reveal', ()
   const sys = { id: 's', kind: 'launchd', scope: 'daemon', label: 'com.apple.y', path: '/System/Library/LaunchDaemons/com.apple.y.plist', program: '/usr/libexec/y', args: [] };
   assert.deepEqual(labels(menuHTML(sys, 1)), ['Show plist in Finder', 'Copy label', 'Copy command', 'Hide']);
   assert.match(menuHTML({ ...user, loaded: false }, 2), />Enable</);
+  for (const loaded of [true, false]) {
+    const pending = { ...user, loaded, pendingHandoff: true };
+    assert.deepEqual(labels(menuHTML(pending, 0)), ['Show plist in Finder', 'Copy label', 'Copy command', 'Hide']);
+    assert.match(jobsView.rowHTML(pending, 0), />rename pending</);
+  }
 });
 
 test('jobs default to your own; the system toggle brings the rest back', () => {
@@ -122,7 +127,7 @@ test('an app job reads App and stays editable like a user job', () => {
 
 test("a job id with a quote can't break out of its onclick", () => {
   const h = menuHTML({ id: "x'y", kind: 'cron', label: 'l', program: 'p' }, 0);
-  assert.match(h, /onclick="DevDockViews\.jobs\.edit\(this\.dataset\.id\)" data-id="x&#39;y"/);
+  assert.match(h, /onclick="HuntViews\.jobs\.edit\(this\.dataset\.id\)" data-id="x&#39;y"/);
 });
 
 test('bulk leaves app jobs out unless only app jobs are picked', () => {
@@ -136,11 +141,11 @@ test('bulk leaves app jobs out unless only app jobs are picked', () => {
 test('an app job reads App in its chip and in the selection facts', () => {
   const { rowHTML, pick } = jobsView;
   const app = { id: 'g', kind: 'launchd', scope: 'user', app: true, label: 'com.google.x', program: '/x', schedule: {} };
-  global.DevDock = { sourceData: { jobs: { jobs: [app] } } };
+  global.Hunt = { sourceData: { jobs: { jobs: [app] } } };
   try {
     assert.match(rowHTML(app, 0), /<span class="chip chip-mux">App<\/span>/);
     assert.equal(pick('g').facts.kind, 'App');
-  } finally { delete global.DevDock; }
+  } finally { delete global.Hunt; }
 });
 
 const J = jobsView;
@@ -201,17 +206,17 @@ test('the new kinds map to plist keys and cron, and come back', () => {
 });
 
 test('a label comes from the command and is checked inline', () => {
-  assert.equal(J.slug('pnpm store prune'), 'dev.devdock.pnpm-prune');
-  assert.equal(J.slug('/opt/homebrew/bin/brew cleanup -s'), 'dev.devdock.brew-cleanup');
-  assert.equal(J.slug('npm cache clean --force'), 'dev.devdock.npm-clean');
-  assert.equal(J.slug("/usr/bin/find '/Users/me/Downloads' -mindepth 1 -mtime +30 -delete"), 'dev.devdock.find-downloads');
-  assert.equal(J.slug('PATH=/x:$PATH ~/bin/Sync Notes.sh'), 'dev.devdock.sync-notes-sh');
-  assert.equal(J.slug(''), 'dev.devdock.job');
-  assert.equal(J.slug('echo'), 'dev.devdock.echo');
+  assert.equal(J.slug('pnpm store prune'), 'dev.hunt.pnpm-prune');
+  assert.equal(J.slug('/opt/homebrew/bin/brew cleanup -s'), 'dev.hunt.brew-cleanup');
+  assert.equal(J.slug('npm cache clean --force'), 'dev.hunt.npm-clean');
+  assert.equal(J.slug("/usr/bin/find '/Users/me/Downloads' -mindepth 1 -mtime +30 -delete"), 'dev.hunt.find-downloads');
+  assert.equal(J.slug('PATH=/x:$PATH ~/bin/Sync Notes.sh'), 'dev.hunt.sync-notes-sh');
+  assert.equal(J.slug(''), 'dev.hunt.job');
+  assert.equal(J.slug('echo'), 'dev.hunt.echo');
   assert.equal(J.labelError('', []), 'Give it a label');
   assert.match(J.labelError('a b', []), /Letters/);
-  assert.equal(J.labelError('dev.devdock.x', ['dev.devdock.x']), 'A job with that label exists');
-  assert.equal(J.labelError('dev.devdock.x', []), '');
+  assert.equal(J.labelError('dev.hunt.x', ['dev.hunt.x']), 'A job with that label exists');
+  assert.equal(J.labelError('dev.hunt.x', []), '');
   assert.equal(J.uniqueLabel('a', ['a', 'a-2']), 'a-3');
 });
 
@@ -227,9 +232,9 @@ test('cleaners show only when their tool is installed; storage rows map to them'
 });
 
 test('the preview is the plist or crontab line that gets written', () => {
-  const d = J.plistOf({ label: 'dev.devdock.x', command: 'echo "a" & b', schedule: { StartCalendarInterval: { Hour: 9, Minute: 0 } }, log: '~/Library/Logs/DevDock/x.log', env: { PATH: '/usr/bin' }, timeout: 30 }, '/Users/me');
+  const d = J.plistOf({ label: 'dev.hunt.x', command: 'echo "a" & b', schedule: { StartCalendarInterval: { Hour: 9, Minute: 0 } }, log: '~/Library/Logs/Hunt/x.log', env: { PATH: '/usr/bin' }, timeout: 30 }, '/Users/me');
   assert.deepEqual(d.ProgramArguments, ['/usr/bin/perl', '-e', 'alarm shift; exec @ARGV', '30', '/bin/sh', '-c', 'echo "a" & b']);
-  assert.equal(d.StandardOutPath, '/Users/me/Library/Logs/DevDock/x.log');
+  assert.equal(d.StandardOutPath, '/Users/me/Library/Logs/Hunt/x.log');
   const xml = J.plistXML(d);
   assert.match(xml, /<key>Hour<\/key>\n\t\t<integer>9<\/integer>/);
   assert.match(xml, /<string>echo &#34;a&#34; &#38; b<\/string>/);
@@ -252,14 +257,14 @@ test('an edit that leaves the schedule alone keeps StartInterval', () => {
 });
 
 test('clean labels and Storage size hints (the command itself is built server side)', () => {
-  assert.equal(J.TEMPLATES.clean.label({ cleaners: ['pnpm', 'folder'] }), 'dev.devdock.clean-caches');
-  assert.equal(J.TEMPLATES.clean.label({ cleaners: ['brew'] }), 'dev.devdock.clean-brew');
+  assert.equal(J.TEMPLATES.clean.label({ cleaners: ['pnpm', 'folder'] }), 'dev.hunt.clean-caches');
+  assert.equal(J.TEMPLATES.clean.label({ cleaners: ['brew'] }), 'dev.hunt.clean-brew');
   assert.deepEqual(J.cleanerSizes([{ id: 'cache:pnpm', size: 5 }, { id: 'derived:A', size: 2 }, { id: 'derived:B', size: 3 }, { id: 'cache:cargo', size: 9 }]), { pnpm: 5, xcode: 5 });
 });
 
 test('each step gates Next with a reason, and Create checks them all', () => {
-  const base = { tpl: 'custom', command: 'echo hi', editable: true, scheduler: 'launchd', edit: false, taken: ['dev.devdock.x'],
-    v: { kind: 'daily', time: '09:00', n: 15, minute: 0, day: 1, days: [1], label: 'dev.devdock.y', timeout: 0 } };
+  const base = { tpl: 'custom', command: 'echo hi', editable: true, scheduler: 'launchd', edit: false, taken: ['dev.hunt.x'],
+    v: { kind: 'daily', time: '09:00', n: 15, minute: 0, day: 1, days: [1], label: 'dev.hunt.y', timeout: 0 } };
   const s = o => ({ ...base, ...o, v: { ...base.v, ...(o.v || {}) } });
   assert.equal(J.stepError('what', base), '');
   assert.equal(J.stepError('pick', base), 'Pick a template', 'a new job leaves Template only once one is picked');
@@ -274,7 +279,7 @@ test('each step gates Next with a reason, and Create checks them all', () => {
   assert.equal(J.stepError('when', s({ v: { kind: 'weekly', days: [] } })), 'Pick at least one day');
   assert.equal(J.stepError('when', s({ v: { kind: 'minutes', n: '' } })), 'Every: 1 to 1440');
   assert.match(J.stepError('when', s({ scheduler: 'cron', v: { kind: 'minutes', n: 7 } })), /divides 60/);
-  assert.equal(J.stepError('review', s({ v: { label: 'dev.devdock.x' } })), 'A job with that label exists');
+  assert.equal(J.stepError('review', s({ v: { label: 'dev.hunt.x' } })), 'A job with that label exists');
   assert.equal(J.stepError('review', s({ v: { timeout: 99999 } })), 'Timeout: 0 to 86400 seconds');
   assert.equal(J.stepError('review', s({ scheduler: 'cron', v: { label: '' } })), '', 'cron has no label');
   assert.equal(J.firstBad(['what', 'when', 'review'], s({ v: { kind: 'weekly', days: [], label: 'bad label' } })), 'when');
@@ -285,7 +290,7 @@ test('a new job opens at Template, an edit straight at Review with its steps', (
   const n = J.formHTML(null, ['launchd']);
   assert.match(n, /data-step="pick"/);
   assert.deepEqual([...n.matchAll(/data-go="(\w+)"/g)].map(m => m[1]), ['pick', 'what', 'when', 'review']);
-  const e = J.formHTML({ kind: 'launchd', scope: 'user', label: 'dev.devdock.x', args: ['/bin/sh', '-c', 'echo'], schedule: { calendar: { Hour: 9, Minute: 0 } } }, ['launchd']);
+  const e = J.formHTML({ kind: 'launchd', scope: 'user', label: 'dev.hunt.x', args: ['/bin/sh', '-c', 'echo'], schedule: { calendar: { Hour: 9, Minute: 0 } } }, ['launchd']);
   assert.match(e, /data-step="review"/);
   assert.deepEqual([...e.matchAll(/data-go="(\w+)"/g)].map(m => m[1]), ['what', 'when', 'review']);
   assert.match(e, /data-go="review" aria-current="step"/);
@@ -321,8 +326,8 @@ test('Hide is view-only: it drops rows from the list, survives a reload, and Sho
   const store = new Map();
   globalThis.localStorage = { getItem: k => store.get(k) ?? null, setItem: (k, v) => store.set(k, String(v)) };
   let redraws = 0;
-  globalThis.DevDock = { tab: 'jobs' };
-  globalThis.DevDockViews = { jobs: { render: () => redraws++ } };
+  globalThis.Hunt = { tab: 'jobs' };
+  globalThis.HuntViews = { jobs: { render: () => redraws++ } };
   try {
     const { hidden } = require('../public/js/rowmenu.js');
     const rows = [{ label: 'a' }, { label: 'b' }, { label: 'c' }];
@@ -331,7 +336,7 @@ test('Hide is view-only: it drops rows from the list, survives a reload, and Sho
     assert.deepEqual(hidden.drop('jobs', rows, r => r.label).map(r => r.label), ['a']);
     assert.equal(hidden.drop('containers:images', rows, r => r.label).length, 3, 'per tab');
     assert.equal(redraws, 2, 'the open tab redraws');
-    assert.ok(JSON.parse(store.get('devdock:hidden')).jobs.b, 'persisted');
+    assert.ok(JSON.parse(store.get('hunt:hidden')).jobs.b, 'persisted');
     const ctl = hidden.control('jobs');
     assert.match(ctl, /<summary[^>]*>2 hidden<\/summary>/);
     assert.match(ctl, /Job &#60;c&#62;/, 'labels are escaped');
@@ -360,7 +365,7 @@ test('Hide is view-only: it drops rows from the list, survives a reload, and Sho
     const c = hidden.control('jobs', '', ['here', 'other']);
     assert.match(c, />1 hidden</);
     assert.match(c, /Not present<\/div>.*Gone/s);
-  } finally { delete globalThis.localStorage; delete globalThis.DevDock; delete globalThis.DevDockViews; }
+  } finally { delete globalThis.localStorage; delete globalThis.Hunt; delete globalThis.HuntViews; }
 });
 
 test('a pod is hidden by its owner, never by guessing at its name', () => {
@@ -378,7 +383,7 @@ test('hiding a selected job drops it: select 3, hide 1, bulk acts on 2', async (
   const store = new Map();
   globalThis.localStorage = { getItem: k => store.get(k) ?? null, setItem: (k, v) => store.set(k, String(v)) };
   const jobs = ['a', 'b', 'c'].map(x => ({ id: x, kind: 'launchd', scope: 'user', label: `com.me.${x}`, loaded: true, path: `/Users/me/Library/LaunchAgents/com.me.${x}.plist`, program: '/bin/sh', args: ['/bin/sh', '-c', 'x'] }));
-  globalThis.DevDock = { tab: 'other', sourceData: { jobs: { jobs } } };
+  globalThis.Hunt = { tab: 'other', sourceData: { jobs: { jobs } } };
   let asked;
   globalThis.confirmDialog = async () => true;
   globalThis.sourceAction = async (s, a, body) => { asked = body; return { done: body.ids.length }; };
@@ -394,13 +399,13 @@ test('hiding a selected job drops it: select 3, hide 1, bulk acts on 2', async (
     assert.deepEqual(items.map(i => i.raw.id), ['a', 'c']);
     await bulk(items).find(a => a.label === 'Disable').run();
     assert.deepEqual(asked.ids, ['a', 'c']);
-  } finally { for (const k of ['localStorage', 'DevDock', 'confirmDialog', 'sourceAction', 'showToast']) delete globalThis[k]; }
+  } finally { for (const k of ['localStorage', 'Hunt', 'confirmDialog', 'sourceAction', 'showToast']) delete globalThis[k]; }
 });
 
 test('bulk Hide hides any picked job, app ones too, and never calls the server', async () => {
   const store = {};
   globalThis.localStorage = { getItem: k => store[k] ?? null, setItem: (k, v) => { store[k] = v; }, removeItem: k => { delete store[k]; } };
-  globalThis.DevDock = { tab: 'other', sourceData: { jobs: { jobs: [
+  globalThis.Hunt = { tab: 'other', sourceData: { jobs: { jobs: [
     { id: 'a', kind: 'launchd', scope: 'user', label: 'com.me.a', name: 'A', loaded: true, program: '/bin/a', path: '/Users/x/Library/LaunchAgents/com.me.a.plist' },
     { id: 's', kind: 'launchd', scope: 'user', label: 'com.app.s', name: 'S', app: true, loaded: true, program: '/bin/s', path: '/Users/x/Library/LaunchAgents/com.app.s.plist' },
   ] } } };
@@ -423,7 +428,7 @@ test('bulk Hide hides any picked job, app ones too, and never calls the server',
     // only rows on screen (js/selection.js shown()): the search leaves 's' visible, 'a' filtered out
     hidden.showAll('jobs');
     let kept;
-    globalThis.window = { DevDockSelection: { set: ids => { kept = ids; } } };
+    globalThis.window = { HuntSelection: { set: ids => { kept = ids; } } };
     const part = bulk(['a', 's'].map(pick), new Set(['s']));
     assert.equal(part.note, 'Only the 1 on screen');
     assert.equal(await part.find(a => a.label === 'Hide').run(), false, 'selection not cleared');
@@ -444,12 +449,12 @@ test('bulk Hide hides any picked job, app ones too, and never calls the server',
     assert.deepEqual(kept, ['s']);
   } finally {
     hidden.showAll('jobs');
-    for (const k of ['localStorage', 'DevDock', 'sourceAction', 'showToast', 'window', 'confirmDialog']) delete globalThis[k];
+    for (const k of ['localStorage', 'Hunt', 'sourceAction', 'showToast', 'window', 'confirmDialog']) delete globalThis[k];
   }
 });
 
 test('Hide keys: a daemon is scoped, so a user job of the same label stays; user keys unchanged', () => {
-  globalThis.DevDock = { tab: 'other', sourceData: { jobs: { jobs: [
+  globalThis.Hunt = { tab: 'other', sourceData: { jobs: { jobs: [
     { id: 'u', kind: 'launchd', scope: 'user', label: 'com.x.same' },
     { id: 'd', kind: 'launchd', scope: 'daemon', label: 'com.x.same' },
   ] } } };
@@ -459,13 +464,13 @@ test('Hide keys: a daemon is scoped, so a user job of the same label stays; user
   const { hidden } = require('../public/js/rowmenu.js');
   try {
     hidden.showAll('jobs');
-    assert.match(menuHTML(DevDock.sourceData.jobs.jobs[1], 0), /data-k="daemon:com.x.same"/);
+    assert.match(menuHTML(Hunt.sourceData.jobs.jobs[1], 0), /data-k="daemon:com.x.same"/);
     hidden.set('jobs', 'daemon:com.x.same', 'd');
     assert.equal(pick('d'), false);
     assert.ok(pick('u'), 'same label, user scope: still shown');
     hidden.set('jobs', 'com.x.same', 'u'); // a key saved before scopes
     assert.equal(pick('u'), false);
-  } finally { hidden.showAll('jobs'); for (const k of ['localStorage', 'DevDock']) delete globalThis[k]; }
+  } finally { hidden.showAll('jobs'); for (const k of ['localStorage', 'Hunt']) delete globalThis[k]; }
 });
 
 test('old bare Hide keys move to scoped keys once: nothing reappears, no collision after', () => {
@@ -475,7 +480,7 @@ test('old bare Hide keys move to scoped keys once: nothing reappears, no collisi
     { id: 'a', kind: 'launchd', scope: 'agent', label: 'com.x.sys' },
     { id: 'n', kind: 'launchd', scope: 'daemon', label: 'com.x.new' },
   ];
-  globalThis.DevDock = { tab: 'jobs', sourceData: { jobs: { jobs } } };
+  globalThis.Hunt = { tab: 'jobs', sourceData: { jobs: { jobs } } };
   const store = {};
   globalThis.localStorage = { getItem: k => store[k] ?? null, setItem: (k, v) => { store[k] = v; } };
   const { pick, render } = jobsView;
@@ -493,10 +498,10 @@ test('old bare Hide keys move to scoped keys once: nothing reappears, no collisi
     assert.ok(pick('u'), 'a new scoped hide touches no user job');
     // once: showing the daemon sticks across renders, and a render writes nothing
     hidden.set('jobs', 'daemon:com.x.both', null); hidden.set('jobs', 'com.x.both', 'both');
-    const before = store['devdock:hidden']; try { render(); } catch {}
-    assert.equal(store['devdock:hidden'], before, 'no write per render');
+    const before = store['hunt:hidden']; try { render(); } catch {}
+    assert.equal(store['hunt:hidden'], before, 'no write per render');
     assert.ok(pick('d'), 'the shown daemon stays shown');
-  } finally { hidden.showAll('jobs'); hidden.showAll('jobs:meta'); for (const k of ['localStorage', 'DevDock', 'document']) delete globalThis[k]; }
+  } finally { hidden.showAll('jobs'); hidden.showAll('jobs:meta'); for (const k of ['localStorage', 'Hunt', 'document']) delete globalThis[k]; }
 });
 
 test('the selection bar runs the clicked action by label: a shifted list never turns Hide into Delete', () => {

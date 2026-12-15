@@ -4,7 +4,9 @@ package main
 // --fix repairs ownership, permissions and a stopped service; never the keys or the scope.
 
 import (
+	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"os/exec"
@@ -18,17 +20,32 @@ import (
 
 func doctor(fix bool) int {
 	p := paths()
+	managed := false
+	root := -1 // an unprivileged trial owns its config
+	if agentEnv("AGENT_HOME") == "" {
+		var err error
+		managed, err = managedInstall(p)
+		if err != nil {
+			fmt.Println("Cannot identify installed service:", err)
+			return 1
+		}
+		root = 0
+	}
+	return diagnose(p, fix, managed, root, os.Stdout)
+}
+
+func diagnose(p Paths, fix, managed bool, root int, out io.Writer) int {
 	bad := 0
-	ok := func(msg string) { fmt.Println("  ✓", msg) }
-	warn := func(msg string) { fmt.Println("  !", msg) }
+	ok := func(msg string) { fmt.Fprintln(out, "  ✓", msg) }
+	warn := func(msg string) { fmt.Fprintln(out, "  !", msg) }
 	fail := func(msg, hint string) {
 		bad++
-		fmt.Println("  ✗", msg)
+		fmt.Fprintln(out, "  ✗", msg)
 		if hint != "" {
-			fmt.Println("     →", hint)
+			fmt.Fprintln(out, "     →", hint)
 		}
 	}
-	fmt.Printf("devdock-agent %s doctor\n", version)
+	fmt.Fprintf(out, "hunt-agent %s doctor\n", version)
 
 	cfg, err := loadConfig(p.Config)
 	if err != nil {
@@ -36,16 +53,20 @@ func doctor(fix bool) int {
 		return 1
 	}
 	ok("config readable")
-	u := serviceUser(cfg.Scope)
-	if !isDarwin() {
-		if _, err := user.Lookup(u.name); err == nil {
-			ok("service user " + u.name)
-		} else if fix && ensureUser(u, cfg.Scope) == nil {
-			u = serviceUser(cfg.Scope)
-			ok("service user " + u.name + " recreated")
-		} else {
-			fail("service user "+u.name+" is missing", "run `"+p.commandHint("doctor --fix")+"`")
+	u := svcUser{uid: -1, gid: -1} // an external supervisor chooses the state owner
+	if managed {
+		u, err = installedUser(p, cfg.Scope)
+		var missing user.UnknownUserError
+		if errors.As(err, &missing) && fix && !isDarwin() && p.serviceName() != oldAgent {
+			if err = ensureUser(u, cfg.Scope); err == nil {
+				u, err = installedUser(p, cfg.Scope)
+			}
 		}
+		if err != nil {
+			fail("cannot resolve installed service user: "+err.Error(), "verify the installed service account before repairing ownership")
+			return 1
+		}
+		ok("service user " + u.name)
 	}
 
 	// ownership: only root may change what's shared; only the agent may read its key
@@ -75,15 +96,8 @@ func doctor(fix bool) int {
 		}
 		fail(fmt.Sprintf("%s is %o, owner %d", what, st.Mode().Perm(), sys.Uid), "run `"+p.commandHint("doctor --fix")+"`")
 	}
-	root := 0
-	if os.Getenv("DEVDOCK_AGENT_HOME") != "" {
-		root = -1 // trial setup in a folder: ownership isn't ours to judge
-	}
 	checkMode(p.Config, 0o640, root, u.gid, "config")
 	agentUID := u.uid
-	if root < 0 {
-		agentUID = -1
-	}
 	if fix && agentUID >= 0 {
 		chownR(p.State, agentUID, u.gid) // everything in it belongs to the agent
 	}
@@ -104,12 +118,15 @@ func doctor(fix bool) int {
 		warn("accepts connections from any network; `private` is safer unless you need it")
 	}
 
-	init := initSystem()
+	init := "none"
+	if managed {
+		init = initSystem()
+	}
 	if init != "none" {
-		if serviceRunning() {
+		if serviceRunning(p) {
 			ok("service running (" + init + ")")
 		} else if fix {
-			if err := restartService(); err != nil {
+			if err := restartService(p); err != nil {
 				fail("service won't start: "+err.Error(), "check its log")
 			} else {
 				ok("service restarted")
@@ -154,7 +171,7 @@ func doctor(fix bool) int {
 		}
 	}
 
-	if rss := agentRSS(); rss > 0 {
+	if rss := agentRSS(p, init); rss > 0 {
 		msg := fmt.Sprintf("memory in use: %.1f MB", float64(rss)/1048576)
 		if rss > 48<<20 {
 			warn(msg + " (more than expected)")
@@ -162,20 +179,19 @@ func doctor(fix bool) int {
 			ok(msg)
 		}
 	}
-
 	if bad == 0 {
-		fmt.Println("\nAll good.")
+		fmt.Fprintln(out, "\nAll good.")
 		return 0
 	}
-	fmt.Printf("\n%d problem(s).\n", bad)
+	fmt.Fprintf(out, "\n%d problem(s).\n", bad)
 	return 1
 }
 
 // agentRSS is the running service's resident memory, when we can find it
-func agentRSS() int64 {
-	switch initSystem() {
+func agentRSS(p Paths, manager string) int64 {
+	switch manager {
 	case "systemd":
-		out, _ := exec.Command("systemctl", "show", "-p", "MainPID", "--value", "devdock-agent").Output()
+		out, _ := exec.Command("systemctl", "show", "-p", "MainPID", "--value", p.serviceName()).Output()
 		pid := strings.TrimSpace(string(out))
 		for _, l := range strings.Split(readText("/proc/"+pid+"/status"), "\n") {
 			if v, ok := strings.CutPrefix(l, "VmRSS:"); ok {
@@ -184,7 +200,7 @@ func agentRSS() int64 {
 			}
 		}
 	case "launchd":
-		out, _ := exec.Command("pgrep", "-f", "devdock-agent run").Output()
+		out, _ := exec.Command("pgrep", "-f", p.Bin+" run").Output()
 		if pid := strings.Fields(string(out)); len(pid) > 0 {
 			rss, _ := exec.Command("ps", "-o", "rss=", "-p", pid[0]).Output()
 			kb, _ := strconv.ParseInt(strings.TrimSpace(string(rss)), 10, 64)

@@ -64,9 +64,9 @@
   const view = document.getElementById('storageView');
   // another disk picked in the hero: only its used, free and map. Kept for this session only, never saved
   let vol = null, folder = null, vols = [], volsAt = 0, volsSeq = 0, fdaChoice = null;
-  try { fdaChoice = localStorage.getItem('devdock:storage-fda-pill'); } catch {}
+  try { fdaChoice = localStorage.getItem('hunt:storage-fda-pill'); } catch {}
   const S = () => {
-    const s = DevDock.sourceData.storage || {}, v = vol && roots().find(x => x.path === vol);
+    const s = Hunt.sourceData.storage || {}, v = vol && roots().find(x => x.path === vol);
     if (!v) return s;
     const scan = s.vol?.path === vol ? s.vol.scan : {};
     if (v.kind === 'folder') { // its own size, walked so far or scanned; no free space of its own
@@ -135,10 +135,10 @@
   };
 
   let ui = { mode: 'sun', pane: 'map' };
-  try { ui = { ...ui, ...JSON.parse(localStorage.getItem('devdock:storage')) }; } catch {}
+  try { ui = { ...ui, ...JSON.parse(localStorage.getItem('hunt:storage')) }; } catch {}
   // on another disk the pane saved is the one you left the startup disk on
   let bootPane = null;
-  const save = () => { try { localStorage.setItem('devdock:storage', JSON.stringify(vol ? { ...ui, pane: bootPane } : ui)); } catch {} };
+  const save = () => { try { localStorage.setItem('hunt:storage', JSON.stringify(vol ? { ...ui, pane: bootPane } : ui)); } catch {} };
 
   let hiddenOpen = false, thinning = false, mapHidden;
   const GB = 1e9;
@@ -467,7 +467,7 @@
   let swept = false;
   // what's in the bin is gone from the map, as it will be: its size off every folder above it
   function minus(t) {
-    const out = window.DevDockBin?.held() || [];
+    const out = window.HuntBin?.held() || [];
     if (!t || !out.length) return t;
     const prune = (n, path) => {
       let s = n.s;
@@ -559,7 +559,7 @@
       if (vol || S().demo || !s || s === 'center' || !s.path || s.node.v) return; // the bin is the startup disk's; never in the demo
       e.preventDefault(); // no text selection while it's dragged
       dragSrc = s;
-      window.DevDockBin?.drag(e, { path: s.path, name: s.node.n, size: s.node.s, color: s.fill });
+      window.HuntBin?.drag(e, { path: s.path, name: s.node.n, size: s.node.s, color: s.fill });
     });
     events.on(canvas, 'mouseleave', () => {
       if (document.body.classList.contains('bin-dragging')) return; // on its way to the bin: stays lit
@@ -585,22 +585,22 @@
       const item = rowBinItem(e.target);
       if (!item) return;
       e.preventDefault();
-      window.DevDockBin?.drag(e, item);
+      window.HuntBin?.drag(e, item);
     });
     events.on(list, 'mouseleave', () => { hot = null; draw(); });
-    events.on(window, 'devdock-bin-change', () => { if (raw) setTree(raw); });
-    events.on(window, 'devdock-bin-end', () => { dragSrc = null; hot = null; draw(); highlight(); });
+    events.on(window, 'hunt-bin-change', () => { if (raw) setTree(raw); });
+    events.on(window, 'hunt-bin-end', () => { dragSrc = null; hot = null; draw(); highlight(); });
     events.on(view, 'click', e => onAction(e.target.closest('[data-act]')));
     // Esc closes the panel unless a dialog or a field has focus
     events.on(document, 'keydown', e => { if (e.key === 'Escape' && hiddenOpen && !view.hidden && (e.target === document.body || view.contains(e.target)) && !e.target.closest?.('input,textarea,select')) toggleHidden(); });
     events.on(document.getElementById('floatingMenu'), 'click', e => onAction(e.target.closest('[data-st-action]')));
     events.on(view, 'change', onPick);
     events.on(view.querySelector('#stVol'), 'focus', () => askVolumes(true));
-    events.on(document, 'devdock:theme', relayout); // the map's colors are baked at layout
+    events.on(document, 'hunt:theme', relayout); // the map's colors are baked at layout
     resize ||= new ResizeObserver(relayout);
     resize.observe(canvas.parentElement);
     recheckTimer = setInterval(recheck, 5000);
-    window.DevDockBin?.mount(view.querySelector('[data-pane="map"]'), { onDone: refreshTree });
+    window.HuntBin?.mount(view.querySelector('[data-pane="map"]'), { onDone: refreshTree });
     loadFreed();
   }
 
@@ -613,7 +613,7 @@
   // another disk: its own map from the top; Clean, Apps and Duplicates are the startup disk's
   // the disk list: on opening Storage, on opening the picker, else at most every 30s
   function askVolumes(now) {
-    if (S().demo) { vols = DevDock.sourceData.storage.volumes || []; return; } // the demo's disks come with its data
+    if (S().demo) { vols = Hunt.sourceData.storage.volumes || []; return; } // the demo's disks come with its data
     if (!now && Date.now() - volsAt < 30_000) return;
     volsAt = Date.now();
     const seq = ++volsSeq; // a newer list (this one's or chooseFolder's) wins over a late reply
@@ -623,7 +623,7 @@
     if (!Array.isArray(v) || JSON.stringify(v) === JSON.stringify(vols)) return;
     vols = v;
     if (raw) setTree(raw); // the root ring is named after its disk
-    DevDockViews.storage.render();
+    HuntViews.storage.render();
   }
   function clearMap() {
     raw = tree = null; shapes = []; hot = null;
@@ -638,7 +638,7 @@
     if (vol && !was) bootPane = ui.pane;
     if (vol && ui.pane !== 'map') onAction({ dataset: { act: 'pane', v: 'map' } });
     if (!vol && was && bootPane !== ui.pane) onAction({ dataset: { act: 'pane', v: bootPane } });
-    DevDockViews.storage.render();
+    HuntViews.storage.render();
   }
 
   // a folder as the map root: scanned like a disk, read-only
@@ -669,8 +669,8 @@
     if (!b) return;
     const { act = b.dataset.stAction, v, path } = b.dataset;
     if (act === 'pane') {
-      if (ui.pane === 'apps' && v !== 'apps') window.DevDockUninstall?.unmount();
-      if (ui.pane === 'dupes' && v !== 'dupes') window.DevDockDupes?.unmount();
+      if (ui.pane === 'apps' && v !== 'apps') window.HuntUninstall?.unmount();
+      if (ui.pane === 'dupes' && v !== 'dupes') window.HuntDupes?.unmount();
       ui.pane = v; save(); paint();
       cancelAnimationFrame(layoutFrame);
       if (v === 'map') layoutFrame = requestAnimationFrame(() => { relayout(); renderList(); });
@@ -687,7 +687,7 @@
     else if (act === 'copy') copyText(path, 'Path');
     else if (act === 'bin') {
       const { name, size, color } = b.dataset;
-      window.DevDockBin?.add({ path, name, size: Number(size), color });
+      window.HuntBin?.add({ path, name, size: Number(size), color });
     }
     else if (act === 'group') { openGroups.has(v) ? openGroups.delete(v) : (openGroups.add(v), opening = v); renderClean(); opening = null; }
     else if (act === 'allg') {
@@ -697,20 +697,20 @@
       renderClean();
     }
     else if (act === 'review') review();
-    else if (act === 'autoclean') DevDockViews.jobs.create({ tpl: 'clean', cleaner: DevDockViews.jobs.cleanerForStorage(v) });
+    else if (act === 'autoclean') HuntViews.jobs.create({ tpl: 'clean', cleaner: HuntViews.jobs.cleanerForStorage(v) });
     else if (act === 'hidden') toggleHidden(b.dataset.sec);
     else if (act === 'thinSnapshots') thinSnapshots();
     else if (act === 'fda') {
       sourceAction('storage', 'fda'); const at = S().scan?.at;
       fdaChoice = at ? 'grant:' + at : 'no'; // no scan to wait for: hidden for this session only
-      try { localStorage.setItem('devdock:storage-fda', '1'); if (at) localStorage.setItem('devdock:storage-fda-pill', fdaChoice); } catch {}
+      try { localStorage.setItem('hunt:storage-fda', '1'); if (at) localStorage.setItem('hunt:storage-fda-pill', fdaChoice); } catch {}
       paintNotes(); paintHero();
     }
-    else if (act === 'fdaNo') { fdaChoice = 'no'; try { localStorage.setItem('devdock:storage-fda', '1'); localStorage.setItem('devdock:storage-fda-pill', 'no'); } catch {} paintNotes(); paintHero(); }
+    else if (act === 'fdaNo') { fdaChoice = 'no'; try { localStorage.setItem('hunt:storage-fda', '1'); localStorage.setItem('hunt:storage-fda-pill', 'no'); } catch {} paintNotes(); paintHero(); }
   }
 
-  const showApps = () => window.DevDockUninstall?.show(view.querySelector('#stApps'));
-  const showDupes = () => window.DevDockDupes?.show(view.querySelector('#stDupes'));
+  const showApps = () => window.HuntUninstall?.show(view.querySelector('#stApps'));
+  const showDupes = () => window.HuntDupes?.show(view.querySelector('#stDupes'));
   function paint() {
     view.querySelectorAll('#stPanes button').forEach(b => { b.setAttribute('aria-checked', b.dataset.v === ui.pane); b.hidden = !!vol && b.dataset.v !== 'map'; });
     view.querySelectorAll('#stModes button').forEach(b => b.setAttribute('aria-checked', b.dataset.v === ui.mode));
@@ -895,7 +895,7 @@
   }
   function paintNotes() {
     const s = S(), notes = [];
-    let asked = false; try { asked = !!localStorage.getItem('devdock:storage-fda'); } catch {}
+    let asked = false; try { asked = !!localStorage.getItem('hunt:storage-fda'); } catch {}
     if (s.fda === false && !asked && s.scan?.at) notes.push(`<div class="st-note">${I.lock}<span><b>Desktop, Documents, Downloads and app containers aren't counted.</b> macOS asks before an app reads them; Hunt skipped them so you got no prompts.</span><button class="hbtn" data-act="fda">Allow Full Disk Access</button><button class="hbtn ghost" data-act="fdaNo">Not now</button></div>`);
     view.querySelector('#stNotes').html = notes.join('');
   }
@@ -991,12 +991,12 @@
       <input type="checkbox" data-pick="${esc(i.id)}" ${picked.has(i.id) ? 'checked' : ''} ${i.blocked ? 'disabled' : ''}>
       <div class="st-item-main"><div class="st-item-title">${esc(i.title)}${i.age != null && i.group === 'builds' ? `<em>untouched ${ago(i.age)}</em>` : ''}</div>
         <div class="st-item-sub">${where}</div>
-        <div class="st-item-after"><span class="st-how st-how-${i.how}">${HOW[i.how][2]}${label}</span>${esc(i.blocked || i.after)}${tabShown('jobs') && window.DevDockViews?.jobs?.autoCleaner(i.id) ? `<button type="button" class="linkish st-auto" data-act="autoclean" data-v="${esc(i.id)}"${demoOff()}>Clean automatically…</button>` : ''}</div></div>
+        <div class="st-item-after"><span class="st-how st-how-${i.how}">${HOW[i.how][2]}${label}</span>${esc(i.blocked || i.after)}${tabShown('jobs') && window.HuntViews?.jobs?.autoCleaner(i.id) ? `<button type="button" class="linkish st-auto" data-act="autoclean" data-v="${esc(i.id)}"${demoOff()}>Clean automatically…</button>` : ''}</div></div>
       <b class="st-item-size">${i.shared ? `${fmtBytes(i.size + i.shared)}<em title="Other folders share ${esc(fmtBytes(i.shared))} of it (hard links or clones): that stays on disk until they go too">shared, frees ${fmtBytes(i.size)}</em>` : i.how === 'command' && i.size === 0 ? '?' : fmtBytes(i.size)}</b></label>`;
   }
 
   // Claude if it's installed, else whichever agent is
-  const reviewer = () => { const d = DevDock.sourceData.agents, l = d?.enabled ? d.agents.filter(a => a.installed) : []; return l.find(a => a.id === 'claude') || l[0]; };
+  const reviewer = () => { const d = Hunt.sourceData.agents, l = d?.enabled ? d.agents.filter(a => a.installed) : []; return l.find(a => a.id === 'claude') || l[0]; };
 
   // ── Review: the whole plan, then each item one at a time with the disk filling back up ──
   async function review() {
@@ -1021,7 +1021,7 @@
           <ul>${l.map(i => `<li data-id="${esc(i.id)}"><span class="st-st"></span><span class="st-plan-t">${esc(i.title)}</span><span class="st-plan-p" title="${esc(i.path || i.cmd)}">${esc(tail(i.how === 'command' ? i.cmd : tilde(i.path || '')))}</span><b>${fmtBytes(i.size)}</b></li>`).join('')}</ul></div>`;
       }).join('')}</div>
       <p class="st-fine">Only what's listed here is touched. Each step is logged in Hunt's data folder.</p>
-      <div class="st-review-btns">${reviewer() ? `<button class="sel-ask ask-${esc(reviewer().id)} st-ask" id="stRvAsk" title="${esc(reviewer().label)} reads each folder and flags anything that isn't safe to lose. Read-only: it can't delete anything.">${window.DevDockGlyph?.(reviewer().id) || ''}<span>Ask ${esc(reviewer().label)}</span></button>` : ''}<button class="hbtn" id="stRvCancel">Cancel</button><button class="st-go" id="stRvGo">Clean ${fmtBytes(total)}</button></div>
+      <div class="st-review-btns">${reviewer() ? `<button class="sel-ask ask-${esc(reviewer().id)} st-ask" id="stRvAsk" title="${esc(reviewer().label)} reads each folder and flags anything that isn't safe to lose. Read-only: it can't delete anything.">${window.HuntGlyph?.(reviewer().id) || ''}<span>Ask ${esc(reviewer().label)}</span></button>` : ''}<button class="hbtn" id="stRvCancel">Cancel</button><button class="st-go" id="stRvGo">Clean ${fmtBytes(total)}</button></div>
     </div>`;
     document.body.appendChild(ov);
     const close = () => { if (ov.dataset.running) return; reviewing = false; if (!canvas) picked.clear(); pill?.remove(); ov.classList.remove('in'); setTimeout(() => ov.remove(), 200); document.removeEventListener('keydown', key); };
@@ -1069,7 +1069,7 @@
       ask.disabled = go.disabled = false;
       if (!res) return;
       close();
-      window.DevDockAgents?.show(res.id, { agent: a.id, label: a.label, request, readOnly: true });
+      window.HuntAgents?.show(res.id, { session: res.session, agent: a.id, label: a.label, request, readOnly: true });
     };
     ov.querySelector('#stRvGo').onclick = async () => {
       ov.dataset.running = '1';
@@ -1138,7 +1138,7 @@
   }
   // an app quit or opened since the scan: "Quit X first" follows it while the Clean list is up
   async function recheck() {
-    if (DevDock.tab !== 'storage' || ui.pane !== 'clean' || !items || document.hidden || document.querySelector('.st-review-ov')) return;
+    if (Hunt.tab !== 'storage' || ui.pane !== 'clean' || !items || document.hidden || document.querySelector('.st-review-ov')) return;
     const n = loads, c = await sourceAction('storage', 'clean');
     if (n !== loads) return; // a rescan landed meanwhile
     const key = l => JSON.stringify(l.map(i => [i.id, i.size, i.blocked]));
@@ -1155,8 +1155,8 @@
   }
 
   let lastQ = '';
-  window.addEventListener('devdock-bin-stale', () => { loadedAt = 0; });
-  DevDockViews.storage = {
+  window.addEventListener('hunt-bin-stale', () => { loadedAt = 0; });
+  HuntViews.storage = {
     // the last cleanup scan's rows, for the Jobs composer's size hints (null before Storage has loaded)
     cleanItems: () => items,
     leave() {
@@ -1172,9 +1172,9 @@
         delete el.dataset.raf;
         delete el.dataset.v; // finish an interrupted count on return
       }
-      window.DevDockDupes?.unmount(true);
-      window.DevDockUninstall?.unmount(true);
-      window.DevDockBin?.unmount();
+      window.HuntDupes?.unmount(true);
+      window.HuntUninstall?.unmount(true);
+      window.HuntBin?.unmount();
       const tip = view.querySelector('#stTip'); if (tip) tip.hidden = true;
       if (hot) { hot = null; highlight(); }
       canvas = ctx = dragSrc = null;
@@ -1185,17 +1185,17 @@
       if (surface) surface.width = surface.height = 0;
       raw = tree = items = freed = null;
       loadedAt = 0;
-      window.DevDockDupes?.unmount();
-      window.DevDockUninstall?.unmount();
+      window.HuntDupes?.unmount();
+      window.HuntUninstall?.unmount();
       shapes = [];
       hiddenOpen = false;
       if (!reviewing) picked.clear();
     },
     render() {
-      if (DevDock.tab !== 'storage' || !DevDock.sourceData.storage) return;
+      if (Hunt.tab !== 'storage' || !Hunt.sourceData.storage) return;
       // the picked disk was unmounted: back to the startup disk
       askVolumes(!canvas);
-      if (folder && DevDock.sourceData.storage.vol?.gone === folder.path) folder = null; // its disk unmounted (the backend checks)
+      if (folder && Hunt.sourceData.storage.vol?.gone === folder.path) folder = null; // its disk unmounted (the backend checks)
       if (vol && !roots().some(v => v.path === vol)) return pickVolume('/');
       if (!canvas) {
         if (S().demo) ui.pane = 'map';
@@ -1209,7 +1209,7 @@
       if (at && (at !== loadedAt || scanned !== loadedScanned)) load();
       else if (!items || S().scan?.running || view.querySelector('#stClean')?.dataset.mode === 'scan') renderClean();
       const q = document.getElementById('searchInput')?.value || '';
-      if (q !== lastQ) { lastQ = q; renderList(); renderClean(); window.DevDockUninstall?.search(); window.DevDockDupes?.search(); }
+      if (q !== lastQ) { lastQ = q; renderList(); renderClean(); window.HuntUninstall?.search(); window.HuntDupes?.search(); }
     },
     exportRows: () => null,
   };

@@ -409,7 +409,7 @@ mod tests {
     fn disk_io_counts_what_this_process_writes() {
         let me = std::process::id() as i32;
         let before = read(me).unwrap().disk.unwrap();
-        let f = std::env::temp_dir().join(format!("devdock-io-{me}"));
+        let f = std::env::temp_dir().join(format!("hunt-io-{me}"));
         let mut h = std::fs::File::create(&f).unwrap();
         std::io::Write::write_all(&mut h, &vec![7u8; 8 << 20]).unwrap();
         h.sync_all().unwrap();
@@ -474,7 +474,7 @@ mod bench {
 
 #[cfg(test)]
 #[test]
-fn signal_protects_devdocks_parent() {
+fn signal_protects_hunts_parent() {
     let parent = unsafe { libc::getppid() };
     let current = Some((unsafe { libc::getuid() }, Some(1000)));
     let err = check_identity(parent, Some(1000), || current).unwrap_err();

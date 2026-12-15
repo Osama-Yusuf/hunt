@@ -34,7 +34,7 @@ pub fn revoke() {
 pub fn revoked() -> watch::Receiver<u64> { gone().subscribe() }
 
 /// Per port, so a second copy on another port (tests) doesn't overwrite this one's cookie
-fn name() -> String { format!("devdock-{}", crate::server::port()) }
+fn name() -> String { format!("hunt-{}", crate::server::port()) }
 
 /// What a page that showed the key gets: JavaScript can't read it, other sites can't send it
 pub fn cookie(k: &str) -> String { format!("{}={k}; Path=/; HttpOnly; SameSite=Strict", name()) }
@@ -76,15 +76,15 @@ mod tests {
         let k = issue();
         assert_eq!(k.len(), 64);
         assert!(!allows("/", &with(None)), "no cookie");
-        assert!(!allows("/", &with(Some("devdock-4003=nope"))), "wrong key");
-        assert!(!allows("/", &with(Some(&format!("devdock-4010={k}")))), "another port's cookie");
-        assert!(!allows("/", &with(Some(&format!("devdock-4003={}", &k[..63])))), "a prefix");
-        assert!(allows("/", &with(Some(&format!("a=b; devdock-4003={k}; c=d")))), "among others");
+        assert!(!allows("/", &with(Some("hunt-4003=nope"))), "wrong key");
+        assert!(!allows("/", &with(Some(&format!("hunt-4010={k}")))), "another port's cookie");
+        assert!(!allows("/", &with(Some(&format!("hunt-4003={}", &k[..63])))), "a prefix");
+        assert!(allows("/", &with(Some(&format!("a=b; hunt-4003={k}; c=d")))), "among others");
 
         let rx = revoked();
         revoke();
         assert!(rx.has_changed().unwrap(), "sockets hear about it");
-        assert!(!allows("/", &with(Some(&format!("devdock-4003={k}")))), "revoked");
+        assert!(!allows("/", &with(Some(&format!("hunt-4003={k}")))), "revoked");
 
         let k2 = issue();
         assert_ne!(k, k2);

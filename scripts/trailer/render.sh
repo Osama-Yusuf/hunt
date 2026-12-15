@@ -7,7 +7,7 @@ cd "$root"
 
 case "${1:-}" in
   --screenshots)
-    if [[ ! -x native/devdock-key || ! -f build.json || ! -f public/vendor/icons.json.gz || ! -f public/vendor/emoji.json.gz ]]; then
+    if [[ ! -x native/hunt-key || ! -f build.json || ! -f public/vendor/icons.json.gz || ! -f public/vendor/emoji.json.gz ]]; then
       npm ci --ignore-scripts
       npm run build:prep
     fi

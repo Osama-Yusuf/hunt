@@ -854,43 +854,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "devdock"
-version = "1.5.0"
-dependencies = [
- "axum",
- "base64 0.22.1",
- "block2",
- "futures-util",
- "hmac",
- "libc",
- "libproc",
- "objc2",
- "objc2-app-kit",
- "objc2-foundation",
- "objc2-local-authentication",
- "objc2-service-management",
- "objc2-user-notifications",
- "plist",
- "portable-pty",
- "qrcode",
- "regex-lite",
- "reqwest",
- "ring",
- "rustls",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "tauri",
- "tauri-build",
- "tauri-plugin-single-instance",
- "tauri-plugin-updater",
- "tempfile",
- "tokio",
- "tower",
- "xattr",
-]
-
-[[package]]
 name = "digest"
 version = "0.10.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1741,6 +1704,43 @@ name = "httpdate"
 version = "1.0.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "df3b46402a9d5adb4c86a0cf463f42e19994e3ee891101b1841f30a545cb49a9"
+
+[[package]]
+name = "hunt"
+version = "1.5.0"
+dependencies = [
+ "axum",
+ "base64 0.22.1",
+ "block2",
+ "futures-util",
+ "hmac",
+ "libc",
+ "libproc",
+ "objc2",
+ "objc2-app-kit",
+ "objc2-foundation",
+ "objc2-local-authentication",
+ "objc2-service-management",
+ "objc2-user-notifications",
+ "plist",
+ "portable-pty",
+ "qrcode",
+ "regex-lite",
+ "reqwest",
+ "ring",
+ "rustls",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tauri",
+ "tauri-build",
+ "tauri-plugin-single-instance",
+ "tauri-plugin-updater",
+ "tempfile",
+ "tokio",
+ "tower",
+ "xattr",
+]
 
 [[package]]
 name = "hybrid-array"

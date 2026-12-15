@@ -18,7 +18,7 @@ for (const [name, code] of [['SIGINT', 130], ['SIGTERM', 143]]) {
   });
 }
 const realUser = process.env.USER;
-const tmp = await mkdtemp('/private/tmp/devdock-hero-');
+const tmp = await mkdtemp('/private/tmp/hunt-hero-');
 const home = join(tmp, 'demo');
 const env = { ...process.env, HOME: home, CFFIXED_USER_HOME: home, USER: 'demo', LOGNAME: 'demo' };
 const children = [];
@@ -119,12 +119,12 @@ function privateText(text, user) {
   });
 }
 
-async function startDevDock() {
+async function startHunt() {
   for (let attempt = 1; ; attempt++) {
     try {
-      return await start(join(root, 'src-tauri/target/debug/devdock'), ['serve'], {
-        env: { ...env, DEVDOCK_PORT: String(randomInt(30000, 49000)), DEVDOCK_DEMO: '1', DEVDOCK_RES: root,
-          DEVDOCK_DATA: tmp, DEVDOCK_SETTINGS: join(tmp, 'settings.json'), DEVDOCK_STORAGE_ROOT: home },
+      return await start(join(root, 'src-tauri/target/debug/hunt'), ['serve'], {
+        env: { ...env, HUNT_PORT: String(randomInt(30000, 49000)), HUNT_DEMO: '1', HUNT_RES: root,
+          HUNT_DATA: tmp, HUNT_SETTINGS: join(tmp, 'settings.json'), HUNT_STORAGE_ROOT: home },
       }, 'stdout', /^Hunt: open (http:\/\/127\.0\.0\.1:\d+\/__auth\/\S+)$/);
     } catch (err) {
       if (err.code !== 'EADDRINUSE' || attempt >= 5) throw err;
@@ -164,7 +164,7 @@ export async function runCapture(render, settings) {
   try {
     await mkdir(home);
     if (settings) await writeFile(join(tmp, 'settings.json'), JSON.stringify(settings));
-    const auth = await startDevDock();
+    const auth = await startHunt();
     const browser = await start('/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
       ['--headless=new', '--use-mock-keychain', '--password-store=basic', '--remote-debugging-port=0', '--disable-background-networking', '--no-first-run',
         '--force-color-profile=srgb', '--lang=en-US', '--no-default-browser-check',

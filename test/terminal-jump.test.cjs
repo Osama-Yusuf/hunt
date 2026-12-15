@@ -10,7 +10,7 @@ function loadView(name, data) {
   const rows = new Map();
   const file = join(__dirname, '../public/js/views', name + '.js');
   runDashboardScript(readFileSync(file, 'utf8'), {
-    DevDockViews: views, DevDock: { tab: name, sourceData: { [name]: data } },
+    HuntViews: views, Hunt: { tab: name, sourceData: { [name]: data } },
     Live: { regions: () => ({
       list(entries) { rows.clear(); for (const [key, html] of entries) rows.set(key, html); return ''; },
       render(node, shell) { node.html = shell; },
@@ -18,7 +18,7 @@ function loadView(name, data) {
     document: { getElementById: id => (nodes[id] ||= {}) },
     esc: String, setViewResult() {},
     branchChip: () => '', agentStateHTML: () => '',
-    DevDockPatterns: { find: () => [], filter: (_, rows) => rows },
+    HuntPatterns: { find: () => [], filter: (_, rows) => rows },
   });
   return { view: views[name], rows };
 }

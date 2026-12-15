@@ -13,10 +13,10 @@ import (
 	"time"
 )
 
-const updateUnit = "/etc/systemd/system/devdock-agent-update"
-const updatePlist = "/Library/LaunchDaemons/dev.devdock.agent-update.plist"
-const updateJob = "system/dev.devdock.agent-update"
-const reloadJob = "dev.devdock.agent-update-reload"
+const updateUnit = "/etc/systemd/system/hunt-agent-update"
+const updatePlist = "/Library/LaunchDaemons/dev.hunt.agent-update.plist"
+const updateJob = "system/dev.hunt.agent-update"
+const reloadJob = "dev.hunt.agent-update-reload"
 
 func updaterFiles(manager string, p Paths) map[string]string {
 	request := filepath.Join(p.State, "update-request")
@@ -50,7 +50,7 @@ WantedBy=timers.target
 	case "launchd":
 		return map[string]string{updatePlist: fmt.Sprintf(`<?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0"><dict>
-<key>Label</key><string>dev.devdock.agent-update</string>
+<key>Label</key><string>dev.hunt.agent-update</string>
 <key>ProgramArguments</key><array><string>%s</string><string>update</string></array>
 <key>WatchPaths</key><array><string>%s</string></array>
 <key>StartCalendarInterval</key><dict><key>Hour</key><integer>3</integer><key>Minute</key><integer>0</integer></dict>
@@ -61,14 +61,19 @@ WantedBy=timers.target
 	return nil
 }
 
-func updaterInstalled() bool {
-	var path string
-	switch initSystem() {
+func (p Paths) updaterUnit(manager string) string {
+	switch manager {
 	case "systemd":
-		path = updateUnit + ".service"
+		return filepath.Join(filepath.Dir(p.unitPath(manager)), p.serviceName()+"-update.service")
 	case "launchd":
-		path = updatePlist
-	default:
+		return filepath.Join(filepath.Dir(p.unitPath(manager)), p.launchLabel()+"-update.plist")
+	}
+	return ""
+}
+
+func updaterInstalled(p Paths) bool {
+	path := p.updaterUnit(initSystem())
+	if path == "" || agentEnv("AGENT_HOME") != "" {
 		return false
 	}
 	info, err := os.Stat(path)
@@ -102,8 +107,8 @@ func rootGroup(gid uint32) bool {
 	return runtime.GOOS == "linux" && err == nil && g.Name == "staff"
 }
 
-func installUpdater() error {
-	if os.Getenv("DEVDOCK_AGENT_HOME") != "" {
+func installUpdater(p Paths) error {
+	if agentEnv("AGENT_HOME") != "" || p.serviceName() == oldAgent {
 		return nil
 	}
 	if err := needRoot(); err != nil {
@@ -113,12 +118,16 @@ func installUpdater() error {
 	if manager != "systemd" && manager != "launchd" {
 		return nil
 	}
-	if err := checkUpdaterBinary(defaultPaths().Bin); err != nil {
+	managed, err := managedInstall(p)
+	if err != nil || !managed {
+		return err
+	}
+	if err := checkUpdaterBinary(p.Bin); err != nil {
 		fmt.Fprintf(os.Stderr, "Skipping automatic updates: %v\n", err)
 		return nil
 	}
 	changed := false
-	for path, body := range updaterFiles(manager, defaultPaths()) {
+	for path, body := range updaterFiles(manager, p) {
 		old, _ := os.ReadFile(path)
 		if bytes.Equal(old, []byte(body)) {
 			continue
@@ -135,7 +144,7 @@ func installUpdater() error {
 				return err
 			}
 		}
-		return sh("systemctl", "enable", "--now", "--no-block", "devdock-agent-update.path", "devdock-agent-update.timer")
+		return sh("systemctl", "enable", "--now", "--no-block", "hunt-agent-update.path", "hunt-agent-update.timer")
 	case "launchd":
 		if sh("launchctl", "print", updateJob) != nil {
 			return sh("launchctl", "bootstrap", "system", updatePlist)

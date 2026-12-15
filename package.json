@@ -1,6 +1,6 @@
 {
-  "name": "devdock-desktop",
-  "version": "1.9.27",
+  "name": "hunt-desktop",
+  "version": "1.9.28",
   "license": "MIT",
   "description": "Everything running. One dock. Servers, sessions, containers, apps and agents on your Mac.",
   "scripts": {
@@ -8,9 +8,9 @@
     "perfcheck": "python3 -E -s -B scripts/memgate/perfcheck.py",
     "test": "node --test tests/*.test.js test/*.test.cjs && cd src-tauri && cargo test",
     "build:mac": "npm run build:prep && cd src-tauri && cargo tauri build",
-    "build:prep": "npm run -s build:key && npm run -s build:info && npm run -s build:pickers",
+    "build:prep": "npm run -s build:key && npm run -s build:info && npm run -s build:pickers && node scripts/migration/dashboard.js",
     "build:info": "node -e \"const x=c=>require('child_process').execSync(c).toString().trim();require('fs').writeFileSync('build.json',JSON.stringify({version:require('./package.json').version,build:x('git rev-list --count HEAD')+' ('+x('git rev-parse --short HEAD')+')'}))\"",
-    "build:key": "swiftc -O native/devdock-key.swift -o native/devdock-key",
+    "build:key": "sh scripts/build-native.sh",
     "build:pickers": "node scripts/build-pickers.js",
     "postinstall": "npm run build:pickers",
     "release:mac": "sh scripts/release.sh"

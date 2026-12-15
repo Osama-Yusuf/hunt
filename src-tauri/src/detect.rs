@@ -328,11 +328,11 @@ mod tests {
 
     #[test]
     fn own_bundle_matches_only_the_running_copy() {
-        let own = Path::new("/Applications/Hunt 2.app/Contents/MacOS/devdock");
+        let own = Path::new("/Applications/Hunt 2.app/Contents/MacOS/hunt");
         let helper = Path::new("/Applications/Hunt 2.app/Contents/Helpers/tool");
         assert!(in_own_bundle(helper, Some(own)));
         assert!(!in_own_bundle(Path::new("/Downloads/Hunt 2.app/Contents/Helpers/tool"), Some(own)));
-        assert!(!in_own_bundle(helper, Some(Path::new("/tmp/target/debug/devdock"))));
+        assert!(!in_own_bundle(helper, Some(Path::new("/tmp/target/debug/hunt"))));
     }
 
     #[test]
@@ -415,7 +415,7 @@ mod tests {
 
     #[test]
     fn bg_reads_whole_lines_only() {
-        let dir = std::env::temp_dir().join(format!("devdock-bgl-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("hunt-bgl-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let t = dir.join("s.jsonl");
         let launch = |id: &str| format!("{{\"tool_result\",\"timestamp\":\"2026-01-01T00:00:05.000Z\",\"content\":\"Command running in background with ID: {id}. x\"}}");
@@ -431,7 +431,7 @@ mod tests {
 
     #[test]
     fn bg_starts_over_when_a_new_process_resumes_the_session() {
-        let dir = std::env::temp_dir().join(format!("devdock-bg-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("hunt-bg-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let t = dir.join("s.jsonl");
         std::fs::write(&t, "{\"tool_result\",\"timestamp\":\"2026-01-01T00:00:05.000Z\",\"text\":\"Async agent launched successfully. x\\nagentId: a1 y\"}\n").unwrap();

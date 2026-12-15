@@ -60,10 +60,10 @@ func TestUpdateRequest(t *testing.T) {
 }
 
 func TestUpdaterFiles(t *testing.T) {
-	p := Paths{State: "/state", Bin: "/bin/devdock-agent"}
+	p := Paths{State: "/state", Bin: "/bin/hunt-agent"}
 	files := updaterFiles("systemd", p)
 	unit := files[updateUnit+".service"]
-	for _, line := range []string{"ExecStart=/bin/devdock-agent update", "Type=oneshot", "StartLimitIntervalSec=1h", "StartLimitBurst=12"} {
+	for _, line := range []string{"ExecStart=/bin/hunt-agent update", "Type=oneshot", "StartLimitIntervalSec=1h", "StartLimitBurst=12"} {
 		if !strings.Contains(unit, "\n"+line+"\n") {
 			t.Error(line)
 		}
@@ -80,12 +80,26 @@ func TestUpdaterFiles(t *testing.T) {
 		}
 	}
 	plist := updaterFiles("launchd", p)[updatePlist]
-	for _, setting := range []string{"<string>/bin/devdock-agent</string><string>update</string></array>", "<key>WatchPaths</key><array><string>/state/update-request</string>", "<key>StartCalendarInterval</key>"} {
+	for _, setting := range []string{"<string>/bin/hunt-agent</string><string>update</string></array>", "<key>WatchPaths</key><array><string>/state/update-request</string>", "<key>StartCalendarInterval</key>"} {
 		if !strings.Contains(plist, setting) {
 			t.Error(setting)
 		}
 	}
 	if len(updaterFiles("openrc", p))+len(updaterFiles("none", p)) != 0 {
 		t.Error("unsupported manager")
+	}
+}
+
+func TestUpdaterBelongsToSelectedInstallation(t *testing.T) {
+	for _, c := range []struct {
+		p                Paths
+		systemd, launchd string
+	}{
+		{defaultPaths(), updateUnit + ".service", updatePlist},
+		{legacyPaths(), "/etc/systemd/system/devdock-agent-update.service", "/Library/LaunchDaemons/dev.devdock.agent-update.plist"},
+	} {
+		if c.p.updaterUnit("systemd") != c.systemd || c.p.updaterUnit("launchd") != c.launchd || c.p.updaterUnit("openrc") != "" {
+			t.Fatalf("wrong updater for %s", c.p.Config)
+		}
 	}
 }

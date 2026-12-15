@@ -237,7 +237,7 @@ test('dashboard functions can run as soon as their owning script loads', async (
   views.refreshPortsView();
   views.setViewResult(1, 2);
   views.handleSourceData({ id: 'sessions', data: { count: 2 } });
-  assert.equal(views.DevDock.sourceData.sessions.count, 2);
+  assert.equal(views.Hunt.sourceData.sessions.count, 2);
 
   const { context, document, replies } = dashboard('settings');
   replies.set('/api/sources/home/usageInfo', { bytes: 0, path: '/tmp/usage' });
@@ -267,7 +267,7 @@ test('chip and theme icons retain their exact SVG markup', () => {
 test('repeated dashboard tab visits retain DOM, suspend work and release expired views', async () => {
   const { context, document, replies, counts, run } = dashboard();
   const tabs = ['home', 'servers', 'sessions', 'containers', 'apps', 'coding', 'machines', 'storage', 'jobs'];
-  const source = context.DevDock.sourceData;
+  const source = context.Hunt.sourceData;
   source.home = { items: [] };
   source.sessions = { muxes: [], sessions: [{ key: 'demo', name: 'demo', mux: 'tmux', agents: [], ports: [] }] };
   source.apps = { apps: [{ pid: '42', name: 'Demo', kind: 'app', processes: [], ports: [], cpu: 1, memMB: 10 }] };
@@ -302,14 +302,14 @@ test('repeated dashboard tab visits retain DOM, suspend work and release expired
     for (const tab of tabs) {
       context.setTab(tab);
       await settle();
-      const view = context.DevDockViews[tab];
+      const view = context.HuntViews[tab];
       const root = document.getElementById(tab === 'servers' ? 'tableBody' : tab + 'View');
       assert.ok(root.firstChild, tab + ' rendered');
       if (shells[tab]) assert.ok(root.firstChild === shells[tab].deref(), tab + ' reused its mounted content');
       const ids = document.querySelectorAll('*').map(el => el.id).filter(Boolean);
       assert.deepEqual(ids.filter((id, i) => ids.indexOf(id) !== i), [], 'unique document IDs on ' + tab);
       if (tab === 'home') {
-        if (!context.DevDockViews.vitals.isOpen) context.DevDockViews.vitals.show('cpu');
+        if (!context.HuntViews.vitals.isOpen) context.HuntViews.vitals.show('cpu');
         await settle();
         assert.ok(counts().timeouts > baseline.timeouts, 'vitals polling started');
         assert.ok(counts().sizes.some((n, i) => n > baseline.sizes[i]), 'sparkline history populated');
@@ -317,7 +317,7 @@ test('repeated dashboard tab visits retain DOM, suspend work and release expired
       }
       if (tab === 'sessions') {
         assert.ok(counts().sizes.some((n, i) => n > baseline.sizes[i]), 'session index populated');
-        context.DevDockSelection.set(['demo']);
+        context.HuntSelection.set(['demo']);
       }
       if (tab === 'containers') {
         assert.equal(document.getElementById('viewTools').querySelector('.cleanup-btn').getAttribute('aria-expanded'), 'false');
@@ -349,7 +349,7 @@ test('repeated dashboard tab visits retain DOM, suspend work and release expired
         document.dispatchEvent({ type: 'mouseover', target: tipTarget });
         assert.equal(counts().timeouts, beforeRefresh.timeouts + 1, 'tooltip pending');
         const mounted = counts();
-        context.DevDockBin.drag({ button: 0, clientX: 1, clientY: 1 }, { path: '/demo' });
+        context.HuntBin.drag({ button: 0, clientX: 1, clientY: 1 }, { path: '/demo' });
         assert.equal(counts().listeners, mounted.listeners + 2);
       }
       shells[tab] = new WeakRef(root.firstChild);
@@ -385,12 +385,12 @@ test('repeated dashboard tab visits retain DOM, suspend work and release expired
 test('Storage releases Duplicates and Uninstall fully', () => {
   const { context } = dashboard();
   const calls = [];
-  for (const name of ['DevDockDupes', 'DevDockUninstall']) {
+  for (const name of ['HuntDupes', 'HuntUninstall']) {
     const unmount = context[name].unmount;
     context[name].unmount = keep => { calls.push([name, !!keep]); return unmount(keep); };
   }
-  context.DevDockViews.storage.release();
-  assert.deepEqual(calls, [['DevDockDupes', false], ['DevDockUninstall', false]]);
+  context.HuntViews.storage.release();
+  assert.deepEqual(calls, [['HuntDupes', false], ['HuntUninstall', false]]);
 });
 
 test('Vitals menu ids follow the group, not its row position', async () => {
@@ -399,10 +399,10 @@ test('Vitals menu ids follow the group, not its row position', async () => {
     { key: 'a', kind: 'process', name: 'A', cpu: a, procs: [], count: 1, pids: ['1'] },
     { key: 'b', kind: 'process', name: 'B', cpu: b, procs: [], count: 1, pids: ['2'] },
   ].sort((x, y) => y.cpu - x.cpu) });
-  context.DevDock.sourceData.home = { items: [] };
+  context.Hunt.sourceData.home = { items: [] };
   context.setTab('home');
   sample(8, 2);
-  context.DevDockViews.vitals.show('cpu');
+  context.HuntViews.vitals.show('cpu');
   await settle();
   const menuOf = key => document.querySelector(`.tp-row[data-key="${key}"]`).querySelector('.actions-menu').id;
   const before = menuOf('a');
@@ -425,7 +425,7 @@ test('an idle dashboard still releases tabs hidden past the limit', () => {
 
 test('Storage Apps shares an in-flight scan across pane visits', async () => {
   const { context, document, replies, counts } = dashboard();
-  context.DevDock.sourceData.storage = { demo: false };
+  context.Hunt.sourceData.storage = { demo: false };
   replies.set('/api/sources/storage/freed', { log: [] });
   const root = document.getElementById('storageView');
   const pane = name => root.dispatchEvent({ type: 'click', target: root.querySelector(`[data-v="${name}"]`) });
@@ -442,16 +442,17 @@ test('Storage Apps shares an in-flight scan across pane visits', async () => {
     let finish;
     replies.set('/api/sources/storage/apps', new Promise(resolve => { finish = resolve; }));
     pane('apps');
-    context.DevDockUninstall.reload();
+    context.HuntUninstall.reload();
     await settle();
     pane('map');
     assert.equal(counts().listeners, mounted.listeners);
     pane('apps');
     assert.equal(scans, visit + 1);
     assert.ok(root.querySelector('.un-loading'));
-    finish({ apps: [app('result-' + visit)], sandbox: true });
+    finish({ apps: [app('result-' + visit), { ...app('self'), bid: 'com.hunt.desktop' }], sandbox: true });
     await settle();
     assert.ok(root.querySelector(`.un-row[data-id="result-${visit}"]`));
+    assert.equal(root.querySelector('.un-row[data-id="self"]'), null);
     replies.set('/api/sources/storage/dupes', { at: 1, running: false, groups: [
       { id: 'pair', size: 1, files: [{ path: '/demo/a' }, { path: '/demo/b' }] },
     ] });
@@ -474,7 +475,7 @@ test('Storage Apps caches a scan completed while unmounted up to the item cap', 
   for (const leftovers of [1023, 1024]) {
     const { context, document } = dashboard();
     const host = document.createElement('div');
-    const pane = context.DevDockUninstall;
+    const pane = context.HuntUninstall;
     let finish, scans = 0;
     context.sourceAction = (_, action) => {
       if (action === 'fdaNow') return { fda: true };
@@ -499,7 +500,7 @@ test('a late worktree listing cannot replace the next visit’s results', async 
   let finish;
   replies.set(endpoint, new Promise(resolve => { finish = resolve; }));
   context.setTab('coding');
-  context.DevDockViews.coding.setFilter('worktrees');
+  context.HuntViews.coding.setFilter('worktrees');
   await settle();
   context.setTab('home');
   const tree = name => ({ path: '/demo/' + name, repo: '/demo', state: 'merged', branch: name });
@@ -650,7 +651,7 @@ test('export refresh skips unchanged toolbar writes and updates a hovered title'
   menu.classList.remove = k => { writes.push(k); remove(k); };
   context.refreshExport();
   assert.deepEqual(writes, []);
-  context.DevDockViews.home.exportRows = () => 2;
+  context.HuntViews.home.exportRows = () => 2;
   context.refreshExport();
   assert.equal(button.getAttribute('data-tip'), 'Copy 2 rows from this tab');
   assert.equal(button.hasAttribute('title'), false);
@@ -668,13 +669,13 @@ test('Home persists limit notifications on change, retries failed saves and remo
   let now = Date.now();
   context.Date = class extends Date { static now() { return now; } };
   context.localStorage.setItem = (key, value) => {
-    assert.equal(key, 'devdock:limit-told');
+    assert.equal(key, 'hunt:limit-told');
     writes.push(JSON.parse(value));
     if (writes.length === 1) throw Error('storage unavailable');
   };
   const trigger = items => {
-    context.DevDock.sourceData.home = { items };
-    document.dispatchEvent({ type: 'devdock:source', detail: 'home' });
+    context.Hunt.sourceData.home = { items };
+    document.dispatchEvent({ type: 'hunt:source', detail: 'home' });
   };
   const limit = { id: 'limit:demo', type: 'limit', severity: 'limit', label: 'Weekly', tool: 'Demo', used: 90, resetsAt: now + 10000 };
   trigger([]);
@@ -716,10 +717,10 @@ test('Home updates the hero count in place across alert and clear states', () =>
 
 function openMachine(context, fields) {
   const machine = { id: 'demo', name: 'Demo', host: 'demo.invalid', status: 'online', ...fields };
-  context.DevDock.sourceData.machines = { machines: [machine] };
+  context.Hunt.sourceData.machines = { machines: [machine] };
   context.setTab('machines');
-  context.DevDockViews.machines.open(machine.id);
-  return context.DevDockViews.machines;
+  context.HuntViews.machines.open(machine.id);
+  return context.HuntViews.machines;
 }
 
 test('Machine Overview clears the Ports table when its container becomes a live slot', () => {
@@ -732,7 +733,7 @@ test('Machine Overview clears the Ports table when its container becomes a live 
   assert.equal(slot.childElementCount, 0);
   const panel = document.createElement('section');
   slot.append(panel);
-  context.DevDock.sourceData.machines.machines[0].name = 'Renamed';
+  context.Hunt.sourceData.machines.machines[0].name = 'Renamed';
   view.render();
   assert.equal(document.getElementById('machinePanelSlot').firstChild, panel);
 });
@@ -747,7 +748,7 @@ test('expanding a hovered vitals group keeps the displayed order after a rank ch
   const rows = () => panel.querySelectorAll('.tp-row').map(row => row.dataset.key);
   assert.deepEqual(rows(), ['p:first', 'p:second']);
   processes[1].cpu = 12;
-  context.DevDock.sourceData.machines.machines[0].lastSeen = 2;
+  context.Hunt.sourceData.machines.machines[0].lastSeen = 2;
   view.render();
   await settle();
   const displayed = rows();
@@ -776,7 +777,7 @@ test('Machine Settings restores a rejected SSH target without reparsing the shel
 
 test('a Storage row too small for a ring still drags to the bin after switching from boxes', async () => {
   const { context, document, replies } = dashboard();
-  context.DevDock.sourceData.storage = { scan: { at: 1 } };
+  context.Hunt.sourceData.storage = { scan: { at: 1 } };
   replies.set('/api/sources/storage/freed', { log: [] });
   replies.set('/api/sources/storage/tree', { path: '/', s: 10000, kids: [{ n: 'large', s: 9999 }, { n: 'tiny', s: 1 }] });
   context.setTab('storage');
@@ -789,7 +790,7 @@ test('a Storage row too small for a ring still drags to the bin after switching 
   const target = list.querySelector('[data-i="1"] .st-row-name');
   assert.ok(target);
   let dragged;
-  context.DevDockBin.drag = (_, item) => { dragged = item; };
+  context.HuntBin.drag = (_, item) => { dragged = item; };
   list.dispatchEvent({ type: 'mousedown', target, button: 0, preventDefault() {} });
   assert.deepEqual([dragged?.path, dragged?.name, dragged?.size], ['/tiny', 'tiny', 1]);
 });
@@ -829,7 +830,7 @@ test('Hidden storage expands from the map and legend, and thinning requires conf
   storage.demo = false;
   storage.scan.at = 1;
   hidden.folders.home.paths = ['/Users/me/<private>'];
-  context.DevDock.sourceData.storage = storage;
+  context.Hunt.sourceData.storage = storage;
   replies.set('/api/sources/storage/tree', storageTree);
   replies.set('/api/sources/storage/freed', { log: [] });
   context.setTab('storage');
@@ -884,7 +885,7 @@ test('Hidden storage expands from the map and legend, and thinning requires conf
   assert.equal(details.hidden, false);
   hidden.total = hidden.snapshots.bytes = 9e9;
   hidden.folders.home.bytes = hidden.other = 0;
-  context.DevDockViews.storage.render();
+  context.HuntViews.storage.render();
   assert.match(html, /9.0 GB attributed to hidden space/);
   assert.match(html, /about 9.6 GB/);
   assert.match(html, /0 B attributed to hidden space/);
@@ -894,18 +895,18 @@ test('Hidden storage expands from the map and legend, and thinning requires conf
   hidden.snapshots = { count: 2, measured: 2, measuredBytes: 0, bytes: 0 };
   hidden.folders.home = { count: 3, measured: 1, measuredBytes: 0, bytes: 0, paths: [] };
   storage.fda = false;
-  context.DevDockViews.storage.render();
+  context.HuntViews.storage.render();
   assert.ok(details.querySelector('[data-act="thinSnapshots"]'));
   assert.ok(details.querySelector('[data-act="fda"]'));
   Object.assign(hidden, { snapshots: snapsBefore }); hidden.folders.home = homeBefore; storage.fda = fdaBefore;
   // an empty breakdown leaves macOS and Swap plain
   const partsBefore = storage.parts;
   storage.parts = { macos: [], swap: { total: 0, used: 0, sleepimage: 0 } };
-  context.DevDockViews.storage.render();
+  context.HuntViews.storage.render();
   assert.equal(root.querySelectorAll('#stLegend [data-act="hidden"]').length, 1);
   // the first volume read still running: macOS opens on a Measuring row
   storage.parts = { macos: null, swap: { total: 0, used: 0, sleepimage: 0 }, pending: true };
-  context.DevDockViews.storage.render();
+  context.HuntViews.storage.render();
   assert.ok(root.querySelector('#stLegend [data-sec="system"]'));
   assert.ok(details.querySelector('#stPartSystem'));
   assert.match(html, /Measuring…/);
@@ -914,22 +915,22 @@ test('Hidden storage expands from the map and legend, and thinning requires conf
   assert.equal(root.querySelector('#stLegend [data-sec="swap"]'), null, 'pending alone opens only macOS');
   // the read failed: no macOS section
   storage.parts = { macos: [], swap: { total: 1, used: 1, sleepimage: 0 }, pending: false };
-  context.DevDockViews.storage.render();
+  context.HuntViews.storage.render();
   assert.equal(details.querySelector('#stPartSystem'), null);
   assert.doesNotMatch(html, /Measuring…/);
   assert.equal(root.querySelector('#stLegend [data-sec="system"]'), null, 'no volumes: macOS is not a disclosure');
   assert.ok(root.querySelector('#stLegend [data-sec="swap"]'));
   storage.parts = partsBefore;
-  context.DevDockViews.storage.render();
+  context.HuntViews.storage.render();
   assert.equal(root.querySelectorAll('#stLegend [data-act="hidden"]').length, 3);
   storage.demo = true;
-  context.DevDockViews.storage.render();
+  context.HuntViews.storage.render();
   assert.equal(details.querySelector('[data-act="thinSnapshots"]'), null);
   storage.demo = false;
   hidden.folders = null;
   hidden.snapshots = { count: null, bytes: 0, measured: 0 };
   hidden.other = hidden.total;
-  context.DevDockViews.storage.render();
+  context.HuntViews.storage.render();
   assert.match(html, /Scan again to list skipped folders/);
   assert.match(html, /snapshot list was unavailable/);
   assert.equal(details.querySelector('[data-act="thinSnapshots"]'), null);
@@ -971,7 +972,7 @@ test('Local snapshots with zero hidden bytes have a disclosure without a slice',
   storage.scan.scanned = storage.disk.data;
   storage.hidden = { total: 0, snapshots: { count: 1, measured: 0, measuredBytes: 0, bytes: 0 }, other: 0 };
   context.sourceAction = async () => ({ log: [] });
-  context.DevDock.sourceData.storage = storage;
+  context.Hunt.sourceData.storage = storage;
   context.setTab('storage');
   assert.equal(document.querySelector('#stGauge [data-act="hidden"]'), null);
   const details = document.getElementById('stHiddenDetails');
@@ -985,7 +986,7 @@ test('Local snapshots with zero hidden bytes have a disclosure without a slice',
 
 test('Storage floating menu runs all four actions on the originating path', async () => {
   const { context, document, replies } = dashboard();
-  context.DevDock.sourceData.storage = { scan: { at: 1 } };
+  context.Hunt.sourceData.storage = { scan: { at: 1 } };
   replies.set('/api/sources/storage/freed', { log: [] });
   replies.set('/api/sources/storage/clean', { items: [] });
   replies.set('/api/sources/storage/tree', { path: '/', s: 10, kids: [{ n: 'folder', s: 10, d: true }] });
@@ -993,7 +994,7 @@ test('Storage floating menu runs all four actions on the originating path', asyn
   await settle();
   const row = document.querySelector('.st-row');
   const actions = [];
-  context.DevDockBin.add = item => actions.push(['bin', item.path, item.name, item.size]);
+  context.HuntBin.add = item => actions.push(['bin', item.path, item.name, item.size]);
   context.sourceAction = (_, act, { path }) => { actions.push([act, path]); };
   context.copyText = path => actions.push(['copy', path]);
   const source = row.querySelector('.actions-menu'), menu = document.getElementById('floatingMenu');
@@ -1015,12 +1016,12 @@ test('Vitals ranks process rows on new samples and holds them under the pointer'
       { key: 'demo', kind: 'process', name: 'Demo', cpu: a + b, procs, count: 2, pids: ['1', '2'] },
     ] });
   };
-  context.DevDock.sourceData.home = { items: [] };
+  context.Hunt.sourceData.home = { items: [] };
   context.setTab('home');
   sample(8, 2);
-  context.DevDockViews.vitals.show('cpu');
+  context.HuntViews.vitals.show('cpu');
   await settle();
-  context.DevDockViews.vitals.toggle('demo');
+  context.HuntViews.vitals.toggle('demo');
   const panel = document.querySelector('.hpanel');
   const rows = () => panel.querySelectorAll('.tp-proc');
   const first = rows()[0];
@@ -1068,12 +1069,12 @@ test('Apps keeps a manual selection hidden by search until the app exits', () =>
   const push = apps => context.handleSourceData({ id: 'apps', data: { apps } });
   context.setTab('apps');
   push(apps);
-  const selection = context.DevDockSelection;
+  const selection = context.HuntSelection;
   selection.set(['a:1']);
   const search = document.getElementById('searchInput');
   search.value = 'App 2';
   search.dispatchEvent({ type: 'input' });
-  assert.deepEqual([...context.DevDockViews.apps.matchingKeys()], ['a:2']);
+  assert.deepEqual([...context.HuntViews.apps.matchingKeys()], ['a:2']);
   push([{ ...apps[0], memMB: 42 }, apps[1]]);
   assert.equal(selection.size, 1);
   assert.equal(selection.items()[0].raw.memMB, 42);
@@ -1083,7 +1084,7 @@ test('Apps keeps a manual selection hidden by search until the app exits', () =>
 
 test('Apps pattern bulk actions target only the current page', async () => {
   const { context, document } = dashboard();
-  context.DevDock.sourceData.apps = { apps: Array.from({ length: 15 }, (_, i) => ({ ...appFixture(String(i)), electron: i < 14 })) };
+  context.Hunt.sourceData.apps = { apps: Array.from({ length: 15 }, (_, i) => ({ ...appFixture(String(i)), electron: i < 14 })) };
   context.setTab('apps');
   const calls = [];
   context.confirmDialog = async () => true;
@@ -1092,18 +1093,18 @@ test('Apps pattern bulk actions target only the current page', async () => {
   const dock = document.getElementById('selDock');
   const visible = () => document.querySelector('.apps-table').tBodies[0].rows.map(row => row.dataset.key.slice(2));
   for (const [i, action] of ['quit', 'forceQuit'].entries()) {
-    context.DevDockPatterns.toggle('apps', 'electron');
+    context.HuntPatterns.toggle('apps', 'electron');
     const pids = visible();
     assert.equal(pids.length, 12);
     dock.dispatchEvent({ type: 'click', target: dock.querySelector(`[data-act="${i}"]`) });
     await settle();
     assert.deepEqual(calls.splice(0), pids.map(pid => [action, pid]));
-    context.DevDockPatterns.toggle('apps', 'electron');
+    context.HuntPatterns.toggle('apps', 'electron');
   }
-  context.DevDockPatterns.toggle('apps', 'electron');
-  context.DevDockViews.apps.page(1);
+  context.HuntPatterns.toggle('apps', 'electron');
+  context.HuntViews.apps.page(1);
   assert.equal(visible().length, 2);
-  assert.deepEqual([...context.DevDockSelection.items()], []);
+  assert.deepEqual([...context.HuntSelection.items()], []);
 });
 
 test('Agent finishes survive a missing snapshot and notify once', () => {
@@ -1123,12 +1124,24 @@ test('Agent finishes survive a missing snapshot and notify once', () => {
   assert.equal(notices.length, 1);
 });
 
+test('the agent window attaches to the session returned before the first snapshot', () => {
+  const { context, document } = dashboard();
+  const id = 'abcd1234';
+  const session = 'devdock-agent-' + id;
+  let target;
+  context.openSession = params => { target = params.id; };
+  context.HuntAgents.show(id, { session, agent: 'codex', label: 'Codex', request: 'Example' });
+  const win = document.querySelector('.agent-win');
+  win.dispatchEvent({ type: 'click', target: win.querySelector('[data-do="term"]') });
+  assert.equal(target, session);
+});
+
 test('Agent replies retain explicit read-only access until dismissal succeeds', async () => {
   const { context, document } = dashboard();
   const id = 'abcd1234';
   const agent = { id, state: 'done', label: 'Demo', request: 'Example', readOnly: false, events: [{ t: 'session' }] };
   const push = runs => context.handleSourceData({ id: 'agents', data: { agents: [], runs } });
-  const open = () => { push([agent]); context.DevDockAgents.show(id); };
+  const open = () => { push([agent]); context.HuntAgents.show(id); };
   open();
   const win = document.querySelector('.agent-win');
   const click = action => win.dispatchEvent({ type: 'click', target: win.querySelector(`[data-do="${action}"]`) });
@@ -1161,7 +1174,7 @@ test('Agent pending replies and access survive repeated missing snapshots', asyn
   const agent = { id, state: 'done', label: 'Demo', request: 'Example', events: [{ t: 'session' }] };
   const push = runs => context.handleSourceData({ id: 'agents', data: { agents: [], runs } });
   push([agent]);
-  context.DevDockAgents.show(id);
+  context.HuntAgents.show(id);
   const win = document.querySelector('.agent-win');
   const click = action => win.dispatchEvent({ type: 'click', target: win.querySelector(`[data-do="${action}"]`) });
   click('access');
@@ -1171,7 +1184,7 @@ test('Agent pending replies and access survive repeated missing snapshots', asyn
   assert.ok(win.querySelector('.bubble.sending'));
   for (let i = 0; i < 10; i++) push([]);
   push([agent]);
-  context.DevDockAgents.show(id);
+  context.HuntAgents.show(id);
   assert.ok(win.querySelector('.bubble.sending'));
   assert.ok(win.querySelector('.aw-acc.ro'));
   agent.events.push({ t: 'user', text: 'Next turn' });
@@ -1201,7 +1214,7 @@ for (const name of ['Storage Apps', 'Worktrees']) {
   test(`${name} reuses a completed listing on return`, async () => {
     const { context, document, replies } = dashboard();
     const storage = name === 'Storage Apps';
-    if (storage) context.DevDock.sourceData.storage = { demo: false };
+    if (storage) context.Hunt.sourceData.storage = { demo: false };
     const endpoint = storage ? '/api/sources/storage/apps' : '/api/sources/coding/worktrees';
     replies.set(endpoint, storage ? { apps: [{ id: 'demo', name: 'Demo', size: 1, left: [] }], sandbox: true }
       : { worktrees: [{ path: '/demo/wt', repo: '/demo', state: 'merged' }] });
@@ -1215,7 +1228,7 @@ for (const name of ['Storage Apps', 'Worktrees']) {
     const root = document.getElementById(tab + 'View');
     context.setTab(tab);
     if (storage) root.dispatchEvent({ type: 'click', target: root.querySelector('[data-v="apps"]') });
-    else context.DevDockViews.coding.setFilter('worktrees');
+    else context.HuntViews.coding.setFilter('worktrees');
     await settle();
     const selector = storage ? '.un-row' : '[data-path]';
     assert.ok(root.querySelector(selector));
@@ -1236,7 +1249,7 @@ for (const name of ['Storage Apps', 'Worktrees']) {
       ? { apps: [{ id: 'large', name: 'Large', size: 1, left: Array(1024).fill({ kind: 'cache', size: 0 }) }], sandbox: true }
       : { worktrees: [{ path: '/demo/large', repo: '/demo', state: 'merged', keep: Array(256).fill('ignored') }] };
     replies.set(endpoint, large);
-    if (storage) context.DevDockUninstall.reload(); else context.DevDockViews.coding.wtRefresh();
+    if (storage) context.HuntUninstall.reload(); else context.HuntViews.coding.wtRefresh();
     await settle();
     assert.equal(scans, 3, 'manual refresh');
     context.setTab('home');
@@ -1252,7 +1265,7 @@ test('Apps restores expanded rows on return and forgets departed apps', () => {
   const push = apps => context.handleSourceData({ id: 'apps', data: { apps } });
   push([app]);
   context.setTab('apps');
-  context.DevDockViews.apps.toggle('42');
+  context.HuntViews.apps.toggle('42');
   const detail = () => document.querySelector('#appsView .app-detail');
   assert.ok(detail());
   context.setTab('home');
@@ -1270,7 +1283,7 @@ test('Ports keeps a loading skeleton on return before the first payload', () => 
   const { context, document } = dashboard();
   const body = document.getElementById('tableBody');
   assert.ok(body.querySelector('.skeleton-row'));
-  context.DevDockViews.servers.render();
+  context.HuntViews.servers.render();
   context.setTab('home');
   context.setTab('servers');
   assert.ok(body.querySelector('.skeleton-row'));
@@ -1293,7 +1306,7 @@ for (const [tab, sample] of Object.entries({
   test(`${tab} reorders existing rows on a data refresh`, () => {
     const { context, document } = dashboard();
     context.setTab(tab);
-    if (tab === 'coding') context.DevDockViews.coding.sort('mem', true);
+    if (tab === 'coding') context.HuntViews.coding.sort('mem', true);
     const push = flip => context.handleSourceData({ id: tab, data: sample(flip) });
     push(false);
     const list = document.querySelector(`#${tab}View [data-live-list]`);
@@ -1353,7 +1366,7 @@ test('worktree removal off-tab invalidates the cached listing', async () => {
   const tree = { path: '/demo/wt', repo: '/demo', state: 'merged' };
   replies.set(endpoint, { worktrees: [tree] });
   context.setTab('coding');
-  const view = context.DevDockViews.coding;
+  const view = context.HuntViews.coding;
   view.setFilter('worktrees');
   await settle();
   context.Element.prototype.focus = function () { document.activeElement = this; };
@@ -1410,7 +1423,7 @@ test('perfcheck readiness waits for visible demo content before sampling each sc
       assert.equal(samples, 0);
     }
     document.hidden = true;
-    Object.assign(context.DevDock.sourceData, seed, {
+    Object.assign(context.Hunt.sourceData, seed, {
       storage: { disk: { total: 1000, free: 600, data: 400 }, scan: {} },
     });
     run("runtimeFilter.value = 'all'");
@@ -1436,7 +1449,7 @@ test('tab shortcuts restore search, caret, scroll and selection and reconcile th
   const search = document.getElementById('searchInput');
   search.value = 'App 42';
   search.dispatchEvent({ type: 'input' });
-  context.DevDockSelection.set(['a:42']);
+  context.HuntSelection.set(['a:42']);
   search.focus();
   search.setSelectionRange(1, 4, 'backward');
   context.scrollTo(0, 300);
@@ -1451,7 +1464,7 @@ test('tab shortcuts restore search, caret, scroll and selection and reconcile th
   assert.ok(root.hidden);
   assert.equal(search.value, '');
   assert.equal(context.scrollY, 0);
-  assert.equal(context.DevDockSelection.size, 0);
+  assert.equal(context.HuntSelection.size, 0);
   search.value = 'tmux';
   push(5);
   push(9);
@@ -1464,7 +1477,7 @@ test('tab shortcuts restore search, caret, scroll and selection and reconcile th
   assert.equal(context.scrollY, 300);
   assert.ok(root.querySelector('tbody tr') === row);
   assert.equal(row.cells[4].textContent, '9.0%');
-  assert.equal(context.DevDockSelection.items()[0].raw.cpu, 9);
+  assert.equal(context.HuntSelection.items()[0].raw.cpu, 9);
   const pager = document.querySelector('#viewTools .apps-pager');
   const control = root.querySelector('.subtabs button');
   control.focus();
@@ -1505,7 +1518,7 @@ test('leaving Storage cancels animation frames and ignores a late scan until ret
   replies.set(tree, new Promise(resolve => { finish = resolve; }));
   replies.set('/api/sources/storage/clean', { items: [] });
   replies.set('/api/sources/storage/freed', { log: [] });
-  context.DevDock.sourceData.storage = { scan: { at: 1 }, disk: { total: 100, free: 80, data: 20 } };
+  context.Hunt.sourceData.storage = { scan: { at: 1 }, disk: { total: 100, free: 80, data: 20 } };
   context.setTab('storage');
   const root = document.getElementById('storageView'), canvas = root.querySelector('canvas');
   root.dispatchEvent({ type: 'click', target: root.querySelector('[data-v="map"]') });
@@ -1530,13 +1543,13 @@ test('Duplicates keeps its results and picks across a visit, even if the return 
   const host = document.createElement('div');
   document.body.append(host);
   replies.set('/api/sources/storage/dupes', { at: 1, groups: [{ id: 'g', size: 2e6, files: [{ path: '/a/x', mtime: 1 }, { path: '/b/x', mtime: 2 }] }] });
-  context.DevDockDupes.show(host);
+  context.HuntDupes.show(host);
   await settle(); await settle();
   assert.ok(host.querySelector('.dp-g'));
-  context.DevDockDupes.unmount(true);
+  context.HuntDupes.unmount(true);
   const fetch = context.fetch;
   context.fetch = async () => ({ ok: false, json: async () => ({}) });
-  context.DevDockDupes.show(host);
+  context.HuntDupes.show(host);
   host.dispatchEvent({ type: 'change', target: { dataset: { dpPick: '/a/x' }, checked: true } });
   assert.ok(host.querySelector('.dp-g'));
   await settle(); await settle();
@@ -1565,10 +1578,10 @@ test('switching tabs from the search box keeps typing in search', () => {
 test('Storage bin drops its pop and shake classes when the tab is left', () => {
   const { context, document } = dashboard();
   const host = document.createElement('div');
-  context.DevDockBin.mount(host);
+  context.HuntBin.mount(host);
   const bin = host.querySelector('.bin');
   bin.classList.add('pop', 'shake');
-  context.DevDockBin.unmount();
+  context.HuntBin.unmount();
   assert.ok(!bin.classList.contains('pop') && !bin.classList.contains('shake'));
 });
 
@@ -1587,7 +1600,7 @@ test('returning to Storage reuses a completed tree load', async () => {
   replies.set('/api/sources/storage/tree', { path: '/', s: 9, kids: [{ n: 'a', s: 9 }] });
   replies.set('/api/sources/storage/clean', { items: [] });
   replies.set('/api/sources/storage/freed', { log: [] });
-  context.DevDock.sourceData.storage = { scan: { at: 1 }, disk: { total: 100, free: 80, data: 20 } };
+  context.Hunt.sourceData.storage = { scan: { at: 1 }, disk: { total: 100, free: 80, data: 20 } };
   const fetch = context.fetch;
   let trees = 0;
   context.fetch = (url, ...rest) => { if (url.endsWith('/tree')) trees++; return fetch(url, ...rest); };
@@ -1603,7 +1616,7 @@ function storageWithTreeCount(context, replies) {
   replies.set('/api/sources/storage/tree', { path: '/', s: 9, kids: [{ n: 'a', s: 9 }] });
   replies.set('/api/sources/storage/clean', { items: [{ id: 'x', name: 'X', path: '/x', size: 5, pick: true, how: 'trash' }] });
   replies.set('/api/sources/storage/freed', { log: [] });
-  context.DevDock.sourceData.storage = { scan: { at: 1 }, disk: { total: 100, free: 80, data: 20 } };
+  context.Hunt.sourceData.storage = { scan: { at: 1 }, disk: { total: 100, free: 80, data: 20 } };
   context.CSS = { escape: v => v };
   context.Element.prototype.scrollIntoView = () => {};
   const fetch = context.fetch, counter = { trees: 0, log: [] };
@@ -1665,7 +1678,7 @@ test('a bin trash that finishes off-tab reloads Storage on return', async () => 
   context.setTab('storage');
   await settle(); await settle();
   replies.set('/api/sources/storage/trashCheck', { size: 3 });
-  context.DevDockBin.add({ path: 'demo', size: 3 });
+  context.HuntBin.add({ path: 'demo', size: 3 });
   await settle();
   document.querySelector('.bin-review').onclick();
   let finish;
@@ -1690,12 +1703,12 @@ test('releasing Storage frees a kept Uninstall listing', async () => {
   const fetch = context.fetch;
   context.fetch = (...args) => { if (args[0] === endpoint) scans++; return fetch(...args); };
   const root = document.getElementById('storageView');
-  context.DevDock.sourceData.storage = { disk: { total: 1000, free: 600, data: 400 }, scan: {} };
+  context.Hunt.sourceData.storage = { disk: { total: 1000, free: 600, data: 400 }, scan: {} };
   context.setTab('storage');
   root.dispatchEvent({ type: 'click', target: root.querySelector('[data-v="apps"]') });
   await settle();
   context.setTab('home');
-  context.DevDockViews.storage.release();
+  context.HuntViews.storage.release();
   context.setTab('storage');
   await settle();
   assert.equal(scans, 2);
@@ -1704,12 +1717,12 @@ test('releasing Storage frees a kept Uninstall listing', async () => {
 test('reopening Vitals after a suspend re-adds its listeners', async () => {
   const { context, document, replies } = dashboard();
   replies.set('/api/sources/home/top', { by: 'cpu', groups: [] });
-  context.DevDock.sourceData.home = { items: [] };
+  context.Hunt.sourceData.home = { items: [] };
   context.setTab('home');
-  context.DevDockViews.vitals.show('cpu');
+  context.HuntViews.vitals.show('cpu');
   await settle();
-  context.DevDockViews.vitals.suspend(); // the panel stays in the kept Home DOM
-  context.DevDockViews.vitals.show('mem');
+  context.HuntViews.vitals.suspend(); // the panel stays in the kept Home DOM
+  context.HuntViews.vitals.show('mem');
   const panel = document.querySelector('.hpanel');
   assert.ok(panel.isConnected);
   await settle();
@@ -1763,7 +1776,7 @@ test('Storage volume picker: shown with one disk, boot-only panes hide on anothe
   const ext = { name: 'Backup', path: '/Volumes/Backup', total: 50, free: 10, removable: true, kind: 'removable' };
   const storage = { scan: { at: 1 }, disk: { total: 100, free: 40, data: 50 }, vol: { path: '', scan: {} } };
   replies.set('/api/sources/storage/volumes', [boot]);
-  context.DevDock.sourceData.storage = storage;
+  context.Hunt.sourceData.storage = storage;
   replies.set('/api/sources/storage/tree', { path: '/', s: 9, kids: [{ n: 'first', s: 9 }] });
   replies.set('/api/sources/storage/clean', { items: [] });
   replies.set('/api/sources/storage/freed', { log: [] });
@@ -1778,7 +1791,7 @@ test('Storage volume picker: shown with one disk, boot-only panes hide on anothe
   assert.match(picker.dataset.opts, /Boot · Internal</);
   assert.match(root.querySelector('#stCrumbs').firstChild._parentHTML, /Boot/);
   replies.set('/api/sources/storage/volumes', [boot, ext]);
-  context.DevDockViews.storage.render();
+  context.HuntViews.storage.render();
   await settle();
   assert.doesNotMatch(picker.dataset.opts, /Backup/, 'a render alone does not ask for the disks again');
   picker.dispatchEvent({ type: 'focus' }); // opening the picker does
@@ -1812,7 +1825,7 @@ test('Storage volume picker: shown with one disk, boot-only panes hide on anothe
   assert.match(legend, /Used/);
   assert.doesNotMatch(legend, /macOS|Swap|Hidden/);
   let dragged = false;
-  context.DevDockBin.drag = () => { dragged = true; };
+  context.HuntBin.drag = () => { dragged = true; };
   const list = root.querySelector('#stList');
   list.dispatchEvent({ type: 'mousedown', target: list.querySelector('[data-i="0"] .st-row-name'), button: 0, preventDefault() {} });
   assert.equal(dragged, false, 'no bin drag on another disk');
@@ -1821,7 +1834,7 @@ test('Storage volume picker: shown with one disk, boot-only panes hide on anothe
   assert.ok(asked.some(([a, v]) => a === 'reveal' && v === ext.path), 'Show in Finder names the disk');
   assert.doesNotMatch(list.firstChild._parentHTML, /Add to the bin/);
   storage.vol.scan = { at: 0 }; // the backend let the map go
-  context.DevDockViews.storage.render();
+  context.HuntViews.storage.render();
   assert.doesNotMatch(list.firstChild?._parentHTML || '', /Photos/, 'no stale rings');
   replies.set('/api/sources/storage/volumes', [boot]); // unmounted
   picker.dispatchEvent({ type: 'focus' });
@@ -1840,7 +1853,7 @@ test('Storage Scan a folder: the folder gets its own scan, map and Stop, and goe
   const ext = { name: 'Backup', path: '/Volumes/Backup', total: 50, free: 10, kind: 'removable' };
   const storage = { scan: { at: 1 }, disk: { total: 100, free: 40, data: 50 }, vol: { path: '', scan: {} } };
   replies.set('/api/sources/storage/volumes', [boot, ext]);
-  context.DevDock.sourceData.storage = storage;
+  context.Hunt.sourceData.storage = storage;
   replies.set('/api/sources/storage/tree', { path: '/', s: 9, kids: [{ n: 'boot-stuff', s: 9 }] });
   replies.set('/api/sources/storage/clean', { items: [] });
   replies.set('/api/sources/storage/freed', { log: [] });
@@ -1860,13 +1873,13 @@ test('Storage Scan a folder: the folder gets its own scan, map and Stop, and goe
   assert.match(picker.dataset.opts, /Scan a folder…<\/option>$/);
   // its scan runs, Stop stops that walk, then a finished scan loads its own map
   storage.vol = { path: dir, scan: { running: true } };
-  context.DevDockViews.storage.render();
+  context.HuntViews.storage.render();
   root.dispatchEvent({ type: 'click', target: root.querySelector('[data-act="scan"]') });
   assert.ok(asked.some(([a, v, f]) => a === 'stop' && v === dir && f === true), 'Stop stops the folder walk');
   replies.set('/api/sources/storage/tree', { path: dir, s: 7, kids: [{ n: 'Summer', s: 7, d: 1 }] });
   storage.vol = { path: dir, skipped: 2, scan: { at: 5, scanned: 7 } };
   storage.fda = false;
-  context.DevDockViews.storage.render();
+  context.HuntViews.storage.render();
   await settle();
   assert.ok(asked.some(([a, v]) => a === 'tree' && v === dir), 'the map comes from the folder');
   assert.match(root.querySelector('#stList').firstChild._parentHTML, /Summer/);
@@ -1891,7 +1904,7 @@ test('Storage Scan a folder: a refused scan stays on the current disk, a disk mo
   const ext = { name: 'Backup', path: '/Volumes/Backup', total: 50, free: 10, kind: 'removable' };
   const storage = { scan: { at: 1 }, disk: { total: 100, free: 40, data: 50 }, vol: { path: '', scan: {} } };
   replies.set('/api/sources/storage/volumes', [boot, ext]);
-  context.DevDock.sourceData.storage = storage;
+  context.Hunt.sourceData.storage = storage;
   replies.set('/api/sources/storage/tree', { path: '/', s: 9, kids: [{ n: 'boot-stuff', s: 9 }] });
   replies.set('/api/sources/storage/clean', { items: [] });
   replies.set('/api/sources/storage/freed', { log: [] });
@@ -1987,14 +2000,14 @@ test('Jobs composer: pick cleaners, review, create sends only the picks for the 
   };
   const sent = [], fetch0 = context.fetch;
   context.fetch = (url, o) => { sent.push([url, o?.body && JSON.parse(o.body)]); return fetch0(url, o); };
-  // demo-mode probe: what sources/jobs.rs answers with DEVDOCK_DEMO=1
+  // demo-mode probe: what sources/jobs.rs answers with HUNT_DEMO=1
   replies.set('/api/sources/jobs/probe', { tools: { pnpm: '/opt/homebrew/bin/pnpm', npm: '/opt/homebrew/bin/npm', brew: '/opt/homebrew/bin/brew', docker: '/opt/homebrew/bin/docker' }, xcode: true, cleaners: {}, home: '/Users/demo', path: '/usr/bin:/bin' });
   replies.set('/api/sources/jobs/dryrun', { command: "'/opt/homebrew/bin/pnpm' store prune" });
   replies.set('/api/sources/jobs/create', { message: 'Job created' });
-  context.DevDock.sourceData.jobs = { jobs: [], schedulers: ['launchd'] };
+  context.Hunt.sourceData.jobs = { jobs: [], schedulers: ['launchd'] };
   const flush = async () => { for (let i = 0; i < 4; i++) { await settle(); for (const [id, t] of [...timers]) if (t.type === 'timeout') { timers.delete(id); t.fn(); } } };
 
-  await context.DevDockViews.jobs.create();
+  await context.HuntViews.jobs.create();
   const ov = document.querySelector('.jc-ov'), f = ov.querySelector('form');
   assert.ok(f, 'the composer opens');
   f.querySelector('[data-s="pick"]').dispatchEvent({ type: 'click', target: f.querySelector('[data-tpl="clean"]') });
@@ -2021,7 +2034,7 @@ test('Jobs composer: pick cleaners, review, create sends only the picks for the 
   assert.deepEqual(body.clean, { cleaners: ['pnpm', 'npm'] }, 'picks only: the server builds and guards the command');
   assert.equal(body.command, undefined, 'no client-built command');
   assert.equal(body.scheduler, 'launchd');
-  assert.match(body.label, /^dev\.devdock\.clean-caches/);
+  assert.match(body.label, /^dev\.hunt\.clean-caches/);
   assert.ok(sent.some(([u, b]) => u.endsWith('/jobs/dryrun') && b.clean.cleaners.includes('npm')), 'the review was built server-side');
 });
 
@@ -2057,16 +2070,16 @@ test('socket routes snapshots and updates, shows disconnect and reconnects after
   const sockets = connectDashboard(context), socket = sockets[0];
   assert.equal(socket.url, 'wss://demo.test:1234');
   const events = [];
-  document.addEventListener('devdock:source', e => events.push(e.detail));
+  document.addEventListener('hunt:source', e => events.push(e.detail));
   context.setTab('sessions');
-  context.DevDockViews.sessions.render = fromData => events.push(fromData);
+  context.HuntViews.sessions.render = fromData => events.push(fromData);
   socket.onmessage({ data: '{' });
   socket.receive({ type: 'source', id: 'apps', data: { count: 3 } });
   socket.receive({ type: 'source', id: 'sessions', data: { count: 4 } });
   assert.deepEqual(events, ['apps', true, 'sessions']);
-  assert.equal(context.DevDock.sourceData.sessions.count, 4);
+  assert.equal(context.Hunt.sourceData.sessions.count, 4);
   socket.receive({ type: 'ports', ports: [{ port: 3000 }] });
-  assert.equal(context.DevDock.portCount(), 1);
+  assert.equal(context.Hunt.portCount(), 1);
   socket.receive({ type: 'update', state: 'ready', latest: '2.0' });
   assert.equal(document.getElementById('updateBadge').textContent, 'Restart to update to 2.0');
   socket.onerror();
@@ -2127,6 +2140,13 @@ test('terminal replaces the previous session, ignores stale output and closes on
   assert.deepEqual(socket.sent.at(-1), { type: 'term-close' });
 });
 
+test('settings show the in-app terminal selected for the previous server value', async () => {
+  const { context, document, replies } = dashboard();
+  replies.set('/api/settings', { tmuxOpen: 'devdock' });
+  await context.openSettings();
+  assert.equal(document.getElementById('tmuxOpen').value, 'hunt');
+});
+
 test('settings load populates the modal and a change saves typed preferences', async () => {
   const { context, document, replies } = dashboard();
   const el = id => document.getElementById(id);
@@ -2156,10 +2176,10 @@ test('tab switches notify leave before rendering and enter afterwards', () => {
   const { context, document } = dashboard();
   const calls = [];
   for (const event of ['leave', 'enter']) {
-    document.addEventListener('devdock:' + event, e => calls.push([event, e.detail]));
+    document.addEventListener('hunt:' + event, e => calls.push([event, e.detail]));
   }
-  context.DevDockViews.servers.leave = () => calls.push(['hook', 'servers']);
-  context.DevDockViews.sessions.render = () => calls.push(['render', 'sessions']);
+  context.HuntViews.servers.leave = () => calls.push(['hook', 'servers']);
+  context.HuntViews.sessions.render = () => calls.push(['render', 'sessions']);
   context.setTab('sessions');
   context.setTab('sessions');
   assert.deepEqual(calls, [
@@ -2169,10 +2189,10 @@ test('tab switches notify leave before rendering and enter afterwards', () => {
 
 test('Jobs new-job button keeps the exact icon markup', () => {
   const { context, document } = dashboard();
-  context.DevDock.sourceData.jobs = { jobs: [] };
+  context.Hunt.sourceData.jobs = { jobs: [] };
   context.setTab('jobs');
   assert.equal(document.getElementById('viewTools').firstChild._parentHTML,
-    '<button class="btn-primary madd-icon" title="New job" aria-label="New job" onclick="DevDockViews.jobs.create()"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg></button>');
+    '<button class="btn-primary madd-icon" title="New job" aria-label="New job" onclick="HuntViews.jobs.create()"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg></button>');
 });
 
 test('palette changes apply live and save independently of theme', async () => {
