@@ -199,14 +199,9 @@ pub fn paths(
     let data = match data.filter(|_| !default_data) {
         Some(data) => data,
         None => {
-            quiet()?;
             let dest = support.join("Hunt");
-            let intent = support.join(".hunt-data-handoff");
-            if old.is_dir() && !intent.try_exists()? { fs::File::create_new(&intent)?.sync_all()?; }
-            copy_store(&old, &dest, &quiet)?;
-            if intent.try_exists()? {
-                if !dest.join(UPGRADE_MARKER).try_exists()? { fs::File::create_new(dest.join(UPGRADE_MARKER))?; }
-                fs::remove_file(intent)?;
+            if handoff_store(&old, &dest, "data", &quiet)? && !dest.join(UPGRADE_MARKER).try_exists()? {
+                fs::File::create_new(dest.join(UPGRADE_MARKER))?.sync_all()?;
             }
             dest
         }
@@ -231,20 +226,42 @@ pub fn paths(
 
 pub fn desktop_stores<S>(home: &Path, data: Option<&Path>, quiet: impl Fn() -> io::Result<()>,
     reserve: impl FnOnce() -> io::Result<S>) -> io::Result<Option<S>> {
-    quiet()?;
     let legacy_data = home.join("Library/Application Support/DevDock");
-    let shared = default_data(home, data);
+    let old_webkit = home.join("Library/WebKit").join(OLD_ID);
+    let migrating = (default_data(home, data) && store_pending(&legacy_data, "data")?)
+        || store_pending(&old_webkit, "webkit")?;
     let socket = reserve();
-    let migrating = (shared && legacy_data.try_exists()?) || home.join("Library/WebKit").join(OLD_ID).try_exists()?;
-    let socket = if migrating { Some(socket?) } else { socket.ok() };
+    let socket = if migrating { quiet()?; Some(socket?) } else { socket.ok() };
     webkit(home, quiet)?;
     Ok(socket)
 }
 
-fn webkit(home: &Path, quiet: impl Fn() -> io::Result<()>) -> io::Result<()> {
+fn store_pending(old: &Path, kind: &str) -> io::Result<bool> {
+    let parent = old.parent().unwrap();
+    Ok(!parent.join(format!(".hunt-{kind}-migrated")).try_exists()? &&
+        (old.try_exists()? || parent.join(format!(".hunt-{kind}-handoff")).try_exists()?))
+}
+
+// The intent outlives retirement. Promoting it to a receipt lets the other app
+// create a fresh store without making it part of a subsequent upgrade.
+fn handoff_store(old: &Path, dest: &Path, kind: &str, quiet: &impl Fn() -> io::Result<()>) -> io::Result<bool> {
+    let parent = dest.parent().unwrap();
+    let done = parent.join(format!(".hunt-{kind}-migrated"));
+    if done.try_exists()? { return Ok(true); }
+    if !store_pending(old, kind)? { return Ok(false); }
     quiet()?;
+    let intent = parent.join(format!(".hunt-{kind}-handoff"));
+    if !intent.try_exists()? { fs::File::create_new(&intent)?.sync_all()?; }
+    copy_store(old, dest, quiet)?;
+    if !dest.is_dir() { return Err(io::Error::other(format!("Missing store at {}", dest.display()))); }
+    rename_exclusive(&intent, &done)?;
+    fs::File::open(parent)?.sync_all()?;
+    Ok(true)
+}
+
+fn webkit(home: &Path, quiet: impl Fn() -> io::Result<()>) -> io::Result<()> {
     let webkit = home.join("Library/WebKit");
-    copy_store(&webkit.join(OLD_ID), &webkit.join("com.hunt.desktop"), &quiet)?;
+    handoff_store(&webkit.join(OLD_ID), &webkit.join("com.hunt.desktop"), "webkit", &quiet)?;
     Ok(())
 }
 
@@ -517,7 +534,12 @@ mod tests {
         }
         fs::create_dir(&old).unwrap();
         fs::write(old.join("master-key.pem"), b"other").unwrap();
-        assert!(paths(&home, None, None, || Ok(())).is_err());
+        fs::create_dir(&web).unwrap();
+        fs::write(web.join("store"), b"second session").unwrap();
+        desktop_stores(&home, None, busy, || Err::<(), _>(io::Error::other("busy"))).unwrap();
+        paths(&home, None, None, busy).unwrap();
+        assert_eq!(fs::read(web.join("store")).unwrap(), b"second session");
+        assert_eq!(fs::read(web.with_file_name("com.hunt.desktop").join("store")).unwrap(), b"session");
         assert_eq!(fs::read(old.join("master-key.pem")).unwrap(), b"other");
         assert_eq!(fs::read(new.join("master-key.pem")).unwrap(), b"key");
     }
