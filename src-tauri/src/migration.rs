@@ -71,7 +71,7 @@ fn same_tree(a: &Path, b: &Path) -> io::Result<bool> {
     Ok(true)
 }
 
-fn rename_exclusive(old: &Path, new: &Path) -> io::Result<()> {
+pub(crate) fn rename_exclusive(old: &Path, new: &Path) -> io::Result<()> {
     let from = CString::new(old.as_os_str().as_bytes())?;
     let to = CString::new(new.as_os_str().as_bytes())?;
     if unsafe { libc::renamex_np(from.as_ptr(), to.as_ptr(), libc::RENAME_EXCL) } != 0 {

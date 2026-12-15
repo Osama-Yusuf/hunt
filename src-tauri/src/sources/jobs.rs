@@ -649,7 +649,7 @@ impl Jobs {
         for entry in entries.into_iter().flatten() {
             let Ok(entry) = entry else { complete = false; continue };
             let path = entry.path();
-            if !entry.file_type().is_ok_and(|t| t.is_file()) || path.extension().is_none_or(|x| x != "plist") { continue; }
+            if !entry.file_type().is_ok_and(|t| t.is_file()) || path.extension().is_none_or(|x| x != "plist" && x != "handoff") { continue; }
             let Some(label) = path.file_stem().and_then(|x| x.to_str()) else { continue };
             if let Some(suffix) = label.strip_prefix(OLD_PREFIX) {
                 match self.migrate_label(data, &path, label, &format!("dev.hunt.{suffix}")) {
@@ -683,7 +683,14 @@ impl Jobs {
     }
 
     fn migrate_label(&self, data: &Path, path: &Path, label: &str, new: &str) -> ApiResult<bool> {
-        let mut doc = plist::Value::from_file(self.guard("user", path)?).map_err(|e| ApiErr::bad(e.to_string()))?;
+        let original = self.guard("user", &path.with_extension("plist"))?;
+        let parked = original.with_extension("handoff");
+        let pending = data.join(format!(".handoff-{label}"));
+        let resuming = pending.try_exists().map_err(io)?;
+        if path == parked && (!resuming || original.try_exists().map_err(io)?) {
+            return Err(ApiErr::bad("Conflicting handoff file"));
+        }
+        let mut doc = plist::Value::from_file(path).map_err(|e| ApiErr::bad(e.to_string()))?;
         let dict = doc.as_dictionary_mut().ok_or_else(|| ApiErr::bad("Expected a plist dictionary"))?;
         if !valid_label(label) { return Err(ApiErr::bad("Unsupported launchd label")); }
         if dict.get("Label").and_then(plist::Value::as_string) != Some(label) { return Err(ApiErr::bad("Label differs from the filename")); }
@@ -725,33 +732,48 @@ impl Jobs {
         });
         let old_pid = pid(label);
         let new_loaded = pid(new).is_some();
-        let old_disabled = disabled(label)?;
-        let pending = data.join(format!(".handoff-{label}"));
-        let deferred_before = pending.try_exists().map_err(io)?;
-        let new_disabled = if deferred_before { disabled(new)? } else { old_disabled };
-        let deferred = deferred_before || !passive || old_pid.is_some_and(|p| p != "-");
-        let wait_for_login = deferred && (old_pid.is_some() || !(new_loaded || new_disabled));
-
-        if !deferred_before {
-            self.call(LAUNCHCTL, &[if new_disabled { "disable" } else { "enable" }, &format!("{}/{new}", domain())], None)?;
+        let check_owner = |name: &str, expected: &Path| -> ApiResult<()> {
+            let job = self.call(LAUNCHCTL, &["print", &format!("{}/{name}", domain())], None)?;
+            let source = job.stdout.lines().find_map(|l| l.trim().strip_prefix("path = "));
+            if source.map(Path::new) != Some(expected) {
+                return Err(ApiErr::bad(format!("A different plist owns the loaded label {name}")));
+            }
+            Ok(())
+        };
+        if old_pid.is_some() { check_owner(label, &original)?; }
+        if new_loaded {
+            check_owner(new, &dest)?;
+            if !staged_before { return Err(ApiErr::bad("Loaded destination plist is missing")); }
         }
-        let staged = if staged_before { None } else {
+
+        // Record the intended override and whether bootstrap could run work twice.
+        // Both survive logout and a crash between any of the manager calls.
+        let (new_disabled, deferred): (bool, bool) = if resuming {
+            let bytes = std::fs::read(&pending).map_err(io)?;
+            if bytes.is_empty() { (disabled(new)?, true) } // previous release's marker
+            else { serde_json::from_slice(&bytes).map_err(|e| ApiErr::bad(e.to_string()))? }
+        } else {
+            let intent = (disabled(label)?, !passive || old_pid.is_some_and(|p| p != "-"));
             backup(data, &format!("migration.{label}"), &std::fs::read(path).map_err(io)?)?;
+            let mut file = tempfile::NamedTempFile::new_in(data).map_err(io)?;
+            serde_json::to_writer(&mut file, &intent).map_err(|e| ApiErr::bad(e.to_string()))?;
+            file.as_file().sync_all().map_err(io)?;
+            file.persist_noclobber(&pending).map_err(|e| io(e.error))?;
+            intent
+        };
+        let wait_for_login = deferred && (old_pid.is_some() || !(new_loaded || new_disabled));
+        let staged = if staged_before { None } else {
             let mut file = tempfile::NamedTempFile::new_in(dest.parent().unwrap()).map_err(io)?;
             doc.to_writer_xml(&mut file).map_err(|e| ApiErr::bad(e.to_string()))?;
             file.as_file().sync_all().map_err(io)?;
             Some(file)
         };
-        if wait_for_login {
-            // Record which override to use on retry before disabling future loads
-            // of the legacy plist. Its live instance stays registered until logout.
-            if !deferred_before {
-                std::fs::create_dir_all(data).and_then(|_| std::fs::write(&pending, [])).map_err(io)?;
-            }
-            if !old_disabled {
-                self.call(LAUNCHCTL, &["disable", &format!("{}/{label}", domain())], None)?;
-            }
+        if path != parked {
+            if parked.symlink_metadata().is_ok() { return Err(ApiErr::bad("Conflicting handoff file")); }
+            self.call(LAUNCHCTL, &["disable", &format!("{}/{label}", domain())], None)?;
+            crate::migration::rename_exclusive(&original, &parked).map_err(io)?;
         }
+        self.call(LAUNCHCTL, &[if new_disabled { "disable" } else { "enable" }, &format!("{}/{new}", domain())], None)?;
         if let Some(file) = staged {
             match file.persist_noclobber(&dest) {
                 Ok(_) => {}
@@ -763,8 +785,9 @@ impl Jobs {
         if wait_for_login { return Ok(false); }
         if old_pid.is_some() { self.unload(label)?; }
         if !new_disabled && !new_loaded { self.load(&dest)?; }
-        self.write("user", path, None)?;
-        if deferred_before { std::fs::remove_file(pending).map_err(io)?; }
+        if !new_disabled { check_owner(new, &dest)?; }
+        std::fs::remove_file(parked).map_err(io)?;
+        std::fs::remove_file(pending).map_err(io)?;
         Ok(true)
     }
 
@@ -1375,6 +1398,7 @@ mod tests {
         std::fs::create_dir_all(root.join("home/Library/LaunchAgents")).unwrap();
         let (calls, cron): (Calls, _) = (Default::default(), Arc::new(Mutex::new(crontab.to_string())));
         let (c, t, plist, up) = (calls.clone(), cron.clone(), plist.to_string(), Mutex::new(false));
+        let agents = root.join("home/Library/LaunchAgents").canonicalize().unwrap();
         let runner: Runner = Box::new(move |file, args, stdin| {
             c.lock().unwrap().push(format!("{file} {}", args.join(" ")));
             let ok = |s: &str| Out { code: 0, stdout: s.into(), stderr: String::new() };
@@ -1387,6 +1411,10 @@ mod tests {
                 (LAUNCHCTL, Some("list")) => ok("PID\tStatus\tLabel\n-\t0\tdev.devdock.sync\n"),
                 (LAUNCHCTL, Some("bootstrap")) => { *up.lock().unwrap() = true; ok("") }
                 (LAUNCHCTL, Some("bootout")) => { *up.lock().unwrap() = false; ok("") }
+                (LAUNCHCTL, Some("print")) if args[1].ends_with(".sync") => {
+                    let name = args[1].split('/').next_back().unwrap();
+                    ok(&format!("\tpath = {}", agents.join(format!("{name}.plist")).display()))
+                }
                 (LAUNCHCTL, Some("print")) if !*up.lock().unwrap() => Out { code: 113, stdout: String::new(), stderr: "Could not find service".into() },
                 _ => ok(""),
             }
@@ -1430,6 +1458,44 @@ mod tests {
     }
 
     #[test]
+    fn migration_rejects_foreign_loaded_label_and_resumes_failed_bootstrap() {
+        let (mut jobs, data, calls, _) = fake("foreign", "", "");
+        let dir = jobs.home.join("Library/LaunchAgents");
+        let source = dir.join("dev.devdock.sync.plist");
+        let dest = dir.join("dev.hunt.sync.plist");
+        let mut dict = plist::Dictionary::new();
+        dict.insert("Label".into(), "dev.devdock.sync".into());
+        dict.insert("StartInterval".into(), 300i64.into());
+        plist::to_file_xml(&source, &dict).unwrap();
+        let phase = Arc::new(Mutex::new(0));
+        let mode = phase.clone();
+        let runner = jobs.runner;
+        jobs.runner = Box::new(move |file, args, stdin| {
+            let mut out = runner(file, args, stdin);
+            match (*mode.lock().unwrap(), args.first()) {
+                (0, Some(&"list")) => out.stdout.push_str("-\t0\tdev.hunt.sync\n"),
+                (0, Some(&"print")) if args[1].ends_with("/dev.hunt.sync") =>
+                    out.stdout = "path = /Library/LaunchAgents/foreign.plist".into(),
+                (1, Some(&"bootstrap")) => out.code = 1,
+                (2, Some(&"list")) => out.stdout = "PID\tStatus\tLabel\n".into(),
+                _ => {}
+            }
+            out
+        });
+        jobs.migrate(&data);
+        assert!(source.exists() && !dest.exists());
+        assert!(!calls.lock().unwrap().iter().any(|s| s.contains(" enable ") || s.contains(" disable ")));
+        *phase.lock().unwrap() = 1;
+        jobs.migrate(&data);
+        assert!(!source.exists() && dest.exists() && source.with_extension("handoff").exists());
+        *phase.lock().unwrap() = 2;
+        jobs.migrate(&data);
+        assert!(dest.exists() && data.join(".hunt-jobs-migrated").exists());
+        assert!(!source.with_extension("handoff").exists());
+        std::fs::remove_dir_all(data.parent().unwrap()).unwrap();
+    }
+
+    #[test]
     fn migration_defers_active_and_login_jobs_until_launchd_loads_the_replacement() {
         for (tag, trigger, pid) in [("login", Some("RunAtLoad"), "-"),
             ("keep", Some("KeepAlive"), "-"), ("busy", None, "123")] {
@@ -1457,12 +1523,12 @@ mod tests {
                 out
             });
             jobs.migrate(&data);
-            assert!(source.exists() && dest.exists() && !data.join(".hunt-jobs-migrated").exists());
+            assert!(source.with_extension("handoff").exists() && !source.exists() && dest.exists() && !data.join(".hunt-jobs-migrated").exists());
             assert!(calls.lock().unwrap().iter().any(|s| s.ends_with(&format!("disable {}/dev.devdock.sync", domain()))));
             // A second app start in this login, then a new login.
             *state.lock().unwrap() = "-\t0\tdev.devdock.sync".into();
             jobs.migrate(&data);
-            assert!(source.exists());
+            assert!(source.with_extension("handoff").exists());
             *state.lock().unwrap() = "42\t0\tdev.hunt.sync".into();
             jobs.migrate(&data);
             assert!(!source.exists() && dest.exists() && data.join(".hunt-jobs-migrated").exists());
