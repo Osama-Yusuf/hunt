@@ -29,30 +29,90 @@ pub fn var(name: &str) -> Result<String, std::env::VarError> {
         .map_err(std::env::VarError::NotUnicode)
 }
 
-// RENAME_EXCL also protects a destination created by another starting instance.
-fn move_missing(old: &Path, new: &Path) -> io::Result<()> {
-    match fs::symlink_metadata(old) {
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
-        Err(e) => return Err(e),
-        Ok(_) => {}
+// Check both bundled releases and the unbundled executable (including serve mode).
+pub fn require_previous_quit() -> io::Result<()> {
+    use objc2_app_kit::NSRunningApplication;
+    let apps = NSRunningApplication::runningApplicationsWithBundleIdentifier(
+        &objc2_foundation::NSString::from_str(OLD_ID));
+    if apps.count() == 0 {
+        let status = std::process::Command::new("/usr/bin/pgrep")
+            .args(["-ix", "devdock"]).status()?;
+        if status.code() == Some(1) { return Ok(()); }
+        if !status.success() { return Err(io::Error::other("Could not check for DevDock")); }
     }
+    Err(io::Error::other("Quit DevDock before opening Hunt"))
+}
+
+fn same_tree(a: &Path, b: &Path) -> io::Result<bool> {
+    use sha2::{Digest, Sha256};
+    use std::os::unix::fs::MetadataExt;
+    let left = fs::symlink_metadata(a)?;
+    let right = fs::symlink_metadata(b)?;
+    if left.mode() != right.mode() { return Ok(false); }
+    if left.is_symlink() { return Ok(fs::read_link(a)? == fs::read_link(b)?); }
+    if left.is_file() {
+        if left.len() != right.len() { return Ok(false); }
+        let digest = |path: &Path| -> io::Result<_> {
+            let mut hash = Sha256::new();
+            io::copy(&mut fs::File::open(path)?, &mut hash)?;
+            Ok(hash.finalize())
+        };
+        return Ok(digest(a)? == digest(b)?);
+    }
+    if !left.is_dir() { return Err(io::Error::other("Unsupported file in previous store")); }
+    let names = |path: &Path| -> io::Result<std::collections::BTreeSet<_>> {
+        fs::read_dir(path)?.map(|e| e.map(|e| e.file_name())).collect()
+    };
+    let entries = names(a)?;
+    if entries != names(b)? { return Ok(false); }
+    for name in entries {
+        if !same_tree(&a.join(&name), &b.join(&name))? { return Ok(false); }
+    }
+    Ok(true)
+}
+
+fn rename_exclusive(old: &Path, new: &Path) -> io::Result<()> {
     let from = CString::new(old.as_os_str().as_bytes())?;
     let to = CString::new(new.as_os_str().as_bytes())?;
     if unsafe { libc::renamex_np(from.as_ptr(), to.as_ptr(), libc::RENAME_EXCL) } != 0 {
-        let e = io::Error::last_os_error();
-        if e.kind() == io::ErrorKind::AlreadyExists {
-            eprintln!("Using {} and keeping {}", new.display(), old.display());
-        } else if e.kind() != io::ErrorKind::NotFound || !new.try_exists()? {
-            return Err(e);
-        }
+        return Err(io::Error::last_os_error());
     }
     Ok(())
+}
+
+fn copy_store(old: &Path, new: &Path, quiet: &impl Fn() -> io::Result<()>) -> io::Result<bool> {
+    let meta = match fs::symlink_metadata(old) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(false),
+        other => other?,
+    };
+    quiet()?;
+    if meta.is_symlink() { return Err(io::Error::other(format!("Unexpected link at {}", old.display()))); }
+    let stage = tempfile::tempdir_in(new.parent().unwrap())?;
+    if !new.try_exists()? {
+        // ditto preserves ACLs, resource forks, xattrs and links in the WebKit store.
+        let copy = stage.path().join("copy");
+        let status = std::process::Command::new("/usr/bin/ditto").arg(old).arg(&copy).status()?;
+        if !status.success() || !same_tree(old, &copy)? {
+            return Err(io::Error::other(format!("Could not verify copy of {}", old.display())));
+        }
+        quiet()?;
+        rename_exclusive(&copy, new)?;
+    }
+    if !same_tree(old, new)? {
+        return Err(io::Error::other(format!("{} and {} differ. Keeping both stores", old.display(), new.display())));
+    }
+    quiet()?;
+    // Detach the verified source atomically before deleting its contents.
+    rename_exclusive(old, &stage.path().join("retired"))?;
+    stage.close()?;
+    Ok(true)
 }
 
 pub fn paths(
     home: &Path,
     data: Option<PathBuf>,
     settings: Option<PathBuf>,
+    quiet: impl Fn() -> io::Result<()>,
 ) -> io::Result<(PathBuf, PathBuf)> {
     let support = home.join("Library/Application Support");
     let old = support.join("DevDock");
@@ -60,40 +120,32 @@ pub fn paths(
     let data = match data.filter(|_| !default_data) {
         Some(data) => data,
         None => {
+            quiet()?;
             let dest = support.join("Hunt");
-            if old.is_dir() {
-                let marker_dir = if dest.is_dir() { &dest } else { &old };
-                fs::OpenOptions::new()
-                    .write(true)
-                    .create(true)
-                    .truncate(false)
-                    .open(marker_dir.join(UPGRADE_MARKER))?;
+            if copy_store(&old, &dest, &quiet)? {
+                fs::File::create(dest.join(UPGRADE_MARKER))?;
             }
-            move_missing(&old, &dest)?;
             dest
         }
     };
     let settings = match settings {
-        Some(file) if default_data && !old.try_exists()? && file.starts_with(&old) => {
-            data.join(file.strip_prefix(&old).unwrap())
-        }
+        Some(file) if default_data && file.starts_with(&old) => data.join(file.strip_prefix(&old).unwrap()),
         Some(file) => file,
         None => {
             let file = data.join("hunt-settings.json");
             let previous = data.join("devdock-settings.json");
-            if previous.try_exists()? && !data.join(UPGRADE_MARKER).try_exists()? {
-                fs::File::create_new(data.join(UPGRADE_MARKER))?;
-            }
-            move_missing(&previous, &file)?;
+            if copy_store(&previous, &file, &quiet)? { fs::File::create(data.join(UPGRADE_MARKER))?; }
             file
         }
     };
     Ok((data, settings))
 }
 
-pub fn webkit(home: &Path) -> io::Result<()> {
+pub fn webkit(home: &Path, quiet: impl Fn() -> io::Result<()>) -> io::Result<()> {
+    quiet()?;
     let webkit = home.join("Library/WebKit");
-    move_missing(&webkit.join(OLD_ID), &webkit.join("com.hunt.desktop"))
+    copy_store(&webkit.join(OLD_ID), &webkit.join("com.hunt.desktop"), &quiet)?;
+    Ok(())
 }
 
 // Service Management scopes mainApp to its caller. Run the status and retirement
@@ -256,17 +308,24 @@ mod tests {
         fs::create_dir_all(&old).unwrap();
         fs::write(old.join("devdock-settings.json"), b"settings").unwrap();
         fs::write(old.join("master-key.pem"), b"key").unwrap();
-        // Crash immediately after the atomic directory move.
-        fs::rename(&old, &new).unwrap();
+        let web = home.join("Library/WebKit").join(OLD_ID);
+        fs::create_dir_all(&web).unwrap();
+        fs::write(web.join("store"), b"session").unwrap();
+        let busy = || Err(io::Error::other("DevDock running on another port"));
+        assert!(webkit(&home, busy).is_err());
+        assert!(paths(&home, None, None, busy).is_err());
+        assert!(web.exists() && old.exists() && !new.exists());
+        webkit(&home, || Ok(())).unwrap();
+        assert_eq!(fs::read(web.with_file_name("com.hunt.desktop").join("store")).unwrap(), b"session");
         for _ in 0..2 {
-            let (data, settings) = paths(&home, None, None).unwrap();
+            let (data, settings) = paths(&home, None, None, || Ok(())).unwrap();
             assert_eq!(fs::read(settings).unwrap(), b"settings");
             assert_eq!(fs::read(data.join("master-key.pem")).unwrap(), b"key");
             assert!(!old.exists());
         }
         fs::create_dir(&old).unwrap();
         fs::write(old.join("master-key.pem"), b"other").unwrap();
-        paths(&home, None, None).unwrap();
+        assert!(paths(&home, None, None, || Ok(())).is_err());
         assert_eq!(fs::read(old.join("master-key.pem")).unwrap(), b"other");
         assert_eq!(fs::read(new.join("master-key.pem")).unwrap(), b"key");
     }

@@ -204,7 +204,7 @@ fn resources(app: &AppHandle) -> std::path::PathBuf {
 fn start(res: std::path::PathBuf, desktop: bool) -> &'static crate::state::Ctx {
     let (data, settings) = crate::migration::paths(&crate::util::home(),
         crate::migration::var_os("HUNT_DATA").map(Into::into),
-        crate::migration::var_os("HUNT_SETTINGS").map(Into::into))
+        crate::migration::var_os("HUNT_SETTINGS").map(Into::into), crate::migration::require_previous_quit)
         .unwrap_or_else(|e| { eprintln!("Could not migrate Hunt data: {e}"); std::process::exit(1) });
     if desktop && crate::migration::var_os("HUNT_STORAGE_ROOT").is_none() && crate::migration::var("HUNT_DEMO").as_deref() != Ok("1") {
         if let Err(e) = crate::migration::login_item(&res, &data) { eprintln!("Login item migration: {e}"); }
@@ -260,9 +260,7 @@ pub fn run() {
             let listener = crate::server::bind().unwrap_or_else(|e| taken(e));
             let h = app.handle().clone();
             if crate::migration::var_os("HUNT_DATA").is_none() {
-                if let Err(e) = crate::migration::webkit(&crate::util::home()) {
-                    eprintln!("Could not move previous WebKit preferences: {e}. Keeping the old store for retry.");
-                }
+                crate::migration::webkit(&crate::util::home(), crate::migration::require_previous_quit)?;
             }
             start(resources(&h), true);
             if crate::migration::var_os("HUNT_DATA").is_none() {
