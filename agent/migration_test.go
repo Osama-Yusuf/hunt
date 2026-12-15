@@ -6,7 +6,6 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
-	"errors"
 	"net/http/httptest"
 	"os"
 	"os/user"
@@ -361,32 +360,75 @@ func TestLegacyStatusUsesTheInstalledPairing(t *testing.T) {
 	}
 }
 
-func TestFailedReinstallRestartsLegacyService(t *testing.T) {
-	root := t.TempDir()
-	t.Setenv("PATH", root)
-	t.Setenv("RUNNING", filepath.Join(root, "running"))
-	fixtureFile(t, os.Getenv("RUNNING"), "yes", 0600)
-	fixtureFile(t, filepath.Join(root, "rc-service"), `#!/bin/sh
-[ "$1" = devdock-agent ] || exit 3
-case "$2" in
-status) [ -f "$RUNNING" ] || exit 3 ;;
-stop) /bin/rm "$RUNNING" ;;
-start) echo yes > "$RUNNING" ;;
+func TestInterruptedReinstall(t *testing.T) {
+	for _, phase := range []string{"pending", "verified"} {
+		t.Run(phase, func(t *testing.T) {
+			root := fixtureDir(t)
+			t.Setenv("PATH", root)
+			t.Setenv("FIXTURE", root)
+			t.Setenv("HUNT_AGENT_HOME", root) // no host updater
+			for _, dir := range []string{"legacy", "hunt", "units"} {
+				if err := os.MkdirAll(filepath.Join(root, dir), 0755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			old := uninstallFixture(t, filepath.Join(root, "legacy"), oldAgent)
+			next := uninstallFixture(t, filepath.Join(root, "hunt"), "hunt-agent")
+			oldUnit := filepath.Join(root, "units", oldAgent+".service")
+			nextUnit := filepath.Join(root, "units", "hunt-agent.service")
+			fixtureFile(t, oldUnit, "legacy", 0644)
+			fixtureFile(t, filepath.Join(root, oldAgent+".enabled"), "", 0600)
+			fixtureFile(t, filepath.Join(root, "systemctl"), `#!/bin/sh
+cd "$FIXTURE" || exit 1
+case "$1" in
+daemon-reload) ;;
+show) [ -f "$4.running" ] && echo active || echo inactive ;;
+stop) [ -f can-stop ] && /bin/rm "$2.running" ;;
+start|restart) [ ! -f hunt-agent.running ] && [ ! -f devdock-agent.running ] && : > "$2.running" ;;
+disable) /bin/rm -f "$2.enabled" ;;
+enable) [ ! -f devdock-agent.enabled ] && : > "$2.enabled" ;;
 *) exit 1 ;;
 esac
 `, 0755)
-	next := Paths{Bin: filepath.Join(root, "hunt-agent")}
-	failure := errors.New("Hunt did not reconnect")
-	err := withLegacyStopped("openrc", next, func() error {
-		if _, err := os.Stat(os.Getenv("RUNNING")); !os.IsNotExist(err) {
-			t.Fatal("shared port was not released")
-		}
-		return failure
-	})
-	if !errors.Is(err, failure) {
-		t.Fatal(err)
-	}
-	if _, err := os.Stat(os.Getenv("RUNNING")); err != nil {
-		t.Fatal("legacy service was not restored", err)
+			// DevDock is stopped but still enabled. Starting Hunt for the pairing
+			// check must leave it out of the boot configuration.
+			if err := startService(next, svcUser{}, "systemd", nextUnit, true); err != nil {
+				t.Fatal(err)
+			}
+			keep, drop := old, next
+			if phase == "verified" {
+				keep, drop = next, old
+				// A reboot after verification starts DevDock again.
+				if err := os.Remove(filepath.Join(root, "hunt-agent.running")); err != nil {
+					t.Fatal(err)
+				}
+				fixtureFile(t, filepath.Join(root, oldAgent+".running"), "", 0600)
+			}
+			marker := filepath.Dir(next.Config) + ".reinstall"
+			if err := writeJSON(marker, reinstallPhase{"master", "agent", "systemd", phase}, 0600); err != nil {
+				t.Fatal(err)
+			}
+			retry := func() error { return reinstall(old, next, "systemd", oldUnit, nextUnit, "master", "agent") }
+			if err := retry(); err == nil {
+				t.Fatal("ignored service stop failure")
+			}
+			if found, err := present(marker); err != nil || !found {
+				t.Fatal("lost the phase after failed recovery", err)
+			}
+			fixtureFile(t, filepath.Join(root, "can-stop"), "", 0600)
+			if err := retry(); err != nil {
+				t.Fatal(err)
+			}
+			for _, path := range []string{keep.Config, keep.State, keep.Bin, filepath.Join(root, keep.serviceName()+".enabled"), filepath.Join(root, keep.serviceName()+".running")} {
+				if found, err := present(path); err != nil || !found {
+					t.Errorf("missing %s: %v", path, err)
+				}
+			}
+			for _, path := range []string{marker, drop.Config, drop.State, drop.Bin, filepath.Join(root, drop.serviceName()+".enabled"), filepath.Join(root, drop.serviceName()+".running")} {
+				if found, err := present(path); err != nil || found {
+					t.Errorf("left %s: %v", path, err)
+				}
+			}
+		})
 	}
 }

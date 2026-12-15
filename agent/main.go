@@ -271,15 +271,15 @@ func installAgent(p Paths, cfg *Config, pair *Pairing, reinstall bool) error {
 		chown(p.Config, 0, svcUser.gid)
 		start := func() error {
 			chownR(p.State, svcUser.uid, svcUser.gid)
-			if err := step("service started", installService(p, svcUser)); err != nil {
-				return err
-			}
-			return installUpdater(p)
+			return step("service started", installService(p, svcUser, reinstall))
 		}
 		if reinstall {
 			return switchLegacyService(p, start)
 		}
 		if err := start(); err != nil {
+			return err
+		}
+		if err := installUpdater(p); err != nil {
 			return err
 		}
 	}

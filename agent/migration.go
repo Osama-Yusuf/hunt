@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"crypto/tls"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -86,7 +87,58 @@ func checkTrial(home string) error {
 func reinstallLegacy(masterFP, agentFP string) error {
 	old, next := legacyPaths(), defaultPaths()
 	manager := initSystem()
-	if manager == "none" || !serviceRunning(old) {
+	return reinstall(old, next, manager, old.unitPath(manager), next.unitPath(manager), masterFP, agentFP)
+}
+
+type reinstallPhase struct {
+	MasterFP, AgentFP, Manager, Phase string
+}
+
+func reinstall(old, next Paths, manager, oldUnit, nextUnit, masterFP, agentFP string) error {
+	if manager == "none" {
+		return fmt.Errorf("reinstall requires a service manager")
+	}
+	// Keep the receipt outside both installations so either uninstall can be retried.
+	dir := filepath.Dir(next.Config)
+	marker := dir + ".reinstall"
+	parent, err := os.Open(filepath.Dir(dir))
+	if err != nil {
+		return err
+	}
+	defer parent.Close()
+	if err := syscall.Flock(int(parent.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		return fmt.Errorf("locking reinstall: %w", err)
+	}
+	receipt := reinstallPhase{masterFP, agentFP, manager, "pending"}
+	save := func() error {
+		if err := writeJSON(marker, receipt, 0600); err != nil {
+			return err
+		}
+		return parent.Sync()
+	}
+	completePhase := func() error {
+		if err := recoverReinstall(receipt.Phase, manager, old, next, oldUnit, nextUnit); err != nil {
+			return err
+		}
+		if err := os.Remove(marker); err != nil {
+			return err
+		}
+		return parent.Sync()
+	}
+	if data, err := os.ReadFile(marker); err == nil {
+		var saved reinstallPhase
+		if err := json.Unmarshal(data, &saved); err != nil {
+			return err
+		}
+		if saved.MasterFP != masterFP || saved.AgentFP != agentFP || saved.Manager != manager {
+			return fmt.Errorf("pending reinstall belongs to a different pairing or service manager")
+		}
+		receipt = saved
+		return completePhase()
+	} else if !os.IsNotExist(err) {
+		return err
+	}
+	if !serviceRunning(old) {
 		return fmt.Errorf("reinstall requires a running legacy service")
 	}
 	cfg, err := loadConfig(old.Config)
@@ -97,11 +149,11 @@ func reinstallLegacy(masterFP, agentFP string) error {
 	if cfg.MasterFP != masterFP || !pair.Paired {
 		return fmt.Errorf("legacy install is not paired with this Hunt")
 	}
-	if exists, err := present(old.unitPath(manager)); err != nil || !exists {
-		return fmt.Errorf("legacy service definition unavailable at %s", old.unitPath(manager))
+	if exists, err := present(oldUnit); err != nil || !exists {
+		return fmt.Errorf("legacy service definition unavailable at %s", oldUnit)
 	}
 	// An unrelated Hunt installation must never be overwritten by this command.
-	paths := []string{next.Bin, next.State, next.unitPath(manager)}
+	paths := []string{dir, next.Bin, next.State, nextUnit}
 	for path := range updaterFiles(manager, next) {
 		paths = append(paths, path)
 	}
@@ -112,9 +164,12 @@ func reinstallLegacy(masterFP, agentFP string) error {
 			return fmt.Errorf("%s already exists", path)
 		}
 	}
-	dir := filepath.Dir(next.Config)
-	if err := os.Mkdir(dir, 0755); err != nil {
+	if err := save(); err != nil {
 		return err
+	}
+	if err := os.Mkdir(dir, 0755); err != nil {
+		// We never reserved the destination. Leave its contents alone.
+		return errors.Join(err, os.Remove(marker), parent.Sync())
 	}
 	cfg.ServiceMode = "managed"
 	err = copyPairedIdentity(old.State, next.State, agentFP)
@@ -122,21 +177,104 @@ func reinstallLegacy(masterFP, agentFP string) error {
 		err = installAgent(next, cfg, pair, true)
 	}
 	if err != nil {
-		// Only the new installation was reserved above. Retain its files if
-		// the manager cannot confirm that its unit is gone.
-		unit := next.unitPath(manager)
-		if found, statErr := present(unit); statErr != nil {
-			return errors.Join(err, statErr)
-		} else if found {
-			return errors.Join(err, uninstallSystem(next, manager, unit))
+		return errors.Join(err, completePhase())
+	}
+	receipt.Phase = "verified"
+	if err := save(); err != nil {
+		return err
+	}
+	return completePhase()
+}
+
+func stagedUnit(manager, unit string, next Paths) string {
+	if manager == "launchd" {
+		// launchd loads every plist in LaunchDaemons at boot.
+		return filepath.Join(filepath.Dir(next.Config), filepath.Base(unit))
+	}
+	return unit
+}
+
+func recoverReinstall(phase, manager string, old, next Paths, oldUnit, nextUnit string) error {
+	staged := stagedUnit(manager, nextUnit, next)
+	hasStaged, err := present(staged)
+	if err != nil {
+		return err
+	}
+	switch phase {
+	case "pending":
+		if hasStaged {
+			if err := uninstallSystem(next, manager, staged); err != nil {
+				return err
+			}
+		} else if err := removeInstall(next, true, false); err != nil {
+			return err
 		}
-		return errors.Join(err, removeInstall(next, true, false))
+		if err := startExisting(manager, old, oldUnit); err != nil {
+			return err
+		}
+		fmt.Println("Restored the legacy service. Rerun the reinstall to switch to Hunt.")
+		return nil
+	case "verified":
+		// A reboot may have restarted the legacy service on the shared port.
+		if found, err := present(oldUnit); err != nil {
+			return err
+		} else if found {
+			if err := stopAndVerify(manager, serviceID(manager, old)); err != nil {
+				return err
+			}
+		}
+		unit := nextUnit
+		if hasStaged {
+			unit = staged
+		}
+		if err := startExisting(manager, next, unit); err != nil {
+			return err
+		}
+		if err := uninstallSystem(old, manager, oldUnit); err != nil {
+			return err
+		}
+		// Only now may Hunt be enabled at boot.
+		switch manager {
+		case "launchd":
+			if hasStaged {
+				if err := os.Rename(staged, nextUnit); err != nil {
+					return err
+				}
+			}
+		case "openrc":
+			if err := sh("rc-update", "add", next.serviceName(), "default"); err != nil {
+				return err
+			}
+		case "systemd":
+			if err := sh("systemctl", "enable", next.serviceName()); err != nil {
+				return err
+			}
+		}
+		return installUpdater(next)
+	default:
+		return fmt.Errorf("unknown reinstall phase %q", phase)
 	}
-	fmt.Println("Hunt verified the pairing. Removing the legacy install.")
-	if err := uninstallSystem(old, manager, old.unitPath(manager)); err != nil {
-		return fmt.Errorf("Hunt is paired and running, but legacy uninstall failed: %w", err)
+}
+
+func serviceID(manager string, p Paths) string {
+	if manager == "launchd" {
+		return p.launchLabel()
 	}
-	return nil
+	return p.serviceName()
+}
+
+func startExisting(manager string, p Paths, unit string) error {
+	if down, err := stopped(manager, serviceID(manager, p)); err != nil || !down {
+		return err
+	}
+	switch manager {
+	case "launchd":
+		return sh("launchctl", "bootstrap", "system", unit)
+	case "openrc":
+		return sh("rc-service", p.serviceName(), "start")
+	default:
+		return sh("systemctl", "start", p.serviceName())
+	}
 }
 
 func copyPairedIdentity(old, next, agentFP string) error {
@@ -205,53 +343,20 @@ func switchLegacyService(next Paths, start func() error) error {
 	defer cancel()
 	stopWait := context.AfterFunc(ctx, func() { listener.Close() })
 	defer stopWait()
-	return withLegacyStopped(initSystem(), next, func() error {
-		if err := start(); err != nil {
-			return err
-		}
-		fmt.Println("Waiting for Hunt. Keep Machines open to verify the pairing.")
-		if err := listener.SetDeadline(time.Now().Add(90 * time.Second)); err != nil {
-			return err
-		}
-		client, err := listener.Accept()
-		if err != nil {
-			return fmt.Errorf("waiting for Hunt to verify the pairing: %w", err)
-		}
-		return client.Close()
-	})
-}
-
-func withLegacyStopped(manager string, next Paths, installAndVerify func() error) error {
-	old := legacyPaths()
-	name := old.serviceName()
-	if manager == "launchd" {
-		name = old.launchLabel()
+	manager := initSystem()
+	if err := stopAndVerify(manager, serviceID(manager, legacyPaths())); err != nil {
+		return err
 	}
-	err := stopAndVerify(manager, name)
-	if err == nil {
-		if err = installAndVerify(); err == nil {
-			return nil
-		}
+	if err := start(); err != nil {
+		return err
 	}
-	// Release the shared port and restore the still-installed legacy service.
-	nextName := next.serviceName()
-	if manager == "launchd" {
-		nextName = next.launchLabel()
+	fmt.Println("Waiting for Hunt. Keep Machines open to verify the pairing.")
+	if err := listener.SetDeadline(time.Now().Add(90 * time.Second)); err != nil {
+		return err
 	}
-	if found, statErr := present(next.unitPath(manager)); statErr != nil {
-		err = errors.Join(err, statErr)
-	} else if found {
-		err = errors.Join(err, stopAndVerify(manager, nextName))
+	client, err := listener.Accept()
+	if err != nil {
+		return fmt.Errorf("waiting for Hunt to verify the pairing: %w", err)
 	}
-	switch manager {
-	case "launchd":
-		if down, _ := stopped(manager, name); down {
-			return errors.Join(err, sh("launchctl", "bootstrap", "system", old.unitPath(manager)))
-		}
-		return errors.Join(err, restartService(old))
-	case "openrc":
-		return errors.Join(err, sh("rc-service", name, "start"))
-	default:
-		return errors.Join(err, sh("systemctl", "start", name))
-	}
+	return client.Close()
 }

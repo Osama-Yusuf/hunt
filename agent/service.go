@@ -166,8 +166,9 @@ func initSystem() string {
 func dirExists(p string) bool { st, err := os.Stat(p); return err == nil && st.IsDir() }
 
 // installService starts the agent and only reports success once it has stayed up
-func installService(p Paths, u svcUser) error {
-	if err := startService(p, u); err != nil {
+func installService(p Paths, u svcUser, reinstall bool) error {
+	manager := initSystem()
+	if err := startService(p, u, manager, p.unitPath(manager), reinstall); err != nil {
 		return err
 	}
 	for i := 0; i < 6; i++ {
@@ -273,19 +274,20 @@ depend() {
 	return ""
 }
 
-func startService(p Paths, u svcUser) error {
-	manager := initSystem()
+func startService(p Paths, u svcUser, manager, unit string, reinstall bool) error {
 	body := []byte(serviceDefinition(manager, p, u))
 	switch manager {
 	case "systemd":
-		if err := os.WriteFile(systemdUnit, body, 0o644); err != nil {
+		if err := os.WriteFile(unit, body, 0o644); err != nil {
 			return err
 		}
 		if err := sh("systemctl", "daemon-reload"); err != nil {
 			return err
 		}
-		if err := sh("systemctl", "enable", "hunt-agent"); err != nil {
-			return err
+		if !reinstall {
+			if err := sh("systemctl", "enable", "hunt-agent"); err != nil {
+				return err
+			}
 		}
 		return sh("systemctl", "restart", "hunt-agent")
 	case "openrc":
@@ -295,17 +297,22 @@ func startService(p Paths, u svcUser) error {
 			f.Close()
 			chown(log, u.uid, u.gid)
 		}
-		if err := os.WriteFile(openrcScript, body, 0o755); err != nil {
+		if err := os.WriteFile(unit, body, 0o755); err != nil {
 			return err
 		}
-		_ = sh("rc-update", "add", "hunt-agent", "default")
+		if !reinstall {
+			_ = sh("rc-update", "add", "hunt-agent", "default")
+		}
 		return sh("rc-service", "hunt-agent", "restart")
 	case "launchd":
 		_ = sh("launchctl", "bootout", "system/dev.hunt.agent")
-		if err := os.WriteFile(launchdPlist, body, 0o644); err != nil {
+		if reinstall {
+			unit = stagedUnit(manager, unit, p)
+		}
+		if err := os.WriteFile(unit, body, 0o644); err != nil {
 			return err
 		}
-		return sh("launchctl", "bootstrap", "system", launchdPlist)
+		return sh("launchctl", "bootstrap", "system", unit)
 	}
 	return fmt.Errorf("no systemd, OpenRC or launchd here: run `hunt-agent run` under your own supervisor")
 }
