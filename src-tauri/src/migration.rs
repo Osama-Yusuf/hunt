@@ -164,12 +164,12 @@ fn copy_store(old: &Path, new: &Path, quiet: &impl Fn() -> io::Result<()>) -> io
     Ok(true)
 }
 
-// Demo fixtures never participate in either production store's handoff.
+// Keep disposable fixtures outside every live desktop store.
 pub fn demo_paths(home: &Path, data: Option<PathBuf>, settings: Option<PathBuf>) -> io::Result<(PathBuf, PathBuf)> {
     let isolated = || io::Error::other("Set HUNT_DATA to a disposable directory for demo mode");
     let data = data.ok_or_else(isolated)?.canonicalize()?;
     if !data.is_dir() { return Err(isolated()); }
-    for name in ["DevDock", "Hunt"] {
+    for name in ["DevDock", "Hunt", "Hunt Recovery"] {
         let store = home.join("Library/Application Support").join(name);
         if store.try_exists()? {
             let store = store.canonicalize()?;
@@ -513,6 +513,22 @@ mod tests {
         assert!(data.read_dir().unwrap().next().is_none());
         assert_eq!(fs::read(old.join("master-key.pem")).unwrap(), b"original");
         assert!(!old.with_file_name("Hunt").exists());
+    }
+
+    #[test]
+    fn demo_rejects_recovery_store_and_overlapping_paths() {
+        let home = tempfile::tempdir().unwrap();
+        let recovery = home.path().join("Library/Application Support/Hunt Recovery");
+        let nested = recovery.join("nested");
+        fs::create_dir_all(&nested).unwrap();
+        let settings = recovery.join("hunt-settings.json");
+        fs::write(&settings, b"recovery settings").unwrap();
+        let alias = home.path().join("alias");
+        std::os::unix::fs::symlink(&recovery, &alias).unwrap();
+        for path in [&recovery, &nested, recovery.parent().unwrap(), &alias] {
+            assert!(demo_paths(home.path(), Some(path.to_owned()), None).is_err());
+        }
+        assert_eq!(fs::read(settings).unwrap(), b"recovery settings");
     }
 
     #[test]
