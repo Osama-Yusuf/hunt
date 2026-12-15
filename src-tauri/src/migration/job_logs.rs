@@ -101,12 +101,42 @@ impl JobLogs {
         Ok(())
     }
 
-    pub(crate) fn retire(&self) -> io::Result<()> {
+    // An unloaded custom job still needs its pathname on its next start.
+    // Parked originals describe jobs whose replacements may not be live yet.
+    fn references(&self, parked: &Path) -> io::Result<Vec<PathBuf>> {
+        let mut paths = Vec::new();
+        for dir in [parked.parent().unwrap(), Path::new("/Library/LaunchAgents"), Path::new("/Library/LaunchDaemons")] {
+            let entries = match fs::read_dir(dir) {
+                Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+                entries => entries?,
+            };
+            for entry in entries {
+                let path = entry?.path();
+                if path == parked || !path.extension().is_some_and(|ext| ext == "plist" || ext == "handoff") { continue; }
+                let plist = plist::Value::from_file(&path)
+                    .map_err(|e| io::Error::other(format!("Could not check log references in {}: {e}", path.display())))?;
+                if let Some(dict) = plist.as_dictionary() {
+                    for field in ["StandardOutPath", "StandardErrorPath"] {
+                        if let Some(value) = dict.get(field).and_then(plist::Value::as_string) {
+                            let log = PathBuf::from(value);
+                            paths.push(log.canonicalize().unwrap_or(log));
+                        }
+                    }
+                }
+            }
+        }
+        Ok(paths)
+    }
+
+    pub(crate) fn retire(&self, parked: &Path) -> io::Result<()> {
+        if self.files.is_empty() { return Ok(()); }
+        let referenced = self.references(parked)?;
         for rel in &self.files {
             let old = self.old.join(rel);
             let new = self.new.join(rel);
             self.directories(old.parent().unwrap(), false)?;
             self.directories(new.parent().unwrap(), false)?;
+            if referenced.contains(&old) { continue; }
             if let Some(source) = regular_file(&old)? {
                 verify_log(&old, &new, &source)?;
                 fs::remove_file(&old)?;
@@ -117,6 +147,7 @@ impl JobLogs {
                 .ancestors()
                 .take_while(|d| d.starts_with(&self.old))
             {
+                if referenced.iter().any(|path| path.starts_with(dir)) { break; }
                 match fs::remove_dir(dir) {
                     Ok(()) => {}
                     Err(e) if e.kind() == io::ErrorKind::NotFound => {}

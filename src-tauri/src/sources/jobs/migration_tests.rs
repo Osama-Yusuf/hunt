@@ -234,3 +234,33 @@ fn migration_keeps_live_writes_through_deferred_log_handoff() {
     assert!(!calls.lock().unwrap().iter().any(|c| c.contains(" bootstrap ") || c.contains(" kickstart ")));
     fs::remove_dir_all(data.parent().unwrap()).unwrap();
 }
+
+#[test]
+fn shared_log_remains_until_the_last_plist_or_pending_job_retires() {
+    use std::fs;
+    let (jobs, data, _, _) = fake("shared-logs", "", "");
+    let dir = jobs.home.join("Library/LaunchAgents");
+    let old = jobs.home.join("Library/Logs/DevDock/shared");
+    fs::create_dir_all(old.parent().unwrap()).unwrap();
+    fs::write(&old, b"shared").unwrap();
+    let mut dict = plist::Dictionary::new();
+    dict.insert("StandardErrorPath".into(), old.to_str().unwrap().into());
+    for name in ["custom.plist", "dev.devdock.other.handoff", "dev.devdock.sync.plist"] {
+        dict.insert("Label".into(), name.rsplit_once('.').unwrap().0.into());
+        plist::to_file_xml(dir.join(name), &dict).unwrap();
+    }
+    let source = dir.join("dev.devdock.sync.plist");
+    assert!(jobs.migrate_label(&data, &source, "dev.devdock.sync", "dev.hunt.sync").unwrap());
+    assert_eq!(fs::read(&old).unwrap(), b"shared");
+    let logs = crate::migration::job_logs::JobLogs::rewrite(&jobs.home, &mut dict);
+    let parked = dir.join("dev.devdock.other.handoff");
+    logs.retire(&parked).unwrap();
+    assert!(old.exists(), "custom job still needs the log");
+    fs::remove_file(dir.join("custom.plist")).unwrap();
+    logs.retire(&dir.join("unused.handoff")).unwrap();
+    assert!(old.exists(), "parked job still needs the log");
+    logs.retire(&parked).unwrap();
+    assert!(!old.exists());
+    assert_eq!(fs::read(jobs.home.join("Library/Logs/Hunt/shared")).unwrap(), b"shared");
+    fs::remove_dir_all(data.parent().unwrap()).unwrap();
+}

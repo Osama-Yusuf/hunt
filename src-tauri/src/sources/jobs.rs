@@ -815,9 +815,9 @@ impl Jobs {
         std::fs::File::open(dest.parent().unwrap()).and_then(|f| f.sync_all()).map_err(io)?;
         if wait_for_login { return Ok(false); }
         if old_pid.is_some() { self.unload(label)?; }
-        logs.retire().map_err(io)?;
         if was_loaded && !new_disabled && !new_loaded { self.load(&dest)?; }
         if new_loaded || was_loaded && !new_disabled { check_owner(new, &dest)?; }
+        logs.retire(&parked).map_err(io)?;
         std::fs::remove_file(parked).map_err(io)?;
         std::fs::remove_file(pending).map_err(io)?;
         Ok(true)
