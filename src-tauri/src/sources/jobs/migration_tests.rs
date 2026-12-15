@@ -255,7 +255,13 @@ fn shared_log_remains_until_the_last_plist_or_pending_job_retires() {
         plist::to_file_xml(dir.join(name), &dict).unwrap();
     }
     let source = dir.join("dev.devdock.sync.plist");
+    let malformed = dir.join("unrelated.plist");
+    fs::write(&malformed, b"broken").unwrap();
     assert!(jobs.migrate_label(&data, &source, "dev.devdock.sync", "dev.hunt.sync").unwrap());
+    assert!(!source.with_extension("handoff").exists());
+    guard_handoff(&dir, &data, "dev.hunt.sync").unwrap();
+    assert!(crate::migration::warnings().iter().any(|w| w.contains(malformed.to_str().unwrap())));
+    fs::remove_file(malformed).unwrap();
     assert_eq!(fs::read(&old).unwrap(), b"shared");
     let logs = crate::migration::job_logs::JobLogs::rewrite(&jobs.home, &mut dict);
     let parked = dir.join("dev.devdock.other.handoff");
@@ -266,7 +272,8 @@ fn shared_log_remains_until_the_last_plist_or_pending_job_retires() {
     assert!(old.exists(), "parked job still needs the log");
     let unreadable = dir.join("unknown.plist");
     fs::create_dir(&unreadable).unwrap();
-    assert!(logs.retire(&parked).is_err() && old.exists());
+    logs.retire(&parked).unwrap();
+    assert!(old.exists());
     fs::remove_dir(unreadable).unwrap();
     logs.retire(&parked).unwrap();
     assert!(!old.exists());

@@ -133,7 +133,13 @@ impl JobLogs {
 
     pub(crate) fn retire(&self, parked: &Path) -> io::Result<()> {
         if self.files.is_empty() { return Ok(()); }
-        let referenced = self.references(parked)?;
+        let referenced = match self.references(parked) {
+            Ok(paths) => paths,
+            Err(e) => {
+                super::warn(format!("Keeping the previous log paths for {} because log references could not be checked: {e}", parked.display()));
+                return Ok(());
+            }
+        };
         for rel in &self.files {
             let old = self.old.join(rel);
             let new = self.new.join(rel);
