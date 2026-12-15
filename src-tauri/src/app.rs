@@ -36,6 +36,7 @@ fn show(app: &AppHandle) {
     };
     let handle = app.clone();
     let built = WebviewWindowBuilder::new(app, "main", WebviewUrl::External(url(&start)))
+        .incognito(demo_mode())
         .title("Hunt")
         .inner_size(1400.0, 850.0)
         .min_inner_size(800.0, 500.0)
@@ -269,17 +270,12 @@ pub fn run() {
             let listener = crate::server::bind().unwrap_or_else(|e| taken(e));
             let h = app.handle().clone();
             let home = crate::util::home();
-            let legacy_data = home.join("Library/Application Support/DevDock");
-            let shared = crate::migration::var_os("HUNT_DATA").is_none_or(|p| std::path::Path::new(&p) == legacy_data);
-            let previous = if shared && !demo_mode() {
+            let previous = if demo_mode() { None } else {
                 if focus_previous() { std::process::exit(0); }
-                crate::migration::require_previous_quit()?;
-                let socket = crate::migration::reserve_previous_socket();
-                let migrating = legacy_data.try_exists()? || home.join("Library/WebKit").join(crate::migration::OLD_ID).try_exists()?;
-                let socket = if migrating { Some(socket?) } else { socket.ok() };
-                crate::migration::webkit(&home, crate::migration::require_previous_quit)?;
-                socket
-            } else { None };
+                let custom = crate::migration::var_os("HUNT_DATA");
+                crate::migration::desktop_stores(&home, custom.as_deref().map(std::path::Path::new),
+                    crate::migration::require_previous_quit, crate::migration::reserve_previous_socket)?
+            };
             start(resources(&h), true);
             if let Some(socket) = previous {
                 let handle = h.clone();

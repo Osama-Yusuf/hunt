@@ -185,7 +185,19 @@ pub fn paths(
     Ok((data, settings))
 }
 
-pub fn webkit(home: &Path, quiet: impl Fn() -> io::Result<()>) -> io::Result<()> {
+pub fn desktop_stores<S>(home: &Path, data: Option<&Path>, quiet: impl Fn() -> io::Result<()>,
+    reserve: impl FnOnce() -> io::Result<S>) -> io::Result<Option<S>> {
+    quiet()?;
+    let legacy_data = home.join("Library/Application Support/DevDock");
+    let shared = data.is_none_or(|p| p == legacy_data);
+    let socket = reserve();
+    let migrating = (shared && legacy_data.try_exists()?) || home.join("Library/WebKit").join(OLD_ID).try_exists()?;
+    let socket = if migrating { Some(socket?) } else { socket.ok() };
+    webkit(home, quiet)?;
+    Ok(socket)
+}
+
+fn webkit(home: &Path, quiet: impl Fn() -> io::Result<()>) -> io::Result<()> {
     quiet()?;
     let webkit = home.join("Library/WebKit");
     copy_store(&webkit.join(OLD_ID), &webkit.join("com.hunt.desktop"), &quiet)?;
@@ -376,6 +388,26 @@ mod tests {
         assert!(data.read_dir().unwrap().next().is_none());
         assert_eq!(fs::read(old.join("master-key.pem")).unwrap(), b"original");
         assert!(!old.with_file_name("Hunt").exists());
+    }
+
+    #[test]
+    fn desktop_with_custom_backend_preserves_the_default_webkit_store() {
+        let root = tempfile::tempdir().unwrap();
+        let home = root.path();
+        let webkit_dir = home.join("Library/WebKit");
+        let old = webkit_dir.join(OLD_ID);
+        fs::create_dir_all(&old).unwrap();
+        fs::write(old.join("preferences"), b"previous").unwrap();
+        let custom = home.join("other-backend");
+        let no_socket = || Err::<(), _>(io::Error::other("socket in use"));
+        assert!(desktop_stores(home, Some(&custom), || Ok(()), no_socket).is_err());
+        assert!(old.exists());
+        desktop_stores(home, Some(&custom), || Ok(()), || Ok(())).unwrap();
+        let (data, _) = paths(home, Some(custom.clone()), None, || Ok(())).unwrap();
+        assert_eq!(data, custom);
+        assert!(!old.exists());
+        desktop_stores(home, None, || Ok(()), no_socket).unwrap();
+        assert_eq!(fs::read(webkit_dir.join("com.hunt.desktop/preferences")).unwrap(), b"previous");
     }
 
     #[test]
