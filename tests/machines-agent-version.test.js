@@ -93,3 +93,10 @@ test('pairing instructions use the trusted snapshot or give both installed comma
     if (!snap) assert.ok(view.html.includes('run <code>sudo /usr/local/bin/hunt-agent pair</code> or <code>sudo /usr/local/bin/devdock-agent pair</code>'));
   }
 });
+
+test('a pending service handoff shows the migration retry command', () => {
+  const machine = { id: 'test', status: 'online', snap: { version: '1.0', pendingRename: true, uptime: 60 } };
+  const { view } = openMachineSettings(machine, '1.0');
+  assert.match(view.html, /Run <code>sudo hunt-agent migrate<\/code>/);
+  assert.doesNotMatch(view.html, /install-updater/);
+});

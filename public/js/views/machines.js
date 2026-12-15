@@ -914,8 +914,8 @@
       }
     }
     if (s.pendingRename) {
-      const command = `sudo /usr/local/bin/${agentBinary(m)} install-updater`;
-      status += `${status ? ' · ' : ''}Service rename pending · <code>${command}</code> ` + copyItem(command, 'command');
+      const command = 'sudo hunt-agent migrate';
+      status += `${status ? ' · ' : ''}Service rename pending · Run <code>${command}</code> (reinstall if unavailable) ` + copyItem(command, 'command');
     }
     return `<dt>Agent</dt><dd>v${esc(s.version)}${status ? ' · ' + status : ''}</dd>`;
   }
