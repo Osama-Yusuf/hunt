@@ -683,6 +683,8 @@ impl Jobs {
     }
 
     fn migrate_label(&self, data: &Path, path: &Path, label: &str, new: &str) -> ApiResult<bool> {
+        let path = path.canonicalize().map_err(io)?;
+        let path = path.as_path();
         let original = self.guard("user", &path.with_extension("plist"))?;
         let parked = original.with_extension("handoff");
         let pending = data.join(format!(".handoff-{label}"));
@@ -759,6 +761,7 @@ impl Jobs {
             serde_json::to_writer(&mut file, &intent).map_err(|e| ApiErr::bad(e.to_string()))?;
             file.as_file().sync_all().map_err(io)?;
             file.persist_noclobber(&pending).map_err(|e| io(e.error))?;
+            std::fs::File::open(data).and_then(|f| f.sync_all()).map_err(io)?;
             intent
         };
         let wait_for_login = deferred && (old_pid.is_some() || !(new_loaded || new_disabled));
@@ -782,6 +785,7 @@ impl Jobs {
                 Err(e) => return Err(io(e.error)),
             }
         }
+        std::fs::File::open(dest.parent().unwrap()).and_then(|f| f.sync_all()).map_err(io)?;
         if wait_for_login { return Ok(false); }
         if old_pid.is_some() { self.unload(label)?; }
         if !new_disabled && !new_loaded { self.load(&dest)?; }
