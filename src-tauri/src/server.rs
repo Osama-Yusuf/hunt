@@ -488,10 +488,11 @@ async fn open_editor(b: Bytes) -> R {
 async fn get_settings() -> Json<Value> {
     let mut s = ctx().settings.get();
     if !ctx().demo && s["reviewedUpgrade"] != true && ctx().data.join(crate::migration::UPGRADE_MARKER).is_file() {
+        s["renamedFromDevDock"] = json!(true);
         s["upgradeNeedsFda"] = json!(!crate::sources::storage::full_disk_access());
-        s["reviewLogin"] = json!(!crate::mac::launch_at_login());
     }
     s["migrationWarnings"] = json!(crate::migration::warnings());
+    s["migrationRecovery"] = json!(crate::migration::RECOVERY.load(std::sync::atomic::Ordering::SeqCst));
     s["home"] = json!(crate::util::home()); // for ~ paths, never persisted
     if ctx().demo { s["onboarded"] = json!(true); } // the demo tour starts on the dashboard
     Json(s)

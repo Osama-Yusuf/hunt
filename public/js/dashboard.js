@@ -444,16 +444,19 @@
       loadPorts();
       connectWebSocket();
       if (currentSettings.migrationWarnings?.length) {
-        await confirmDialog('Hunt upgrade needs attention', currentSettings.migrationWarnings.join('\n\n'), 'Continue');
+        console.warn('Hunt migration:', currentSettings.migrationWarnings);
+        if (currentSettings.migrationRecovery && await confirmDialog('Almost done moving to Hunt',
+          "Hunt couldn't finish bringing over your DevDock data. Nothing was lost. Reopen Hunt to finish.", 'Reopen Hunt', null, true)) {
+          fetch('/api/relaunch', { method: 'POST' }).catch(() => {});
+        }
       }
-      if (currentSettings.upgradeNeedsFda || currentSettings.reviewLogin) {
-        if (currentSettings.upgradeNeedsFda && await confirmDialog('Grant Full Disk Access to Hunt?',
-          'macOS requires a new grant after this update. Restart Hunt after adding it in Privacy & Security.', 'Open Privacy Settings')) {
-          sourceAction('storage', 'fda');
-        }
-        if (currentSettings.reviewLogin) {
-          await confirmDialog('Review Launch at Startup', 'If you used this setting, turn it on in Hunt’s menu bar menu and review the old entry in System Settings → Login Items.', 'Done');
-        }
+      if (currentSettings.renamedFromDevDock) {
+        const fda = currentSettings.upgradeNeedsFda;
+        const ok = await confirmDialog('DevDock is now Hunt',
+          'Same app, new name. Your machines, schedules and settings came with you.' +
+          (fda ? ' One step left: macOS asks you to allow Full Disk Access again for the new name.' : ''),
+          fda ? 'Open Privacy Settings' : 'Got it', null, true);
+        if (ok && fda) sourceAction('storage', 'fda');
         await fetch('/api/settings', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ reviewedUpgrade: true }) });
       }
       if (TabPrefs.needsOnboarding(currentSettings)) Onboarding.open(currentSettings);

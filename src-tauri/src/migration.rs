@@ -3,6 +3,8 @@ pub(crate) mod job_logs;
 mod usage;
 
 pub const UPGRADE_MARKER: &str = ".hunt-upgrade";
+// macOS stamps these per writing process, so no copy can ever match them.
+const KERNEL_ATTRS: [&str; 2] = ["com.apple.provenance", "com.apple.macl"];
 
 use std::os::unix::net::UnixListener;
 use std::{
@@ -49,7 +51,7 @@ fn uses_store(argv: Option<&[String]>) -> bool {
 }
 
 pub fn wait_for_previous_quit() -> io::Result<()> {
-    let until = std::time::Instant::now() + std::time::Duration::from_secs(3);
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(30);
     loop {
         match require_previous_quit() {
             Err(e) if e.kind() == io::ErrorKind::WouldBlock && std::time::Instant::now() < until =>
@@ -109,7 +111,9 @@ fn compare_tree(a: &Path, b: &Path, imported_data: Option<&Path>) -> io::Result<
     let right = fs::symlink_metadata(b)?;
     if left.mode() != right.mode() || left.uid() != right.uid() || left.gid() != right.gid() { return Ok(false); }
     if extended_security(a)? != extended_security(b)? { return Ok(false); }
-    let names = |path: &Path| -> io::Result<std::collections::BTreeSet<_>> { Ok(xattr::list(path)?.collect()) };
+    let names = |path: &Path| -> io::Result<std::collections::BTreeSet<_>> {
+        Ok(xattr::list(path)?.filter(|n| !KERNEL_ATTRS.iter().any(|k| n.as_encoded_bytes() == k.as_bytes())).collect())
+    };
     let attributes = names(a)?;
     if attributes != names(b)? { return Ok(false); }
     for name in attributes {
@@ -218,6 +222,8 @@ pub fn warn(message: String) {
     WARNINGS.lock().unwrap().push(message);
 }
 
+pub static RECOVERY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 pub fn warnings() -> Vec<String> {
     WARNINGS.lock().unwrap().clone()
 }
@@ -226,9 +232,23 @@ pub fn warnings() -> Vec<String> {
 // still open and retain changes made during recovery in a separate directory.
 pub fn startup_paths(home: &Path, data: Option<PathBuf>, settings: Option<PathBuf>,
     quiet: impl Fn() -> io::Result<()>) -> (PathBuf, PathBuf, bool) {
-    match paths(home, data, settings, quiet) {
+    match paths(home, data.clone(), settings.clone(), quiet) {
         Ok((data, settings)) => (data, settings, true),
         Err(e) => {
+            // Keep working from the untouched DevDock store; the move retries next launch.
+            // Prefer a Hunt store the user already has, else the untouched DevDock one.
+            let support = home.join("Library/Application Support");
+            if data.is_none() && e.kind() != io::ErrorKind::WouldBlock {
+                for (dir, file) in [("Hunt", "hunt-settings.json"), ("DevDock", "devdock-settings.json")] {
+                    let store = support.join(dir);
+                    if store.is_dir() {
+                        warn(format!("{e}. Using {} until the move can finish.", store.display()));
+                        let settings = settings.unwrap_or_else(|| store.join(file));
+                        return (store, settings, false);
+                    }
+                }
+            }
+            RECOVERY.store(true, std::sync::atomic::Ordering::SeqCst);
             let recovery = home.join("Library/Application Support/Hunt Recovery");
             warn(format!("{e}. Hunt is using {} until the upgrade can finish. Reopen Hunt to retry.", recovery.display()));
             let settings = recovery.join("hunt-settings.json");
@@ -650,7 +670,7 @@ mod tests {
     }
 
     #[test]
-    fn conflicted_migration_starts_in_recovery_without_changing_either_store() {
+    fn conflicted_migration_keeps_using_hunt_without_changing_either_store() {
         let home = tempfile::tempdir().unwrap();
         let support = home.path().join("Library/Application Support");
         for name in ["Hunt", "DevDock"] {
@@ -659,12 +679,28 @@ mod tests {
         }
         let (data, settings, complete) = startup_paths(home.path(), None, None, || Ok(()));
         assert!(!complete);
-        assert_eq!(data, support.join("Hunt Recovery"));
-        assert!(settings.starts_with(&data));
+        assert_eq!(data, support.join("Hunt"));
+        assert_eq!(settings, data.join("hunt-settings.json"));
         assert!(warnings().iter().any(|msg| msg.contains(data.to_str().unwrap())));
         for name in ["Hunt", "DevDock"] {
             assert_eq!(fs::read_to_string(support.join(name).join("key")).unwrap(), name);
         }
+    }
+
+    #[test]
+    fn unfinished_move_keeps_using_devdock_data_and_busy_app_gets_recovery() {
+        let home = tempfile::tempdir().unwrap();
+        let old = home.path().join("Library/Application Support/DevDock");
+        fs::create_dir_all(&old).unwrap();
+        fs::write(old.join("machines.json"), "[1]").unwrap();
+        let failing = || Err(io::Error::other("copy could not be verified"));
+        let (data, settings, complete) = startup_paths(home.path(), None, None, failing);
+        assert!(!complete);
+        assert_eq!((data.clone(), settings), (old.clone(), old.join("devdock-settings.json")));
+        assert_eq!(fs::read_to_string(data.join("machines.json")).unwrap(), "[1]");
+        let busy = || Err(io::Error::new(io::ErrorKind::WouldBlock, "Quit DevDock before opening Hunt"));
+        let (data, _, _) = startup_paths(home.path(), None, None, busy);
+        assert!(data.ends_with("Hunt Recovery"));
     }
 
     #[test]

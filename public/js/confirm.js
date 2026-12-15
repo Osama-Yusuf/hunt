@@ -14,7 +14,7 @@ document.body.insertAdjacentHTML('beforeend', `
   </div>`);
 
 // With `value` it asks for text instead: resolves to the trimmed text, or null
-function confirmDialog(message, detail = '', okLabel = 'Kill', value) {
+function confirmDialog(message, detail = '', okLabel = 'Kill', value, calm = false) {
   const asking = value != null;
   return new Promise(resolve => {
     const input = document.getElementById('confirmInput');
@@ -23,9 +23,11 @@ function confirmDialog(message, detail = '', okLabel = 'Kill', value) {
     const modal = document.getElementById('confirmModal');
     const yes = document.getElementById('confirmYes'), no = document.getElementById('confirmNo');
     document.getElementById('confirmMsg').textContent = message;
-    document.getElementById('confirmDetail').textContent = detail;
+    const det = document.getElementById('confirmDetail');
+    det.textContent = detail;
+    det.style.fontFamily = calm ? 'inherit' : '';
     yes.firstChild.textContent = okLabel + ' ';
-    yes.className = asking ? 'btn-primary' : 'btn-danger';
+    yes.className = asking || calm ? 'btn-primary' : 'btn-danger';
     const done = (ok) => {
       modal.style.display = 'none';
       modal.removeEventListener('keydown', onKey);
