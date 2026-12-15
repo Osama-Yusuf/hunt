@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -23,6 +24,7 @@ import (
 // the replacement, recovery undoes the attempted prefix in reverse order.
 // After commit, only idempotent retirement actions remain.
 type handoffStep struct {
+	MasterFP, AgentFP                 string `json:",omitempty"`
 	ServiceScope                      *Scope `json:",omitempty"`
 	Published                         bool   // durable before the candidate can consume a staged pairing token
 	Device, Inode                     uint64
@@ -380,19 +382,31 @@ func runStep(s handoffStep, undo bool) error {
 			return nil
 		}
 		for end := time.Now().Add(45 * time.Second); time.Now().Before(end); {
-			f, _, err := plainFile(s.Path)
-			if err == nil {
-				b, readErr := io.ReadAll(io.LimitReader(f, 65))
-				f.Close()
-				if readErr == nil && string(b) == s.Source {
-					return nil
-				}
+			if s.masterConfirmed() {
+				return nil
 			}
 			time.Sleep(250 * time.Millisecond)
 		}
 		return fmt.Errorf("Hunt did not confirm the paired replacement; open Machines and retry")
 	}
 	return fmt.Errorf("unknown handoff step %q", s.Kind)
+}
+
+// The installer trusts only the pins and challenge in its own journal.
+func (s handoffStep) masterConfirmed() bool {
+	f, _, err := plainFile(s.Path)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	var ack migrationAck
+	b, err := io.ReadAll(io.LimitReader(f, 8193))
+	if err != nil || len(b) > 8192 || json.Unmarshal(b, &ack) != nil || ack.Nonce != s.Source || fingerprint(ack.Cert) != s.MasterFP {
+		return false
+	}
+	cert, err := x509.ParseCertificate(ack.Cert)
+	message := []byte("hunt-migration-v1\n" + s.AgentFP + "\n" + s.Source)
+	return err == nil && cert.CheckSignature(x509.ECDSAWithSHA256, message, ack.Sig) == nil
 }
 
 // Quarantine an original only after pairing verification. Until commit, the
@@ -649,6 +663,16 @@ func planHandoff(manager string, old, next Paths, requested *Config, pairing *Pa
 	h.Retire = append(h.Retire, handoffStep{Kind: "remove", Path: probe}, handoffStep{Kind: "remove", Path: ack})
 	if err := h.planServices(manager, old, next, ack, nonce, u); err != nil {
 		return nil, err
+	}
+	masterFP := cfg.MasterFP
+	if requested != nil {
+		masterFP = requested.MasterFP
+	}
+	for i := range h.Prepare {
+		if h.Prepare[i].Kind == "verified" {
+			h.Prepare[i].MasterFP = masterFP
+			h.Prepare[i].AgentFP = fingerprint(cert.Certificate[0])
+		}
 	}
 	if requested != nil && manager != "launchd" && (requested.Scope.Actions != u.kill || requested.Scope.Containers != u.docker) {
 		want := u

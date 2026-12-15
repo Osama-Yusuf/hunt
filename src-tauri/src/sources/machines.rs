@@ -624,7 +624,7 @@ impl Machines {
         Ok(json!({ "masterFp": master.fp, "machines": out, "latestAgentVersion": latest }))
     }
 
-    async fn snapshot(client: &reqwest::Client, m: &Value) -> Result<Value, String> {
+    async fn snapshot(master: &Master, client: &reqwest::Client, m: &Value) -> Result<Value, String> {
         let r = call(client, m, "GET", "/v1/snapshot", None, secs(4)).await?;
         if r.status != 200 {
             return Err(r.body.as_ref().and_then(|b| b["error"].as_str()).map(String::from).unwrap_or_else(|| format!("answered {}", r.status)));
@@ -633,7 +633,8 @@ impl Machines {
         let snap = clean(body).ok_or("Invalid snapshot")?;
         if let Some(probe) = body["migration"].as_str().filter(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit())) {
             if snap["huntAgent"] == true {
-                let ack = call(client, m, "POST", "/v1/migration", Some(&json!(probe)), secs(4)).await?;
+                let sig = pin::sign_migration(master, m.str_of("agentFp"), probe)?;
+                let ack = call(client, m, "POST", "/v1/migration", Some(&json!({"nonce":probe, "sig":sig})), secs(4)).await?;
                 if ack.status != 200 { return Err("Could not confirm agent migration".into()); }
             }
         }
@@ -644,7 +645,7 @@ impl Machines {
     async fn poll(&self, master: &Master, m: &Value, now: i64) {
         let id = m.str_of("id").to_string();
         let got = match self.client(master, m) {
-            Ok(cl) => Self::snapshot(&cl, m).await,
+            Ok(cl) => Self::snapshot(master, &cl, m).await,
             Err(e) => Err(e),
         };
         let mut live = self.live.lock().unwrap();

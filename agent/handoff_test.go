@@ -2,7 +2,11 @@ package main
 
 import (
 	"bytes"
+	"crypto/ecdsa"
+	"crypto/rand"
+	"crypto/sha256"
 	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -222,31 +226,61 @@ func TestMigrationProofRequiresPairedCandidateAndMatchingProbe(t *testing.T) {
 	fixtureFile(t, filepath.Join(home, probeFile), nonce, 0400)
 	ack := filepath.Join(home, ackFile)
 	fixtureFile(t, ack, "", 0600)
-	send := func(token string) int {
+	master, err := loadOrCreateIdentity(filepath.Join(home, "master"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	peer, err := x509.ParseCertificate(master.Certificate[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	step := handoffStep{Path: ack, Source: nonce, MasterFP: fingerprint(peer.Raw), AgentFP: newToken()}
+	send := func(token, signedAgent string) int {
+		hash := sha256.Sum256([]byte("hunt-migration-v1\n" + signedAgent + "\n" + token))
+		sig, err := ecdsa.SignASN1(rand.Reader, master.PrivateKey.(*ecdsa.PrivateKey), hash[:])
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, _ := json.Marshal(migrationAck{Nonce: token, Sig: sig})
 		r := httptest.NewRecorder()
-		a.confirmMigration(r, httptest.NewRequest("POST", "/v1/migration", strings.NewReader(fmt.Sprintf("%q", token))))
+		req := httptest.NewRequest("POST", "/v1/migration", bytes.NewReader(body))
+		req.TLS = &tls.ConnectionState{PeerCertificates: []*x509.Certificate{peer}}
+		a.confirmMigration(r, req)
 		return r.Code
 	}
-	if send(nonce) != 409 {
+	if send(nonce, step.AgentFP) != 409 {
 		t.Fatal("unpaired agent accepted")
 	}
 	if err := savePairing(home, &Pairing{Paired: true}); err != nil {
 		t.Fatal(err)
 	}
-	if send(newToken()) != 409 {
+	fixtureFile(t, ack, nonce, 0600)
+	if step.masterConfirmed() {
+		t.Fatal("bare challenge accepted")
+	}
+	if send(newToken(), step.AgentFP) != 409 {
 		t.Fatal("stale nonce accepted")
 	}
-	if send(nonce) != 200 {
-		t.Fatal("confirmation failed")
+	if send(nonce, newToken()) != 200 || step.masterConfirmed() {
+		t.Fatal("signature for another agent accepted")
 	}
-	b, err := os.ReadFile(ack)
-	if err != nil || string(b) != nonce {
-		t.Fatal(string(b), err)
+	if send(nonce, step.AgentFP) != 200 || !step.masterConfirmed() {
+		t.Fatal("valid confirmation failed")
+	}
+	stale := step
+	stale.Source = newToken()
+	if stale.masterConfirmed() {
+		t.Fatal("replayed receipt accepted")
+	}
+	step.MasterFP = newToken()
+	if step.masterConfirmed() {
+		t.Fatal("untrusted signer accepted")
 	}
 	a.p.Bin = filepath.Join(home, oldAgent)
-	if send(nonce) != 409 {
+	if send(nonce, step.AgentFP) != 409 {
 		t.Fatal("legacy agent confirmed replacement")
 	}
+
 }
 
 func TestLaunchdMigrationRefusesAnUnrelatedLoadedPlist(t *testing.T) {

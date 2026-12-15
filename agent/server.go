@@ -221,10 +221,16 @@ func (a *Agent) migrationProbe() string {
 	return string(b)
 }
 
+type migrationAck struct {
+	Nonce string `json:"nonce"`
+	Sig   []byte `json:"sig"`
+	Cert  []byte `json:"cert,omitempty"`
+}
+
 func (a *Agent) confirmMigration(w http.ResponseWriter, r *http.Request) {
-	var nonce string
+	var ack migrationAck
 	probe := a.migrationProbe()
-	if probe == "" || json.NewDecoder(http.MaxBytesReader(w, r.Body, 256)).Decode(&nonce) != nil || nonce != probe {
+	if probe == "" || r.TLS == nil || len(r.TLS.PeerCertificates) == 0 || json.NewDecoder(http.MaxBytesReader(w, r.Body, 512)).Decode(&ack) != nil || ack.Nonce != probe || len(ack.Sig) == 0 {
 		reply(w, 409, map[string]string{"error": "No matching pairing probe"})
 		return
 	}
@@ -232,7 +238,8 @@ func (a *Agent) confirmMigration(w http.ResponseWriter, r *http.Request) {
 	// authenticated the new daemon and validated a snapshot from that connection.
 	f, err := os.OpenFile(filepath.Join(a.p.State, ackFile), os.O_WRONLY|os.O_TRUNC, 0)
 	if err == nil {
-		_, err = f.WriteString(nonce)
+		ack.Cert = r.TLS.PeerCertificates[0].Raw
+		err = json.NewEncoder(f).Encode(ack)
 		err = errors.Join(err, f.Close())
 	}
 	if err != nil {

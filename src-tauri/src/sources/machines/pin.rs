@@ -36,11 +36,8 @@ pub fn client(master: &Master, fp: Option<&str>) -> Result<reqwest::Client, Stri
     let provider = Arc::new(rustls::crypto::ring::default_provider());
     let algs = provider.signature_verification_algorithms;
     let certs: Vec<CertificateDer<'static>> = CertificateDer::pem_slice_iter(master.cert.as_bytes()).collect::<Result<_, _>>().map_err(|e| format!("Hunt's certificate: {e}"))?;
-    let key = PrivateKeyDer::from_pem_slice(normalize_key(&master.key).as_bytes()).map_err(|e| format!("Hunt's key: {e}"))?;
-    // Hunt's certificate is X.509 v1 (LibreSSL's `req -x509` makes those), which rustls's
-    // key-matches-certificate check won't parse; the agent only hashes it, so skip that check
-    let short = short_scalar(&key);
-    let signer = provider.key_provider.load_private_key(key).map_err(|e| if short { "Hunt's key has a short EC scalar that couldn't be repaired".into() } else { format!("Hunt's key: {e}") })?;
+    let signer = master_signer(master, &provider)?;
+    // Hunt's certificate can be X.509 v1, so skip rustls's key-matches-certificate check.
     let me = rustls::sign::SingleCertAndKey::from(rustls::sign::CertifiedKey::new(certs, signer));
     let tls = rustls::ClientConfig::builder_with_provider(provider as Arc<CryptoProvider>)
         .with_safe_default_protocol_versions().map_err(|e| e.to_string())?
@@ -49,6 +46,20 @@ pub fn client(master: &Master, fp: Option<&str>) -> Result<reqwest::Client, Stri
     let b = reqwest::Client::builder().use_preconfigured_tls(tls).no_proxy().redirect(reqwest::redirect::Policy::none()).connect_timeout(Duration::from_secs(4));
     let b = if fp.is_some() { b.pool_max_idle_per_host(2) } else { b.tls_info(true).pool_max_idle_per_host(0) };
     b.build().map_err(|e| e.to_string())
+}
+
+fn master_signer(master: &Master, provider: &CryptoProvider) -> Result<Arc<dyn rustls::sign::SigningKey>, String> {
+    let key = PrivateKeyDer::from_pem_slice(normalize_key(&master.key).as_bytes()).map_err(|e| format!("Hunt's key: {e}"))?;
+    let short = short_scalar(&key);
+    provider.key_provider.load_private_key(key).map_err(|e| if short { "Hunt's key has a short EC scalar that couldn't be repaired".into() } else { format!("Hunt's key: {e}") })
+}
+
+pub fn sign_migration(master: &Master, agent_fp: &str, nonce: &str) -> Result<String, String> {
+    let key = master_signer(master, &rustls::crypto::ring::default_provider())?;
+    let signer = key.choose_scheme(&[SignatureScheme::ECDSA_NISTP256_SHA256]).ok_or("Expected a P-256 master key")?;
+    let message = format!("hunt-migration-v1\n{agent_fp}\n{nonce}");
+    let signature = signer.sign(message.as_bytes()).map_err(|e| e.to_string())?;
+    Ok(base64::engine::general_purpose::STANDARD.encode(signature))
 }
 
 /// Hunt's key as ring can load it: LibreSSL drops a leading zero byte from the P-256
