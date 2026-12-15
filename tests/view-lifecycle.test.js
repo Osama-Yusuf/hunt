@@ -449,9 +449,10 @@ test('Storage Apps shares an in-flight scan across pane visits', async () => {
     pane('apps');
     assert.equal(scans, visit + 1);
     assert.ok(root.querySelector('.un-loading'));
-    finish({ apps: [app('result-' + visit)], sandbox: true });
+    finish({ apps: [app('result-' + visit), { ...app('self'), bid: 'com.hunt.desktop' }], sandbox: true });
     await settle();
     assert.ok(root.querySelector(`.un-row[data-id="result-${visit}"]`));
+    assert.equal(root.querySelector('.un-row[data-id="self"]'), null);
     replies.set('/api/sources/storage/dupes', { at: 1, running: false, groups: [
       { id: 'pair', size: 1, files: [{ path: '/demo/a' }, { path: '/demo/b' }] },
     ] });

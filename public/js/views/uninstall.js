@@ -49,7 +49,12 @@
     loading = true; err = ''; paint();
     const r = await sourceAction('storage', 'apps');
     loading = false;
-    if (r) { list = r.apps; listedAt = Date.now(); sandbox = r.sandbox; } else if (!list) err = "Couldn't list your apps";
+    if (r) {
+      // The previous server can see the replacement bundle while it is running.
+      list = r.apps.filter(app => app.bid !== 'com.hunt.desktop');
+      listedAt = Date.now();
+      sandbox = r.sandbox;
+    } else if (!list) err = "Couldn't list your apps";
     if (el) paint(); else trimCache();
   }
 
