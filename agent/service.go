@@ -284,7 +284,10 @@ func startService(p Paths, u svcUser) error {
 		if err := sh("systemctl", "daemon-reload"); err != nil {
 			return err
 		}
-		return sh("systemctl", "enable", "--now", "hunt-agent")
+		if err := sh("systemctl", "enable", "hunt-agent"); err != nil {
+			return err
+		}
+		return sh("systemctl", "restart", "hunt-agent")
 	case "openrc":
 		log := openrcLog
 		f, err := os.OpenFile(log, os.O_CREATE|os.O_WRONLY, 0o640)

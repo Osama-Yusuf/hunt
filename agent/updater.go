@@ -107,7 +107,9 @@ func rootGroup(gid uint32) bool {
 	return runtime.GOOS == "linux" && err == nil && g.Name == "staff"
 }
 
-func installUpdater() error {
+const preservedService = ".hunt-migrated-service"
+
+func installUpdater(explicit bool) error {
 	if agentEnv("AGENT_HOME") != "" {
 		return nil
 	}
@@ -117,6 +119,25 @@ func installUpdater() error {
 	manager := initSystem()
 	if manager != "systemd" && manager != "launchd" {
 		return nil
+	}
+	p := defaultPaths()
+	managed, err := managedInstall(p)
+	if err != nil || !managed {
+		return err
+	}
+	preserved, err := present(filepath.Join(filepath.Dir(p.Config), preservedService))
+	if err != nil {
+		return err
+	}
+	if preserved {
+		if !explicit {
+			return nil
+		}
+		for path := range updaterFiles(manager, p) {
+			if exists, err := present(path); exists || err != nil {
+				return err
+			}
+		}
 	}
 	if err := checkUpdaterBinary(defaultPaths().Bin); err != nil {
 		fmt.Fprintf(os.Stderr, "Skipping automatic updates: %v\n", err)

@@ -14,6 +14,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"os"
 	"path/filepath"
 	"sync"
 	"time"
@@ -190,11 +191,51 @@ func (a *Agent) routes() http.Handler {
 		snap := a.collect.Snapshot(a.cfg.Scope)
 		snap.Updater = updaterInstalled(a.p)
 		snap.Binary = filepath.Base(a.p.Bin)
+		snap.Migration = a.migrationProbe()
+		if a.p.Config == defaultPaths().Config && snap.Migration == "" {
+			snap.PendingRename, _ = present(handoffJournal(a.p))
+		}
 		reply(w, 200, snap)
 	})
+	mux.HandleFunc("POST /v1/migration", a.confirmMigration)
 	mux.HandleFunc("POST /v1/pair", a.pair)
 	mux.HandleFunc("POST /v1/action", a.action)
 	return mux
+}
+
+const probeFile = ".hunt-pairing-probe"
+const ackFile = ".hunt-pairing-confirmed"
+
+func (a *Agent) migrationProbe() string {
+	if filepath.Base(a.p.Bin) != "hunt-agent" {
+		return ""
+	}
+	b, err := os.ReadFile(filepath.Join(filepath.Dir(a.p.Config), probeFile))
+	if err != nil || len(b) != 64 || !loadPairing(a.p.State).Paired {
+		return ""
+	}
+	return string(b)
+}
+
+func (a *Agent) confirmMigration(w http.ResponseWriter, r *http.Request) {
+	var nonce string
+	probe := a.migrationProbe()
+	if probe == "" || json.NewDecoder(http.MaxBytesReader(w, r.Body, 256)).Decode(&nonce) != nil || nonce != probe {
+		reply(w, 409, map[string]string{"error": "No matching pairing probe"})
+		return
+	}
+	// The only listener accepts the pinned master. Hunt sends this after it
+	// authenticated the new daemon and validated a snapshot from that connection.
+	f, err := os.OpenFile(filepath.Join(a.p.State, ackFile), os.O_WRONLY|os.O_TRUNC, 0)
+	if err == nil {
+		_, err = f.WriteString(nonce)
+		err = errors.Join(err, f.Close())
+	}
+	if err != nil {
+		reply(w, 500, map[string]string{"error": "Cannot record pairing verification"})
+		return
+	}
+	reply(w, 200, map[string]bool{"confirmed": true})
 }
 
 // pair answers the master's first contact with proof that this agent holds the token from

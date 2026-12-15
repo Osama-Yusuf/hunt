@@ -118,7 +118,7 @@ pub fn clean(b: &Value) -> Option<Value> {
     let mut o = Map::new();
     o.insert("updater".into(), json!(b["updater"] == json!(true)));
     o.insert("huntAgent".into(), json!(b["binary"] == "hunt-agent"));
-    if b["binary"] == crate::migration::OLD_AGENT { o.insert("pendingRename".into(), json!(true)); }
+    if b["binary"].is_null() || b["binary"] == crate::migration::OLD_AGENT || b["pendingRename"] == true { o.insert("pendingRename".into(), json!(true)); }
     o.insert("version".into(), bounded_text(&b["version"], 32));
     o.insert("at".into(), json_number(&b["at"]));
     o.insert("uptime".into(), json_number(&b["uptime"]));
@@ -626,7 +626,15 @@ impl Machines {
         if r.status != 200 {
             return Err(r.body.as_ref().and_then(|b| b["error"].as_str()).map(String::from).unwrap_or_else(|| format!("answered {}", r.status)));
         }
-        r.body.as_ref().and_then(clean).ok_or_else(|| "Invalid snapshot".to_string())
+        let body = r.body.as_ref().ok_or("Missing snapshot")?;
+        let snap = clean(body).ok_or("Invalid snapshot")?;
+        if let Some(probe) = body["migration"].as_str().filter(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit())) {
+            if snap["huntAgent"] == true {
+                let ack = call(client, m, "POST", "/v1/migration", Some(&json!(probe)), secs(4)).await?;
+                if ack.status != 200 { return Err("Could not confirm agent migration".into()); }
+            }
+        }
+        Ok(snap)
     }
 
     /// Read the machine's snapshot and keep its history

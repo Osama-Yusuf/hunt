@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/base64"
@@ -11,64 +10,6 @@ import (
 	"strings"
 	"testing"
 )
-
-func TestMovePairedAgent(t *testing.T) {
-	for _, separate := range []bool{true, false} {
-		root, err := filepath.EvalSymlinks(t.TempDir())
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Setenv("HOME", root)
-		t.Setenv("HUNT_AGENT_HOME", root)
-		layout := func(name string) Paths {
-			dir := filepath.Join(root, name)
-			state := filepath.Join(dir, "state")
-			if separate {
-				state = filepath.Join(root, name+"-state")
-			}
-			return Paths{filepath.Join(dir, "config.json"), state, filepath.Join(root, "bin", name)}
-		}
-		old, next := layout(oldAgent), layout("hunt-agent")
-		if err := os.MkdirAll(filepath.Dir(old.Config), 0755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(old.Config, []byte("custom listen/scope/master"), 0640); err != nil {
-			t.Fatal(err)
-		}
-		cert, err := loadOrCreateIdentity(old.State)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := savePairing(old.State, &Pairing{Paired: true}); err != nil {
-			t.Fatal(err)
-		}
-		// Resume after each individual atomic move.
-		for i := 0; i < 3; i++ {
-			moves, err := agentMoves(old, next)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if len(moves) > 0 {
-				if err := moveAgentData(moves[:1]); err != nil {
-					t.Fatal(err)
-				}
-			}
-		}
-		moved, err := loadOrCreateIdentity(next.State)
-		if err != nil || !bytes.Equal(moved.Certificate[0], cert.Certificate[0]) || !loadPairing(next.State).Paired {
-			t.Fatalf("identity or pairing changed: %v", err)
-		}
-		if b, err := os.ReadFile(next.Config); err != nil || string(b) != "custom listen/scope/master" {
-			t.Fatal("config changed")
-		}
-		if err := os.MkdirAll(filepath.Dir(old.Config), 0700); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := agentMoves(old, next); err == nil {
-			t.Fatal("conflicting directories accepted")
-		}
-	}
-}
 
 func TestLegacyEnvFallback(t *testing.T) {
 	t.Setenv("DEVDOCK_TOKEN", "old")
@@ -109,101 +50,6 @@ func TestInstallationSelectionKeepsPolicyAndKeysTogether(t *testing.T) {
 	}
 	if got := installedPaths("/download/hunt-agent", old, next); got != old {
 		t.Fatal(got)
-	}
-}
-
-func TestHandoffVerifiesBinaryAndSplitDataOnRetry(t *testing.T) {
-	root := t.TempDir()
-	old := Paths{filepath.Join(root, "etc-old", "config"), filepath.Join(root, "state-old"), filepath.Join(root, oldAgent)}
-	next := Paths{filepath.Join(root, "etc-new", "config"), filepath.Join(root, "state-new"), filepath.Join(root, "hunt-agent")}
-	for _, dir := range []string{filepath.Dir(old.Config), old.State} {
-		if err := os.Mkdir(dir, 0700); err != nil {
-			t.Fatal(err)
-		}
-	}
-	for _, path := range []string{old.Config, old.Bin, next.Bin} {
-		if err := os.WriteFile(path, []byte(path), 0755); err != nil {
-			t.Fatal(err)
-		}
-	}
-	prepare := func(config, state string) (renameReceipt, error) {
-		return prepareHandoff(old, next, config, state, old.Bin)
-	}
-	if _, err := prepare(old.Config, old.State); err == nil {
-		t.Fatal("accepted unrelated binary")
-	}
-	if b, _ := os.ReadFile(next.Bin); string(b) != next.Bin {
-		t.Fatal("overwrote unrelated binary")
-	}
-	if err := os.Remove(next.Bin); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Rename(filepath.Dir(old.Config), filepath.Dir(next.Config)); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := prepare(next.Config, old.State); err == nil {
-		t.Fatal("combined unverified data")
-	}
-	if err := os.Rename(filepath.Dir(next.Config), filepath.Dir(old.Config)); err != nil {
-		t.Fatal(err)
-	}
-	r, err := prepare(old.Config, old.State)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink(old.Bin, next.Bin); err != nil {
-		t.Fatal(err)
-	}
-	if err := r.installBinary(old.Bin, next.Bin); err == nil {
-		t.Fatal("adopted symlink")
-	}
-	if err := os.Remove(next.Bin); err != nil {
-		t.Fatal(err)
-	}
-	if err := r.installBinary(old.Bin, next.Bin); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Rename(filepath.Dir(old.Config), filepath.Dir(next.Config)); err != nil {
-		t.Fatal(err)
-	}
-	resumed, err := prepare(next.Config, old.State)
-	if err != nil || resumed != r {
-		t.Fatal(resumed, err)
-	}
-	if err := resumed.installBinary(old.Bin, next.Bin); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(next.Bin, []byte("administrator replacement"), 0755); err != nil {
-		t.Fatal(err)
-	}
-	if err := resumed.installBinary(old.Bin, next.Bin); err == nil {
-		t.Fatal("replaced changed executable on retry")
-	}
-	if err := os.Mkdir(next.State, 0700); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := prepare(next.Config, next.State); err == nil {
-		t.Fatal("adopted unrelated state")
-	}
-}
-
-func TestDestinationGroupMustMatchPrimaryGID(t *testing.T) {
-	for _, c := range []struct {
-		gid    string
-		err    error
-		accept bool
-	}{
-		{"42", nil, true}, {"43", nil, false}, {"", user.UnknownGroupError("hunt-agent"), true}, {"", os.ErrPermission, false},
-	} {
-		lookup := func(name string) (*user.Group, error) {
-			if name != "hunt-agent" {
-				t.Fatal(name)
-			}
-			return &user.Group{Gid: c.gid}, c.err
-		}
-		if err := checkDestinationGroup("hunt-agent", "42", lookup); (err == nil) != c.accept {
-			t.Fatal(c, err)
-		}
 	}
 }
 
@@ -252,36 +98,20 @@ exit 1
 	}
 }
 
-func TestLegacyTrialCommandsFollowAtomicUpdates(t *testing.T) {
+func TestSupervisedTrialIsLeftIntact(t *testing.T) {
 	home := t.TempDir()
-	old, next := filepath.Join(home, oldAgent), filepath.Join(home, "hunt-agent")
-	if err := os.WriteFile(old, []byte("release one"), 0755); err != nil {
+	path := filepath.Join(home, oldAgent)
+	if err := os.WriteFile(path, []byte("previous executable"), 0755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(next, []byte("unrelated"), 0755); err != nil {
+	if err := checkTrial(home); err == nil {
+		t.Fatal("unsupervised handoff")
+	}
+	if b, err := os.ReadFile(path); err != nil || string(b) != "previous executable" {
 		t.Fatal(err)
 	}
-	if err := linkTrialBinary(home, old); err == nil {
-		t.Fatal("accepted conflicting trial")
-	}
-	if err := os.Remove(next); err != nil {
+	if err := absent(filepath.Join(home, "hunt-agent")); err != nil {
 		t.Fatal(err)
-	}
-	if err := linkTrialBinary(home, old); err != nil {
-		t.Fatal(err)
-	}
-	release := filepath.Join(home, "download")
-	if err := os.WriteFile(release, []byte("release two"), 0755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Rename(release, next); err != nil {
-		t.Fatal(err)
-	}
-	if err := linkTrialBinary(home, old); err != nil {
-		t.Fatal(err)
-	}
-	if b, err := os.ReadFile(old); err != nil || string(b) != "release two" {
-		t.Fatal(string(b), err)
 	}
 }
 
@@ -332,26 +162,6 @@ func TestRepairsResolveTheAccountOfTheSelectedService(t *testing.T) {
 		if err != nil || u.uid != 88 || u.gid != 99 || u.name != want {
 			t.Fatal(u, err)
 		}
-	}
-}
-
-func TestMigrationRefusesChangedServiceDefinitions(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "hunt-agent.service")
-	want := map[string]string{path: "expected"}
-	if err := checkDefinitions(want); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(path, []byte("expected"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	if err := checkDefinitions(want); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(path, []byte("local service"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	if err := checkDefinitions(want); err == nil {
-		t.Fatal("accepted unrelated service")
 	}
 }
 

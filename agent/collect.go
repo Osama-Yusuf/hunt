@@ -88,24 +88,26 @@ type Port struct {
 }
 
 type Snapshot struct {
-	Updater    bool        `json:"updater"`
-	Services   []Service   `json:"services,omitempty"`
-	DiskIO     *DiskIO     `json:"diskIO,omitempty"`
-	DockerDisk *DockerDisk `json:"dockerDisk,omitempty"`
-	Version    string      `json:"version"`
-	Binary     string      `json:"binary"`
-	At         int64       `json:"at"`
-	Uptime     int64       `json:"uptime"`
-	Scope      Scope       `json:"scope"`
-	Host       *Host       `json:"host,omitempty"`
-	CPU        *CPU        `json:"cpu,omitempty"`
-	Mem        *Mem        `json:"mem,omitempty"`
-	Disks      []Disk      `json:"disks,omitempty"`
-	Net        []Iface     `json:"net,omitempty"`
-	Processes  []Proc      `json:"processes,omitempty"`
-	Ports      []Port      `json:"ports,omitempty"`
-	Containers []Container `json:"containers,omitempty"`
-	Errors     []string    `json:"errors,omitempty"` // what couldn't be read, for doctor and the master
+	PendingRename bool        `json:"pendingRename,omitempty"`
+	Migration     string      `json:"migration,omitempty"`
+	Updater       bool        `json:"updater"`
+	Services      []Service   `json:"services,omitempty"`
+	DiskIO        *DiskIO     `json:"diskIO,omitempty"`
+	DockerDisk    *DockerDisk `json:"dockerDisk,omitempty"`
+	Version       string      `json:"version"`
+	Binary        string      `json:"binary"`
+	At            int64       `json:"at"`
+	Uptime        int64       `json:"uptime"`
+	Scope         Scope       `json:"scope"`
+	Host          *Host       `json:"host,omitempty"`
+	CPU           *CPU        `json:"cpu,omitempty"`
+	Mem           *Mem        `json:"mem,omitempty"`
+	Disks         []Disk      `json:"disks,omitempty"`
+	Net           []Iface     `json:"net,omitempty"`
+	Processes     []Proc      `json:"processes,omitempty"`
+	Ports         []Port      `json:"ports,omitempty"`
+	Containers    []Container `json:"containers,omitempty"`
+	Errors        []string    `json:"errors,omitempty"` // what couldn't be read, for doctor and the master
 }
 
 type Collector struct {

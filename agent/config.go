@@ -25,10 +25,11 @@ type Scope struct {
 }
 
 type Config struct {
-	Listen   string `json:"listen"`    // ":7337"
-	MasterFP string `json:"master_fp"` // SHA-256 of the master's certificate, hex
-	Networks string `json:"networks"`  // "private" (LAN, Tailscale, link-local) or "any"
-	Scope    Scope  `json:"scope"`
+	ServiceMode string `json:"service_mode,omitempty"`
+	Listen      string `json:"listen"`    // ":7337"
+	MasterFP    string `json:"master_fp"` // SHA-256 of the master's certificate, hex
+	Networks    string `json:"networks"`  // "private" (LAN, Tailscale, link-local) or "any"
+	Scope       Scope  `json:"scope"`
 	// Hunt's Secure Enclave public key (base64 SPKI): every action must be signed by it
 	ActionKey string `json:"action_key,omitempty"`
 }
@@ -128,6 +129,9 @@ func writeOwnedJSON(p string, v any, mode os.FileMode, uid, gid int) error {
 	}
 	if err == nil && uid >= 0 {
 		err = f.Chown(uid, gid)
+	}
+	if err == nil {
+		err = f.Sync()
 	}
 	if cerr := f.Close(); err == nil {
 		err = cerr

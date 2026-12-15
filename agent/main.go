@@ -27,6 +27,7 @@ const usage = `hunt-agent %s — Hunt's agent for your servers
   doctor     check the setup; --fix repairs what it safely can
   pair       a new pairing code, to pair with Hunt again
   update     install a newer signed release
+  migrate    verify and retire a previous service installation
   uninstall  remove the agent, its service and its data
   run        start the agent (the service does this)
   version
@@ -47,11 +48,6 @@ func main() {
 func command(cmd string, args []string) error {
 	switch cmd {
 	case "run":
-		if home := agentEnv("AGENT_HOME"); home != "" {
-			if e := migrateTrial(home); e != nil {
-				log.Printf("Keeping trial installation: %v", e)
-			}
-		}
 		return run()
 	case "install":
 		return install(args)
@@ -64,14 +60,20 @@ func command(cmd string, args []string) error {
 	case "doctor":
 		fix := len(args) > 0 && args[0] == "--fix"
 		os.Exit(doctor(fix))
+	case "migrate":
+		if len(args) != 0 {
+			return fmt.Errorf("migrate takes no arguments")
+		}
+		return migrateCommand()
 	case "install-updater":
 		if len(args) != 0 {
 			return fmt.Errorf("install-updater takes no arguments")
 		}
+		wasLegacy := paths().serviceName() == oldAgent
 		if err := migrateCommand(); err != nil {
 			return err
 		}
-		return installUpdater()
+		return installUpdater(!wasLegacy)
 	case "update":
 		return update(args)
 	case "version", "--version", "-v":
@@ -203,24 +205,51 @@ func install(args []string) error {
 		return err
 	}
 	defer image.Close()
-	if *noService && agentEnv("AGENT_HOME") == "" {
-		if unit := oldUnit(initSystem()); unit != "" {
-			found, err := present(unit)
+	cfg := &Config{Listen: ":" + strconv.Itoa(*port), MasterFP: strings.ToLower(*masterFP), Networks: *networks, Scope: scope, ActionKey: *actionKey}
+	cfg.ServiceMode = "managed"
+	if *noService {
+		cfg.ServiceMode = "unmanaged"
+	}
+	pair := &Pairing{Token: strings.ToLower(*token), Expires: time.Now().Add(time.Hour)}
+	if agentEnv("AGENT_HOME") != "" {
+		if err := checkTrial(agentEnv("AGENT_HOME")); err != nil {
+			return err
+		}
+	} else if *noService {
+		for _, p := range []Paths{legacyPaths(), defaultPaths()} {
+			managed, err := managedInstall(p)
 			if err != nil {
 				return err
 			}
-			if found {
-				return fmt.Errorf("--no-service cannot replace a managed legacy installation")
+			if managed {
+				return fmt.Errorf("--no-service cannot replace a managed installation")
 			}
 		}
-	} else if err := migrateCommand(); err != nil {
+		if found, err := present(legacyPaths().Config); err != nil || found {
+			return fmt.Errorf("reinstall the legacy unmanaged agent under its supervisor")
+		}
+	} else if handled, err := migrateInstalled(cfg, pair); err != nil || handled {
 		return err
 	}
 	p := paths()
-	if !*noService && agentEnv("AGENT_HOME") == "" && p.serviceName() == oldAgent {
-		return fmt.Errorf("cannot verify the legacy service for %s", p.Config)
-	}
 	svcUser := serviceUser(scope)
+	preserved, err := present(filepath.Join(filepath.Dir(p.Config), preservedService))
+	if err != nil {
+		return err
+	}
+	if preserved {
+		svcUser, err = installedUser(p, scope)
+		if err != nil {
+			return err
+		}
+		before, err := loadConfig(p.Config)
+		if err != nil {
+			return err
+		}
+		if !isDarwin() && (before.Scope.Actions != scope.Actions || before.Scope.Containers != scope.Containers) {
+			return fmt.Errorf("review the migrated unit before changing its service privileges")
+		}
+	}
 	fmt.Println("Setting up hunt-agent", version)
 	step := func(what string, err error) error {
 		if err != nil {
@@ -230,7 +259,7 @@ func install(args []string) error {
 		fmt.Printf("  ✓ %s\n", what)
 		return nil
 	}
-	if !*noService {
+	if !*noService && !preserved {
 		err := ensureUser(svcUser, scope)
 		svcUser = serviceUser(scope) // the uid exists only now
 		if err := step("service user "+svcUser.name, err); err != nil {
@@ -243,7 +272,7 @@ func install(args []string) error {
 	if err := os.MkdirAll(filepath.Dir(p.Config), 0o755); err != nil {
 		return err
 	}
-	cfg := &Config{Listen: ":" + strconv.Itoa(*port), MasterFP: strings.ToLower(*masterFP), Networks: *networks, Scope: scope, ActionKey: *actionKey}
+
 	if err := step("config (only root can change what's shared)", writeJSON(p.Config, cfg, 0o640)); err != nil {
 		return err
 	}
@@ -254,16 +283,25 @@ func install(args []string) error {
 	if err := step("this machine's key", err); err != nil {
 		return err
 	}
-	if err := step("pairing code (valid 1 hour)", savePairing(p.State, &Pairing{Token: strings.ToLower(*token), Expires: time.Now().Add(time.Hour)})); err != nil {
+	if err := step("pairing code (valid 1 hour)", savePairing(p.State, pair)); err != nil {
 		return err
 	}
 	if !*noService {
 		chown(p.Config, 0, svcUser.gid)
 		chownR(p.State, svcUser.uid, svcUser.gid)
-		if err := step("service started", installService(p, svcUser)); err != nil {
+		if preserved {
+			if serviceRunning(p) {
+				if err := restartService(p); err != nil {
+					return err
+				}
+			} else {
+				fmt.Println("Saved settings for the stopped service.")
+				return nil
+			}
+		} else if err := step("service started", installService(p, svcUser)); err != nil {
 			return err
 		}
-		if err := installUpdater(); err != nil {
+		if err := installUpdater(false); err != nil {
 			return err
 		}
 	}
@@ -278,6 +316,13 @@ func managedInstall(p Paths) (bool, error) {
 		if found, err := present(p.unitPath(manager)); err != nil || found {
 			return found, err
 		}
+	}
+	cfg, err := loadConfig(p.Config)
+	if err == nil && cfg.ServiceMode == "managed" {
+		return false, fmt.Errorf("managed installation is missing its service definition")
+	}
+	if err != nil && !os.IsNotExist(err) {
+		return false, err
 	}
 	return false, nil
 }
