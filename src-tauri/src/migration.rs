@@ -226,9 +226,8 @@ pub fn paths(
         Some(data) => data,
         None => {
             let dest = support.join("Hunt");
-            if handoff_store(&old, &dest, "data", &quiet)? && !dest.join(UPGRADE_MARKER).try_exists()? {
-                fs::File::create_new(dest.join(UPGRADE_MARKER))?.sync_all()?;
-            }
+            recognize_completed_store(&dest, "data", dest.join(UPGRADE_MARKER).is_file())?;
+            handoff_store(&old, &dest, "data", &quiet)?;
             dest
         }
     };
@@ -254,12 +253,30 @@ pub fn desktop_stores<S>(home: &Path, data: Option<&Path>, quiet: impl Fn() -> i
     reserve: impl FnOnce() -> io::Result<S>) -> io::Result<Option<S>> {
     let legacy_data = home.join("Library/Application Support/DevDock");
     let old_webkit = home.join("Library/WebKit").join(OLD_ID);
+    let hunt = legacy_data.with_file_name("Hunt");
+    let backend = if default_data(home, data) { &hunt } else { data.unwrap() };
+    if backend == hunt {
+        recognize_completed_store(&hunt, "data", hunt.join(UPGRADE_MARKER).is_file())?;
+    }
+    // Earlier desktop releases ran job migration only after opening both stores.
+    recognize_completed_store(&old_webkit.with_file_name("com.hunt.desktop"), "webkit",
+        backend.join(UPGRADE_MARKER).is_file() && backend.join(".hunt-jobs-migrated").symlink_metadata().is_ok_and(|m| m.is_file() && m.len() == 0))?;
     let migrating = (default_data(home, data) && store_pending(&legacy_data, "data")?)
         || store_pending(&old_webkit, "webkit")?;
     let socket = reserve();
     let socket = if migrating { quiet()?; Some(socket?) } else { socket.ok() };
     webkit(home, quiet)?;
     Ok(socket)
+}
+
+fn recognize_completed_store(dest: &Path, kind: &str, previously_opened: bool) -> io::Result<()> {
+    let parent = dest.parent().unwrap();
+    let done = parent.join(format!(".hunt-{kind}-migrated"));
+    if previously_opened && dest.is_dir() && !done.try_exists()? &&
+        !parent.join(format!(".hunt-{kind}-handoff")).try_exists()? {
+        fs::File::create_new(done)?.sync_all()?;
+    }
+    Ok(())
 }
 
 fn store_pending(old: &Path, kind: &str) -> io::Result<bool> {
@@ -270,19 +287,20 @@ fn store_pending(old: &Path, kind: &str) -> io::Result<bool> {
 
 // The intent outlives retirement. Promoting it to a receipt lets the other app
 // create a fresh store without making it part of a subsequent upgrade.
-fn handoff_store(old: &Path, dest: &Path, kind: &str, quiet: &impl Fn() -> io::Result<()>) -> io::Result<bool> {
+fn handoff_store(old: &Path, dest: &Path, kind: &str, quiet: &impl Fn() -> io::Result<()>) -> io::Result<()> {
     let parent = dest.parent().unwrap();
     let done = parent.join(format!(".hunt-{kind}-migrated"));
-    if done.try_exists()? { return Ok(true); }
-    if !store_pending(old, kind)? { return Ok(false); }
+    if !store_pending(old, kind)? { return Ok(()); }
     quiet()?;
     let intent = parent.join(format!(".hunt-{kind}-handoff"));
     if !intent.try_exists()? { fs::File::create_new(&intent)?.sync_all()?; }
     copy_store(old, dest, quiet)?;
     if !dest.is_dir() { return Err(io::Error::other(format!("Missing store at {}", dest.display()))); }
+    if kind == "data" && !dest.join(UPGRADE_MARKER).try_exists()? {
+        fs::File::create_new(dest.join(UPGRADE_MARKER))?.sync_all()?;
+    }
     rename_exclusive(&intent, &done)?;
-    fs::File::open(parent)?.sync_all()?;
-    Ok(true)
+    fs::File::open(parent)?.sync_all()
 }
 
 fn webkit(home: &Path, quiet: impl Fn() -> io::Result<()>) -> io::Result<()> {
@@ -533,6 +551,28 @@ mod tests {
         for name in ["Hunt", "DevDock"] {
             assert_eq!(fs::read_to_string(support.join(name).join("key")).unwrap(), name);
         }
+    }
+
+    #[test]
+    fn earlier_desktop_completion_is_recognized_but_an_open_intent_still_conflicts() {
+        let home = tempfile::tempdir().unwrap();
+        let support = home.path().join("Library/Application Support");
+        let webkit = home.path().join("Library/WebKit");
+        for (parent, name) in [(&support, "Hunt"), (&support, "DevDock"), (&webkit, OLD_ID), (&webkit, "com.hunt.desktop")] {
+            fs::create_dir_all(parent.join(name)).unwrap();
+            fs::write(parent.join(name).join("identity"), name).unwrap();
+        }
+        for marker in [UPGRADE_MARKER, ".hunt-jobs-migrated"] {
+            fs::write(support.join("Hunt").join(marker), []).unwrap();
+        }
+        fs::write(support.join(".hunt-data-handoff"), []).unwrap();
+        assert!(paths(home.path(), None, None, || Ok(())).is_err());
+        fs::remove_file(support.join(".hunt-data-handoff")).unwrap();
+        desktop_stores(home.path(), None, || panic!("reopened a completed store"), || Ok(())).unwrap();
+        let (data, _) = paths(home.path(), None, None, || Ok(())).unwrap();
+        assert_eq!(fs::read(data.join("identity")).unwrap(), b"Hunt");
+        assert_eq!(fs::read(support.join("DevDock/identity")).unwrap(), b"DevDock");
+        assert_eq!(fs::read(webkit.join(OLD_ID).join("identity")).unwrap(), OLD_ID.as_bytes());
     }
 
     #[test]
