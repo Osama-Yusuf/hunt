@@ -5,6 +5,7 @@ package main
 // the agent if it ever dies, which is the first layer of self-healing.
 
 import (
+	"encoding/json"
 	"encoding/pem"
 	"errors"
 	"fmt"
@@ -341,30 +342,74 @@ func uninstall() error {
 	}
 	p := paths()
 	system := agentEnv("AGENT_HOME") == ""
-	managed := false
+	manager := initSystem()
 	if system {
-		var err error
-		managed, err = managedInstall(p)
+		return uninstallSystem(p, manager, p.unitPath(manager))
+	}
+	return removeInstall(p, false, false)
+}
+
+func uninstallSystem(p Paths, manager, unit string) error {
+	// Only uninstall can resume from this receipt in the root-owned config
+	// directory. Install and repair still require the live unit definition.
+	receipt := filepath.Join(filepath.Dir(p.Config), ".hunt-uninstall")
+	saved, err := os.ReadFile(receipt)
+	if err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	verified := err == nil
+	if verified {
+		var original string
+		if err := json.Unmarshal(saved, &original); err != nil {
+			return err
+		}
+		if original != manager {
+			return fmt.Errorf("uninstall requires the original service manager %s", original)
+		}
+	}
+	found, err := present(unit)
+	if err != nil {
+		return err
+	}
+	if !found && !verified {
+		managed, err := managedInstall(p)
 		if err != nil {
 			return err
 		}
+		if managed {
+			return fmt.Errorf("cannot verify the installed unit with %s", manager)
+		}
+		return removeInstall(p, true, false)
 	}
-	return removeInstall(p, system, managed, initSystem())
-}
-
-func removeInstall(p Paths, system, managed bool, manager string) error {
-	if managed {
-		if err := uninstallService(manager, p, p.unitPath(manager)); err != nil {
+	if found {
+		if err := deactivateService(manager, p, unit); err != nil {
+			return err
+		}
+		if !verified {
+			if err := writeJSON(receipt, manager, 0600); err != nil {
+				return err
+			}
+			if err := syncDir(filepath.Dir(receipt)); err != nil {
+				return err
+			}
+		}
+		if err := removeUnit(unit); err != nil {
 			return err
 		}
 	}
+	if manager == "systemd" {
+		if err := sh("systemctl", "daemon-reload"); err != nil {
+			return err
+		}
+	}
+	return removeInstall(p, true, true)
+}
+
+func removeInstall(p Paths, system, managed bool) error {
 	if err := os.RemoveAll(p.State); err != nil {
 		return err
 	}
 	if system {
-		if err := os.RemoveAll(filepath.Dir(p.Config)); err != nil {
-			return err
-		}
 		if managed && !isDarwin() {
 			if _, err := user.Lookup(p.serviceName()); err == nil {
 				if has("userdel") {
@@ -377,6 +422,10 @@ func removeInstall(p Paths, system, managed bool, manager string) error {
 				}
 			}
 		}
+		if err := os.RemoveAll(filepath.Dir(p.Config)); err != nil {
+			return err
+		}
+
 	} else {
 		if err := removeUnit(p.Config); err != nil {
 			return err
@@ -462,7 +511,7 @@ func stopAndVerify(manager, name string) error {
 	return nil
 }
 
-func uninstallService(manager string, p Paths, unit string) error {
+func deactivateService(manager string, p Paths, unit string) error {
 	name := p.serviceName()
 	switch manager {
 	case "systemd":
@@ -529,12 +578,6 @@ func uninstallService(manager string, p Paths, unit string) error {
 		}
 	default:
 		return fmt.Errorf("cannot verify %s has stopped without a service manager", name)
-	}
-	if err := removeUnit(unit); err != nil {
-		return err
-	}
-	if manager == "systemd" {
-		return sh("systemctl", "daemon-reload")
 	}
 	return nil
 }

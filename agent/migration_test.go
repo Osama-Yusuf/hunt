@@ -78,11 +78,11 @@ exit 1
 			t.Fatal(err)
 		}
 	}
-	p := legacyPaths()
+	p := uninstallFixture(t, root, oldAgent)
 	if p.unitPath("openrc") != "/etc/init.d/devdock-agent" {
 		t.Fatal(p.unitPath("openrc"))
 	}
-	if err := uninstallService("openrc", p, unit); err == nil {
+	if err := uninstallSystem(p, "openrc", unit); err == nil {
 		t.Fatal("accepted still-running daemon")
 	}
 	if _, err := os.Stat(unit); err != nil {
@@ -91,7 +91,7 @@ exit 1
 	if err := os.WriteFile(filepath.Join(root, "can-stop"), nil, 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := uninstallService("openrc", p, unit); err != nil {
+	if err := uninstallSystem(p, "openrc", unit); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(unit); !os.IsNotExist(err) {
@@ -194,7 +194,7 @@ func TestUnmanagedPairAndUninstallWithoutManager(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := removeInstall(p, true, false, "none"); err != nil {
+	if err := removeInstall(p, true, false); err != nil {
 		t.Fatal(err)
 	}
 	for _, path := range []string{p.Bin, p.Config, p.State} {
@@ -251,7 +251,7 @@ func TestOpenRCUninstallRemovesVerifiedRunlevels(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if err := uninstallService("openrc", legacyPaths(), unit); err != nil {
+			if err := uninstallSystem(uninstallFixture(t, root, oldAgent), "openrc", unit); err != nil {
 				t.Fatal(err)
 			}
 			for _, level := range levels {
@@ -260,5 +260,63 @@ func TestOpenRCUninstallRemovesVerifiedRunlevels(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func uninstallFixture(t *testing.T, root, name string) Paths {
+	t.Helper()
+	p := Paths{filepath.Join(root, "config", "config.json"), filepath.Join(root, "state"), filepath.Join(root, name)}
+	for _, dir := range []string{filepath.Dir(p.Config), p.State} {
+		if err := os.Mkdir(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := writeJSON(p.Config, Config{ServiceMode: "managed", MasterFP: strings.Repeat("0", 64)}, 0600); err != nil {
+		t.Fatal(err)
+	}
+	fixtureFile(t, p.Bin, "agent", 0700)
+	return p
+}
+
+func TestUninstallResumesAfterFailedDaemonReload(t *testing.T) {
+	root := fixtureDir(t)
+	exists := func(path string) bool {
+		found, err := present(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return found
+	}
+	t.Setenv("PATH", root)
+	t.Setenv("FIXTURE", root)
+	p := uninstallFixture(t, root, "hunt-agent")
+	unit := filepath.Join(root, "hunt-agent.service")
+	if err := uninstallSystem(p, "systemd", unit); err == nil {
+		t.Fatal("accepted missing managed unit without receipt")
+	}
+	fixtureFile(t, unit, "unit", 0644)
+	fixtureFile(t, filepath.Join(root, "systemctl"), `#!/bin/sh
+case "$1" in
+show) echo inactive ;;
+disable) exit 0 ;;
+daemon-reload) [ -f "$FIXTURE/retry" ] ;;
+*) exit 1 ;;
+esac
+`, 0755)
+	if err := uninstallSystem(p, "systemd", unit); err == nil {
+		t.Fatal("ignored failed reload")
+	}
+	if exists(unit) || !exists(p.Config) || !exists(p.State) {
+		t.Fatal("incorrect checkpoint")
+	}
+	if _, err := managedInstall(p); err == nil {
+		t.Fatal("receipt bypassed missing-unit guard")
+	}
+	fixtureFile(t, filepath.Join(root, "retry"), "", 0600)
+	if err := uninstallSystem(p, "systemd", unit); err != nil {
+		t.Fatal(err)
+	}
+	if exists(p.Bin) || exists(p.State) || exists(filepath.Dir(p.Config)) {
+		t.Fatal("incomplete uninstall")
 	}
 }
