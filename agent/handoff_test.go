@@ -543,3 +543,30 @@ func TestHandoffCopiesOnlyRequestedDockerMembership(t *testing.T) {
 		}
 	}
 }
+
+func TestPendingJournalIsVisibleDuringPairingProbe(t *testing.T) {
+	dir := fixtureDir(t)
+	p := Paths{filepath.Join(dir, "agent", "config.json"), filepath.Join(dir, "agent"), filepath.Join(dir, "hunt-agent")}
+	if err := os.Mkdir(p.State, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := savePairing(p.State, &Pairing{Paired: true}); err != nil {
+		t.Fatal(err)
+	}
+	nonce := newToken()
+	fixtureFile(t, filepath.Join(p.State, probeFile), nonce, 0444)
+	fixtureFile(t, handoffJournal(p), "pending", 0600)
+	a := Agent{p: p}
+	snap := &Snapshot{}
+	a.migrationStatus(snap, p)
+	if snap.Migration != nonce || !snap.PendingRename {
+		t.Fatalf("%+v", snap)
+	}
+	if err := os.Remove(handoffJournal(p)); err != nil {
+		t.Fatal(err)
+	}
+	a.migrationStatus(snap, p)
+	if snap.Migration != nonce || snap.PendingRename {
+		t.Fatalf("%+v", snap)
+	}
+}

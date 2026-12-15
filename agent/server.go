@@ -191,10 +191,7 @@ func (a *Agent) routes() http.Handler {
 		snap := a.collect.Snapshot(a.cfg.Scope)
 		snap.Updater = updaterInstalled(a.p)
 		snap.Binary = filepath.Base(a.p.Bin)
-		snap.Migration = a.migrationProbe()
-		if a.p.Config == defaultPaths().Config && snap.Migration == "" {
-			snap.PendingRename, _ = present(handoffJournal(a.p))
-		}
+		a.migrationStatus(snap, defaultPaths())
 		reply(w, 200, snap)
 	})
 	mux.HandleFunc("POST /v1/migration", a.confirmMigration)
@@ -205,6 +202,13 @@ func (a *Agent) routes() http.Handler {
 
 const probeFile = ".hunt-pairing-probe"
 const ackFile = ".hunt-pairing-confirmed"
+
+func (a *Agent) migrationStatus(snap *Snapshot, installed Paths) {
+	snap.Migration = a.migrationProbe()
+	if a.p.Config == installed.Config {
+		snap.PendingRename, _ = present(handoffJournal(a.p))
+	}
+}
 
 func (a *Agent) migrationProbe() string {
 	if filepath.Base(a.p.Bin) != "hunt-agent" {
