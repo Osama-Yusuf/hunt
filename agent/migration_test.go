@@ -354,3 +354,37 @@ func TestMigrationRefusesChangedServiceDefinitions(t *testing.T) {
 		t.Fatal("accepted unrelated service")
 	}
 }
+
+func TestUnmanagedPairAndUninstallWithoutManager(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("PATH", home)
+	p := Paths{filepath.Join(home, "etc/config"), filepath.Join(home, "state"), filepath.Join(home, "hunt-agent")}
+	for _, dir := range []string{filepath.Dir(p.Config), p.State} {
+		if err := os.Mkdir(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, path := range []string{p.Config, p.Bin} {
+		if err := os.WriteFile(path, nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i := 0; i < 2; i++ {
+		uid, gid, err := pairingOwner(p, false, Scope{})
+		if err != nil || uid != os.Getuid() || gid != os.Getgid() {
+			t.Fatal(uid, gid, err)
+		}
+		if err := writeOwnedJSON(filepath.Join(p.State, "pairing.json"), &Pairing{Token: newToken()}, 0600, uid, gid); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := removeInstall(p, true, false, "none"); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{p.Bin, p.Config, p.State} {
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			t.Fatal(path, err)
+		}
+	}
+}

@@ -14,6 +14,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -270,6 +271,36 @@ func install(args []string) error {
 	return nil
 }
 
+// Older --no-service installs have no receipt. Check all supported unit locations
+// even in a container where its host's service manager is unavailable.
+func managedInstall(p Paths) (bool, error) {
+	for _, manager := range []string{"systemd", "openrc", "launchd"} {
+		if found, err := present(p.unitPath(manager)); err != nil || found {
+			return found, err
+		}
+	}
+	return false, nil
+}
+
+func pairingOwner(p Paths, managed bool, scope Scope) (int, int, error) {
+	if managed {
+		u, err := installedUser(p, scope)
+		return u.uid, u.gid, err
+	}
+	info, err := os.Lstat(filepath.Join(p.State, "pairing.json"))
+	if os.IsNotExist(err) {
+		info, err = os.Lstat(p.State)
+	}
+	if err != nil {
+		return -1, -1, err
+	}
+	if !info.Mode().IsRegular() && !info.IsDir() {
+		return -1, -1, fmt.Errorf("unexpected pairing owner file")
+	}
+	st := info.Sys().(*syscall.Stat_t)
+	return int(st.Uid), int(st.Gid), nil
+}
+
 func repair() error {
 	if err := needRoot(); err != nil {
 		return err
@@ -281,11 +312,14 @@ func repair() error {
 	}
 	uid, gid := -1, -1
 	if agentEnv("AGENT_HOME") == "" {
-		u, err := installedUser(p, cfg.Scope)
+		managed, err := managedInstall(p)
 		if err != nil {
 			return err
 		}
-		uid, gid = u.uid, u.gid
+		uid, gid, err = pairingOwner(p, managed, cfg.Scope)
+		if err != nil {
+			return err
+		}
 	}
 	t := newToken()
 	if err := writeOwnedJSON(filepath.Join(p.State, "pairing.json"), &Pairing{Token: t, Expires: time.Now().Add(time.Hour)}, 0600, uid, gid); err != nil {

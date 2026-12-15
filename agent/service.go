@@ -337,8 +337,20 @@ func uninstall() error {
 		return err
 	}
 	p := paths()
-	if agentEnv("AGENT_HOME") == "" {
-		manager := initSystem()
+	system := agentEnv("AGENT_HOME") == ""
+	managed := false
+	if system {
+		var err error
+		managed, err = managedInstall(p)
+		if err != nil {
+			return err
+		}
+	}
+	return removeInstall(p, system, managed, initSystem())
+}
+
+func removeInstall(p Paths, system, managed bool, manager string) error {
+	if managed {
 		if err := uninstallService(manager, p, p.unitPath(manager)); err != nil {
 			return err
 		}
@@ -346,11 +358,11 @@ func uninstall() error {
 	if err := os.RemoveAll(p.State); err != nil {
 		return err
 	}
-	if agentEnv("AGENT_HOME") == "" {
+	if system {
 		if err := os.RemoveAll(filepath.Dir(p.Config)); err != nil {
 			return err
 		}
-		if !isDarwin() {
+		if managed && !isDarwin() {
 			if _, err := user.Lookup(p.serviceName()); err == nil {
 				if has("userdel") {
 					err = sh("userdel", p.serviceName())
