@@ -3,13 +3,13 @@ package main
 
 import (
 	"crypto/sha256"
+	"crypto/tls"
 	"encoding/hex"
 	"flag"
 	"fmt"
 	"io"
 	"log"
 	"os"
-	"os/user"
 	"path/filepath"
 	"runtime"
 	"strconv"
@@ -37,39 +37,49 @@ func main() {
 		fmt.Printf(usage, version)
 		os.Exit(2)
 	}
-	cmd, args := os.Args[1], os.Args[2:]
-	if err := migrateCommand(cmd, args); err != nil {
-		log.Fatal(err)
+	if err := command(os.Args[1], os.Args[2:]); err != nil {
+		fmt.Fprintln(os.Stderr, "hunt-agent:", err)
+		os.Exit(1)
 	}
-	var err error
+}
+
+func command(cmd string, args []string) error {
 	switch cmd {
 	case "run":
-		err = run()
+		if home := agentEnv("AGENT_HOME"); home != "" {
+			if e := migrateTrial(home); e != nil {
+				log.Printf("Keeping trial installation: %v", e)
+			}
+		}
+		return run()
 	case "install":
-		err = install(args)
+		return install(args)
 	case "uninstall":
-		err = uninstall()
+		return uninstall()
 	case "pair":
-		err = repair()
+		return repair()
 	case "status":
-		err = status()
+		return status()
 	case "doctor":
 		fix := len(args) > 0 && args[0] == "--fix"
 		os.Exit(doctor(fix))
 	case "install-updater":
-		err = installUpdater()
+		if len(args) != 0 {
+			return fmt.Errorf("install-updater takes no arguments")
+		}
+		if err := migrateCommand(); err != nil {
+			return err
+		}
+		return installUpdater()
 	case "update":
-		err = update(args)
+		return update(args)
 	case "version", "--version", "-v":
 		fmt.Println(version)
 	default:
 		fmt.Printf(usage, version)
 		os.Exit(2)
 	}
-	if err != nil {
-		fmt.Fprintln(os.Stderr, "hunt-agent:", err)
-		os.Exit(1)
-	}
+	return nil
 }
 
 func run() error {
@@ -78,7 +88,8 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	cert, err := loadOrCreateIdentity(p.State)
+	// Installation creates the identity. A partial move must never mint a new one.
+	cert, err := tls.LoadX509KeyPair(filepath.Join(p.State, "cert.pem"), filepath.Join(p.State, "key.pem"))
 	if err != nil {
 		return fmt.Errorf("identity: %w", err)
 	}
@@ -148,6 +159,12 @@ func install(args []string) error {
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
+	if fs.NArg() != 0 {
+		return fmt.Errorf("unexpected install argument %q", fs.Arg(0))
+	}
+	if *port < 1 || *port > 65535 {
+		return fmt.Errorf("--port must be between 1 and 65535")
+	}
 	if err := needRoot(); err != nil {
 		return err
 	}
@@ -175,7 +192,33 @@ func install(args []string) error {
 			return fmt.Errorf("actions need --action-key from Hunt: %v", err)
 		}
 	}
+	// The handoff can retire the path this install command was launched from.
+	self, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	image, err := os.Open(self)
+	if err != nil {
+		return err
+	}
+	defer image.Close()
+	if *noService && agentEnv("AGENT_HOME") == "" {
+		if unit := oldUnit(initSystem()); unit != "" {
+			found, err := present(unit)
+			if err != nil {
+				return err
+			}
+			if found {
+				return fmt.Errorf("--no-service cannot replace a managed legacy installation")
+			}
+		}
+	} else if err := migrateCommand(); err != nil {
+		return err
+	}
 	p := paths()
+	if !*noService && agentEnv("AGENT_HOME") == "" && p.serviceName() == oldAgent {
+		return fmt.Errorf("cannot verify the legacy service for %s", p.Config)
+	}
 	svcUser := serviceUser(scope)
 	fmt.Println("Setting up hunt-agent", version)
 	step := func(what string, err error) error {
@@ -193,7 +236,7 @@ func install(args []string) error {
 			return err
 		}
 	}
-	if err := step("binary at "+p.Bin, copySelf(p.Bin)); err != nil {
+	if err := step("binary at "+p.Bin, copyBinary(image, p.Bin, true)); err != nil {
 		return err
 	}
 	if err := os.MkdirAll(filepath.Dir(p.Config), 0o755); err != nil {
@@ -236,14 +279,17 @@ func repair() error {
 	if err != nil {
 		return err
 	}
-	t := newToken()
-	if err := savePairing(p.State, &Pairing{Token: t, Expires: time.Now().Add(time.Hour)}); err != nil {
-		return err
+	uid, gid := -1, -1
+	if agentEnv("AGENT_HOME") == "" {
+		u, err := installedUser(p, cfg.Scope)
+		if err != nil {
+			return err
+		}
+		uid, gid = u.uid, u.gid
 	}
-	if u, err := user.Lookup(serviceUser(cfg.Scope).name); err == nil {
-		uid, _ := strconv.Atoi(u.Uid)
-		gid, _ := strconv.Atoi(u.Gid)
-		chown(filepath.Join(p.State, "pairing.json"), uid, gid)
+	t := newToken()
+	if err := writeOwnedJSON(filepath.Join(p.State, "pairing.json"), &Pairing{Token: t, Expires: time.Now().Add(time.Hour)}, 0600, uid, gid); err != nil {
+		return err
 	}
 	fmt.Printf("Pairing code (1 hour): %s\nIn Hunt: Machines → this machine → Pair again, and paste it.\n", t)
 	return nil
@@ -276,19 +322,16 @@ func status() error {
 	return nil
 }
 
-func copySelf(dst string) error {
-	self, err := os.Executable()
-	if err != nil {
-		return err
+func copyBinary(src *os.File, dst string, replace bool) error {
+	if replace {
+		from, err := src.Stat()
+		if err != nil {
+			return err
+		}
+		if to, err := os.Lstat(dst); err == nil && os.SameFile(from, to) {
+			return nil
+		}
 	}
-	if self, _ = filepath.EvalSymlinks(self); self == dst {
-		return nil
-	}
-	src, err := os.Open(self)
-	if err != nil {
-		return err
-	}
-	defer src.Close()
 	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
 		return err
 	}
@@ -309,6 +352,9 @@ func copySelf(dst string) error {
 	if err := out.Close(); err != nil {
 		return err
 	}
+	if !replace {
+		return os.Link(tmp, dst)
+	}
 	return os.Rename(tmp, dst)
 }
 
@@ -319,7 +365,9 @@ func fileSHA(p string) string {
 	}
 	defer f.Close()
 	h := sha256.New()
-	_, _ = io.Copy(h, f)
+	if _, err := io.Copy(h, f); err != nil {
+		return ""
+	}
 	return hex.EncodeToString(h.Sum(nil))
 }
 

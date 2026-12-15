@@ -102,6 +102,9 @@ func update(args []string) error {
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
+	if fs.NArg() != 0 {
+		return fmt.Errorf("unexpected update argument %q", fs.Arg(0))
+	}
 	body, err := fetch(*src, 1<<20)
 	if err != nil {
 		return err
@@ -116,6 +119,9 @@ func update(args []string) error {
 	}
 	if !newer(m.Version, version) {
 		if !*check && os.Geteuid() == 0 {
+			if err := migrateCommand(); err != nil {
+				return err
+			}
 			if err := installUpdater(); err != nil {
 				return err
 			}
@@ -142,6 +148,9 @@ func update(args []string) error {
 	if hex.EncodeToString(sum[:]) != strings.ToLower(a.SHA256) {
 		return fmt.Errorf("the download doesn't match the signed checksum: not installing it")
 	}
+	if err := migrateCommand(); err != nil {
+		return err
+	}
 	p := paths()
 	manager := initSystem()
 	systemInstall := agentEnv("AGENT_HOME") == ""
@@ -164,7 +173,7 @@ func update(args []string) error {
 	fmt.Printf("Updated %s → %s\n", version, m.Version)
 	var restartErr error
 	if systemInstall && manager != "none" {
-		restartErr = restartService()
+		restartErr = restartService(p)
 	}
 	if hasUpdater {
 		return errors.Join(restartErr, sh(p.Bin, "install-updater"))

@@ -4,6 +4,7 @@ package main
 // --fix repairs ownership, permissions and a stopped service; never the keys or the scope.
 
 import (
+	"errors"
 	"fmt"
 	"net"
 	"os"
@@ -36,16 +37,20 @@ func doctor(fix bool) int {
 		return 1
 	}
 	ok("config readable")
-	u := serviceUser(cfg.Scope)
-	if !isDarwin() {
-		if _, err := user.Lookup(u.name); err == nil {
-			ok("service user " + u.name)
-		} else if fix && ensureUser(u, cfg.Scope) == nil {
-			u = serviceUser(cfg.Scope)
-			ok("service user " + u.name + " recreated")
-		} else {
-			fail("service user "+u.name+" is missing", "run `"+p.commandHint("doctor --fix")+"`")
+	var u svcUser
+	if agentEnv("AGENT_HOME") == "" {
+		u, err = installedUser(p, cfg.Scope)
+		var missing user.UnknownUserError
+		if errors.As(err, &missing) && fix && !isDarwin() && p.serviceName() != oldAgent {
+			if err = ensureUser(u, cfg.Scope); err == nil {
+				u, err = installedUser(p, cfg.Scope)
+			}
 		}
+		if err != nil {
+			fail("cannot resolve installed service user: "+err.Error(), "verify the installed service account before repairing ownership")
+			return 1
+		}
+		ok("service user " + u.name)
 	}
 
 	// ownership: only root may change what's shared; only the agent may read its key
@@ -105,11 +110,11 @@ func doctor(fix bool) int {
 	}
 
 	init := initSystem()
-	if init != "none" {
-		if serviceRunning() {
+	if init != "none" && agentEnv("AGENT_HOME") == "" {
+		if serviceRunning(p) {
 			ok("service running (" + init + ")")
 		} else if fix {
-			if err := restartService(); err != nil {
+			if err := restartService(p); err != nil {
 				fail("service won't start: "+err.Error(), "check its log")
 			} else {
 				ok("service restarted")
@@ -154,7 +159,7 @@ func doctor(fix bool) int {
 		}
 	}
 
-	if rss := agentRSS(); rss > 0 {
+	if rss := agentRSS(p); rss > 0 {
 		msg := fmt.Sprintf("memory in use: %.1f MB", float64(rss)/1048576)
 		if rss > 48<<20 {
 			warn(msg + " (more than expected)")
@@ -172,10 +177,10 @@ func doctor(fix bool) int {
 }
 
 // agentRSS is the running service's resident memory, when we can find it
-func agentRSS() int64 {
+func agentRSS(p Paths) int64 {
 	switch initSystem() {
 	case "systemd":
-		out, _ := exec.Command("systemctl", "show", "-p", "MainPID", "--value", "hunt-agent").Output()
+		out, _ := exec.Command("systemctl", "show", "-p", "MainPID", "--value", p.serviceName()).Output()
 		pid := strings.TrimSpace(string(out))
 		for _, l := range strings.Split(readText("/proc/"+pid+"/status"), "\n") {
 			if v, ok := strings.CutPrefix(l, "VmRSS:"); ok {
@@ -184,7 +189,7 @@ func agentRSS() int64 {
 			}
 		}
 	case "launchd":
-		out, _ := exec.Command("pgrep", "-f", "hunt-agent run").Output()
+		out, _ := exec.Command("pgrep", "-f", p.Bin+" run").Output()
 		if pid := strings.Fields(string(out)); len(pid) > 0 {
 			rss, _ := exec.Command("ps", "-o", "rss=", "-p", pid[0]).Output()
 			kb, _ := strconv.ParseInt(strings.TrimSpace(string(rss)), 10, 64)

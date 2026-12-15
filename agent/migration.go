@@ -6,11 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"os/user"
 	"path/filepath"
 	"strconv"
-	"strings"
 	"syscall"
 )
 
@@ -100,6 +98,128 @@ func removeUnit(path string) error {
 	return err
 }
 
+// The receipt moves with the root-owned config directory. A retry can use
+// a moved directory or an existing binary only if it matches this handoff.
+const receiptFile = ".hunt-rename.json"
+
+type fileID struct{ Device, Inode uint64 }
+type renameReceipt struct {
+	Config, State fileID
+	Binary        string
+}
+
+func identify(path string, directory bool) (fileID, error) {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return fileID{}, err
+	}
+	if directory && !info.IsDir() || !directory && !info.Mode().IsRegular() {
+		return fileID{}, fmt.Errorf("unexpected file type at %s", path)
+	}
+	st := info.Sys().(*syscall.Stat_t)
+	return fileID{uint64(st.Dev), uint64(st.Ino)}, nil
+}
+
+func prepareHandoff(old, next Paths, config, state, self string) (renameReceipt, error) {
+	var r renameReceipt
+	cfgID, err := identify(config, false)
+	if err != nil {
+		return r, err
+	}
+	stateID, err := identify(state, true)
+	if err != nil {
+		return r, err
+	}
+	path := filepath.Join(filepath.Dir(config), receiptFile)
+	raw, err := os.ReadFile(path)
+	if os.IsNotExist(err) {
+		if config != old.Config || state != old.State {
+			return r, fmt.Errorf("no migration record for %s and %s", config, state)
+		}
+		if exists, err := present(next.Bin); err != nil || exists {
+			if err != nil {
+				return r, err
+			}
+			return r, fmt.Errorf("destination binary %s already exists; keeping legacy service", next.Bin)
+		}
+		r = renameReceipt{cfgID, stateID, fileSHA(self)}
+		if r.Binary == "" {
+			return r, fmt.Errorf("cannot verify %s", self)
+		}
+		return r, writeJSON(path, r, 0600)
+	}
+	if err != nil {
+		return r, err
+	}
+	if err := json.Unmarshal(raw, &r); err != nil {
+		return r, err
+	}
+	if r.Config != cfgID || r.State != stateID || r.Binary == "" {
+		return r, fmt.Errorf("config or state differs from the recorded migration")
+	}
+	return r, nil
+}
+
+func (r renameReceipt) installBinary(self, dst string) error {
+	info, err := os.Lstat(dst)
+	if os.IsNotExist(err) {
+		if fileSHA(self) != r.Binary {
+			return fmt.Errorf("migration executable changed")
+		}
+		src, err := os.Open(self)
+		if err != nil {
+			return err
+		}
+		defer src.Close()
+		return copyBinary(src, dst, false)
+	}
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() || fileSHA(dst) != r.Binary {
+		return fmt.Errorf("destination binary %s differs from the recorded migration", dst)
+	}
+	return nil
+}
+
+func checkDefinitions(files map[string]string) error {
+	for path, want := range files {
+		info, err := os.Lstat(path)
+		if os.IsNotExist(err) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if !info.Mode().IsRegular() {
+			return fmt.Errorf("unexpected service file at %s", path)
+		}
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		if string(raw) != want {
+			return fmt.Errorf("different service file at %s; keeping legacy service", path)
+		}
+	}
+	return nil
+}
+
+func checkDestinationGroup(name, gid string, lookup func(string) (*user.Group, error)) error {
+	g, err := lookup(name)
+	var missing user.UnknownGroupError
+	if errors.As(err, &missing) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if g.Gid != gid {
+		return fmt.Errorf("%s group has GID %s, expected %s; keeping legacy service", name, g.Gid, gid)
+	}
+	return nil
+}
+
 // The old updater runs the downloaded binary's install-updater subcommand as root.
 // Its first restart runs unprivileged; paths() keeps that process serving the original identity.
 func migrateInstalled() error {
@@ -149,12 +269,8 @@ func migrateInstalled() error {
 	}
 	u := serviceUser(cfg.Scope)
 	if isDarwin() {
-		out, err := exec.Command("/usr/bin/plutil", "-extract", "UserName", "raw", "-o", "-", unit).Output()
+		u, err = installedUser(old, cfg.Scope)
 		if err != nil {
-			return fmt.Errorf("reading installed service user: %w", err)
-		}
-		u.name = strings.TrimSpace(string(out))
-		if _, err := user.Lookup(u.name); err != nil {
 			return err
 		}
 	}
@@ -164,21 +280,57 @@ func migrateInstalled() error {
 			return err
 		}
 		owner := strconv.FormatUint(uint64(info.Sys().(*syscall.Stat_t).Uid), 10)
-		if existing, err := user.Lookup(u.name); err == nil && existing.Uid != owner {
-			// A retry on BusyBox can encounter the account we created before moving state.
+		legacy, err := user.Lookup(oldAgent)
+		existing, nextErr := user.Lookup(u.name)
+		var unknown user.UnknownUserError
+		if nextErr != nil && !errors.As(nextErr, &unknown) {
+			return nextErr
+		}
+		if err != nil {
+			recorded, recordErr := present(filepath.Join(filepath.Dir(config), receiptFile))
+			if !errors.As(err, &unknown) || !recorded || recordErr != nil || existing == nil || existing.Uid != owner {
+				return fmt.Errorf("cannot verify the legacy account: %w", err)
+			}
+			legacy = existing // usermod already kept the UID on a previous attempt
+		}
+		if legacy.Uid != owner && (existing == nil || existing.Uid != owner) {
+			return fmt.Errorf("cannot verify owner of legacy state %s", state)
+		}
+		gid := legacy.Gid
+		if existing != nil && existing.Uid != legacy.Uid {
 			var receipt string
 			raw, err := os.ReadFile(filepath.Join(filepath.Dir(config), ".hunt-service-user"))
 			if err == nil {
 				err = json.Unmarshal(raw, &receipt)
 			}
-			if err != nil || (receipt != existing.Uid && receipt != "creating from "+owner) {
-				return fmt.Errorf("%s already belongs to another account; leaving the installed service intact", u.name)
+			if err != nil || receipt != existing.Uid {
+				return fmt.Errorf("%s already belongs to another account; keeping legacy service", u.name)
 			}
+			gid = existing.Gid
+		}
+		if err := checkDestinationGroup(u.name, gid, user.LookupGroup); err != nil {
+			return err
 		}
 	}
 	// Install the recovery timer before touching the old listener. On restart the
 	// updater repeats this handoff as long as the old service file exists.
-	if err := copySelf(next.Bin); err != nil {
+	self, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	receipt, err := prepareHandoff(old, next, config, state, self)
+	if err != nil {
+		return err
+	}
+	definitions := updaterFiles(manager, next)
+	if definitions == nil {
+		definitions = make(map[string]string)
+	}
+	definitions[next.unitPath(manager)] = serviceDefinition(manager, next, u)
+	if err := checkDefinitions(definitions); err != nil {
+		return err
+	}
+	if err := receipt.installBinary(self, next.Bin); err != nil {
 		return err
 	}
 	if err := installUpdater(); err != nil {
@@ -188,7 +340,7 @@ func migrateInstalled() error {
 		return err
 	}
 	if !isDarwin() {
-		if err := migrateUser(&u, cfg.Scope, state, config); err != nil {
+		if err := migrateUser(&u, cfg.Scope, config); err != nil {
 			return err
 		}
 	}
@@ -242,28 +394,14 @@ func migrateInstalled() error {
 }
 
 func stopOldService(manager string) error {
-	switch manager {
-	case "systemd":
-		if err := sh("systemctl", "stop", oldAgent); err != nil {
-			return err
-		}
-	case "openrc":
-		if sh("rc-service", oldAgent, "status") == nil {
-			if err := sh("rc-service", oldAgent, "stop"); err != nil {
-				return err
-			}
-		}
-	case "launchd":
-		if sh("launchctl", "print", "system/"+oldLaunchLabel) == nil {
-			if err := sh("launchctl", "bootout", "system/"+oldLaunchLabel); err != nil {
-				return err
-			}
-		}
+	name := oldAgent
+	if manager == "launchd" {
+		name = oldLaunchLabel
 	}
-	return nil
+	return stopAndVerify(manager, name)
 }
 
-func migrateUser(u *svcUser, scope Scope, state, config string) error {
+func migrateUser(u *svcUser, scope Scope, config string) error {
 	// Keep the UID and GID on distributions that can rename accounts. If either
 	// rename was interrupted, the other can be completed on the next invocation.
 	if has("usermod") && has("groupmod") {
@@ -276,16 +414,6 @@ func migrateUser(u *svcUser, scope Scope, state, config string) error {
 			if err := sh("groupmod", "-n", u.name, oldAgent); err != nil {
 				return err
 			}
-		}
-	}
-	if _, err := user.Lookup(u.name); err != nil {
-		info, err := os.Stat(state)
-		if err != nil {
-			return err
-		}
-		receipt := fmt.Sprintf("creating from %d", info.Sys().(*syscall.Stat_t).Uid)
-		if err := writeJSON(filepath.Join(filepath.Dir(config), ".hunt-service-user"), receipt, 0600); err != nil {
-			return err
 		}
 	}
 	if err := ensureUser(*u, scope); err != nil {
@@ -367,28 +495,89 @@ func retireOldUnits(manager, unit string, old, next Paths) error {
 	return nil
 }
 
-func migrateCommand(cmd string, args []string) error {
+// Keep the old entry point usable across atomic updates to the new name.
+func migrateTrial(home string) error {
 	self, err := os.Executable()
 	if err != nil {
 		return err
 	}
+	return linkTrialBinary(home, self)
+}
+
+func linkTrialBinary(home, self string) error {
+	old := filepath.Join(home, oldAgent)
+	if found, err := present(old); !found || err != nil {
+		return err
+	}
+	dir, err := os.Open(home)
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	if err := syscall.Flock(int(dir.Fd()), syscall.LOCK_EX); err != nil {
+		return err
+	}
+	const name = "hunt-agent"
+	next := filepath.Join(home, name)
+	if target, err := os.Readlink(old); err == nil && target == name {
+		info, err := os.Lstat(next)
+		if err != nil {
+			return err
+		}
+		if !info.Mode().IsRegular() {
+			return fmt.Errorf("unexpected trial binary at %s", next)
+		}
+		return nil
+	}
+	info, err := os.Lstat(old)
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() {
+		return fmt.Errorf("unexpected trial binary at %s", old)
+	}
+	exe, err := os.Stat(self)
+	if err != nil {
+		return err
+	}
+	if !os.SameFile(exe, info) && !sameBinary(old, self) {
+		return fmt.Errorf("cannot verify legacy trial executable %s; keeping both paths", old)
+	}
+	if err := os.Link(old, next); err != nil {
+		if !errors.Is(err, os.ErrExist) {
+			return err
+		}
+		st, err := os.Lstat(next)
+		if err != nil {
+			return err
+		}
+		if !st.Mode().IsRegular() || (!os.SameFile(info, st) && !sameBinary(old, next)) {
+			return fmt.Errorf("different trial binary at %s; keeping both", next)
+		}
+	}
+	staging, err := os.MkdirTemp(home, ".hunt-link-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(staging)
+	link := filepath.Join(staging, oldAgent)
+	if err := os.Symlink(name, link); err != nil {
+		return err
+	}
+	return os.Rename(link, old)
+}
+
+func sameBinary(a, b string) bool {
+	sum := fileSHA(a)
+	return sum != "" && sum == fileSHA(b)
+}
+
+func migrateCommand() error {
 	if home := agentEnv("AGENT_HOME"); home != "" {
-		if filepath.Base(self) == oldAgent && filepath.Clean(filepath.Dir(self)) == filepath.Clean(home) {
-			if _, err := os.Stat(paths().Bin); errors.Is(err, os.ErrNotExist) {
-				return copySelf(paths().Bin)
-			}
-		}
-		return nil
+		return migrateTrial(home)
 	}
-	if cmd == "update" {
-		for _, arg := range args {
-			if arg == "--check" || arg == "-check" {
-				return nil
-			}
-		}
-	}
-	if os.Geteuid() != 0 || (cmd != "install-updater" && cmd != "update" && cmd != "install") {
-		return nil
+	if err := needRoot(); err != nil {
+		return err
 	}
 	return migrateInstalled()
 }

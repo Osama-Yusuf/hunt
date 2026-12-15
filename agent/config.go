@@ -58,21 +58,30 @@ func defaultPaths() Paths {
 // HUNT_AGENT_HOME runs everything from one folder, for tests and unprivileged trials
 func paths() Paths {
 	if h := agentEnv("AGENT_HOME"); h != "" {
-		return Paths{Config: filepath.Join(h, "config.json"), State: filepath.Join(h, "state"), Bin: filepath.Join(h, "hunt-agent")}
+		bin := filepath.Join(h, "hunt-agent")
+		old := filepath.Join(h, oldAgent)
+		if self, _ := os.Executable(); filepath.Base(self) == oldAgent {
+			if info, err := os.Lstat(old); err == nil && info.Mode().IsRegular() {
+				bin = old
+			}
+		}
+		return Paths{Config: filepath.Join(h, "config.json"), State: filepath.Join(h, "state"), Bin: bin}
 	}
-	// An old unit restarts the new executable before the privileged handoff.
-	current := defaultPaths()
-	if exists, err := present(current.Config); !exists && err == nil {
-		old := legacyPaths()
-		if exists, err := present(old.Config); exists || err != nil {
+	self, _ := os.Executable()
+	return installedPaths(self, legacyPaths(), defaultPaths())
+}
+
+func installedPaths(self string, old, current Paths) Paths {
+	// A restarted legacy unit must read its own policy and keys, even when
+	// a second installation exists or the new config is inaccessible.
+	oldConfig, oldErr := present(old.Config)
+	currentConfig, currentErr := present(current.Config)
+	if self == old.Bin || (!currentConfig && currentErr == nil) {
+		if oldConfig || oldErr != nil {
 			return old
 		}
-	}
-	// A Linux interruption can leave config and state on opposite sides of the move.
-	if self, err := os.Executable(); err == nil && self == legacyPaths().Bin {
-		old := legacyPaths()
-		if exists, _ := present(old.State); exists {
-			current.State = old.State
+		if found, err := present(old.State); found || err != nil {
+			return old
 		}
 	}
 	return current
@@ -100,6 +109,10 @@ func loadConfig(p string) (*Config, error) {
 }
 
 func writeJSON(p string, v any, mode os.FileMode) error {
+	return writeOwnedJSON(p, v, mode, -1, -1)
+}
+
+func writeOwnedJSON(p string, v any, mode os.FileMode, uid, gid int) error {
 	b, err := json.MarshalIndent(v, "", "  ")
 	if err != nil {
 		return err
@@ -112,6 +125,9 @@ func writeJSON(p string, v any, mode os.FileMode) error {
 	defer os.Remove(f.Name())
 	if _, err = f.Write(append(b, '\n')); err == nil {
 		err = f.Chmod(mode)
+	}
+	if err == nil && uid >= 0 {
+		err = f.Chown(uid, gid)
 	}
 	if cerr := f.Close(); err == nil {
 		err = cerr

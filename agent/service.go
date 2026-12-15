@@ -6,6 +6,7 @@ package main
 
 import (
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -37,6 +38,62 @@ func serviceUser(s Scope) svcUser {
 		u.gid, _ = strconv.Atoi(x.Gid)
 	}
 	return u
+}
+
+func (p Paths) serviceName() string {
+	if filepath.Base(p.Bin) == oldAgent {
+		return oldAgent
+	}
+	return "hunt-agent"
+}
+
+func (p Paths) launchLabel() string {
+	if p.serviceName() == oldAgent {
+		return oldLaunchLabel
+	}
+	return "dev.hunt.agent"
+}
+
+func (p Paths) unitPath(manager string) string {
+	if p.serviceName() == oldAgent {
+		return oldUnit(manager)
+	}
+	switch manager {
+	case "systemd":
+		return systemdUnit
+	case "openrc":
+		return openrcScript
+	case "launchd":
+		return launchdPlist
+	}
+	return ""
+}
+
+// Repairs use the daemon's account, including the UserName set at install
+// time on macOS, where today's sudo user may be a different administrator.
+func installedUser(p Paths, s Scope) (svcUser, error) {
+	manager := initSystem()
+	return resolveInstalledUser(p, s, manager, p.unitPath(manager), user.Lookup)
+}
+
+func resolveInstalledUser(p Paths, s Scope, manager, unit string, lookup func(string) (*user.User, error)) (svcUser, error) {
+	u := svcUser{name: p.serviceName(), docker: s.Containers, kill: s.Actions}
+	if manager == "launchd" {
+		out, err := exec.Command("/usr/bin/plutil", "-extract", "UserName", "raw", "-o", "-", unit).Output()
+		if err != nil {
+			return u, fmt.Errorf("cannot read installed service user: %w", err)
+		}
+		u.name = strings.TrimSpace(string(out))
+	}
+	account, err := lookup(u.name)
+	if err != nil {
+		return u, err
+	}
+	if u.uid, err = strconv.Atoi(account.Uid); err != nil {
+		return u, err
+	}
+	u.gid, err = strconv.Atoi(account.Gid)
+	return u, err
 }
 
 func sh(name string, args ...string) error {
@@ -115,15 +172,17 @@ func installService(p Paths, u svcUser) error {
 	}
 	for i := 0; i < 6; i++ {
 		time.Sleep(500 * time.Millisecond)
-		if !serviceRunning() {
+		if !serviceRunning(p) {
 			return fmt.Errorf("it started and then stopped: run `hunt-agent doctor` to see why")
 		}
 	}
 	return nil
 }
 
-func startService(p Paths, u svcUser) error {
-	switch initSystem() {
+const openrcLog = "/var/log/hunt-agent.log"
+
+func serviceDefinition(manager string, p Paths, u svcUser) string {
+	switch manager {
 	case "systemd":
 		groups, caps := "", ""
 		if u.kill {
@@ -132,7 +191,7 @@ func startService(p Paths, u svcUser) error {
 		if u.docker {
 			groups = "SupplementaryGroups=docker\n"
 		}
-		unit := fmt.Sprintf(`[Unit]
+		return fmt.Sprintf(`[Unit]
 Description=Hunt agent
 Documentation=https://github.com/Osama-Yusuf/hunt
 After=network-online.target
@@ -179,21 +238,8 @@ TasksMax=64
 [Install]
 WantedBy=multi-user.target
 `, p.Bin, u.name, u.name, groups, caps, caps, p.State)
-		if err := os.WriteFile(systemdUnit, []byte(unit), 0o644); err != nil {
-			return err
-		}
-		if err := sh("systemctl", "daemon-reload"); err != nil {
-			return err
-		}
-		return sh("systemctl", "enable", "--now", "hunt-agent")
 	case "openrc":
-		log := "/var/log/hunt-agent.log"
-		f, err := os.OpenFile(log, os.O_CREATE|os.O_WRONLY, 0o640)
-		if err == nil {
-			f.Close()
-			chown(log, u.uid, u.gid)
-		}
-		script := fmt.Sprintf(`#!/sbin/openrc-run
+		return fmt.Sprintf(`#!/sbin/openrc-run
 name="hunt-agent"
 description="Hunt agent"
 command="%s"
@@ -207,14 +253,9 @@ error_log="%s"
 depend() {
 	need net
 }
-`, p.Bin, u.name, u.name, map[bool]string{true: "capabilities=\"^cap_kill\"\n"}[u.kill], log, log)
-		if err := os.WriteFile(openrcScript, []byte(script), 0o755); err != nil {
-			return err
-		}
-		_ = sh("rc-update", "add", "hunt-agent", "default")
-		return sh("rc-service", "hunt-agent", "restart")
+`, p.Bin, u.name, u.name, map[bool]string{true: "capabilities=\"^cap_kill\"\n"}[u.kill], openrcLog, openrcLog)
 	case "launchd":
-		plist := fmt.Sprintf(`<?xml version="1.0" encoding="UTF-8"?>
+		return fmt.Sprintf(`<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
   <key>Label</key><string>dev.hunt.agent</string>
@@ -228,8 +269,37 @@ depend() {
   <key>StandardErrorPath</key><string>/Library/Logs/hunt-agent.log</string>
 </dict></plist>
 `, p.Bin, u.name)
+	}
+	return ""
+}
+
+func startService(p Paths, u svcUser) error {
+	manager := initSystem()
+	body := []byte(serviceDefinition(manager, p, u))
+	switch manager {
+	case "systemd":
+		if err := os.WriteFile(systemdUnit, body, 0o644); err != nil {
+			return err
+		}
+		if err := sh("systemctl", "daemon-reload"); err != nil {
+			return err
+		}
+		return sh("systemctl", "enable", "--now", "hunt-agent")
+	case "openrc":
+		log := openrcLog
+		f, err := os.OpenFile(log, os.O_CREATE|os.O_WRONLY, 0o640)
+		if err == nil {
+			f.Close()
+			chown(log, u.uid, u.gid)
+		}
+		if err := os.WriteFile(openrcScript, body, 0o755); err != nil {
+			return err
+		}
+		_ = sh("rc-update", "add", "hunt-agent", "default")
+		return sh("rc-service", "hunt-agent", "restart")
+	case "launchd":
 		_ = sh("launchctl", "bootout", "system/dev.hunt.agent")
-		if err := os.WriteFile(launchdPlist, []byte(plist), 0o644); err != nil {
+		if err := os.WriteFile(launchdPlist, body, 0o644); err != nil {
 			return err
 		}
 		return sh("launchctl", "bootstrap", "system", launchdPlist)
@@ -237,26 +307,26 @@ depend() {
 	return fmt.Errorf("no systemd, OpenRC or launchd here: run `hunt-agent run` under your own supervisor")
 }
 
-func restartService() error {
+func restartService(p Paths) error {
 	switch initSystem() {
 	case "systemd":
-		return sh("systemctl", "restart", "hunt-agent")
+		return sh("systemctl", "restart", p.serviceName())
 	case "openrc":
-		return sh("rc-service", "hunt-agent", "restart")
+		return sh("rc-service", p.serviceName(), "restart")
 	case "launchd":
-		return sh("launchctl", "kickstart", "-k", "system/dev.hunt.agent")
+		return sh("launchctl", "kickstart", "-k", "system/"+p.launchLabel())
 	}
 	return fmt.Errorf("no service manager")
 }
 
-func serviceRunning() bool {
+func serviceRunning(p Paths) bool {
 	switch initSystem() {
 	case "systemd":
-		return exec.Command("systemctl", "is-active", "--quiet", "hunt-agent").Run() == nil
+		return exec.Command("systemctl", "is-active", "--quiet", p.serviceName()).Run() == nil
 	case "openrc":
-		return exec.Command("rc-service", "hunt-agent", "status").Run() == nil
+		return exec.Command("rc-service", p.serviceName(), "status").Run() == nil
 	case "launchd":
-		out, _ := exec.Command("launchctl", "print", "system/dev.hunt.agent").Output()
+		out, _ := exec.Command("launchctl", "print", "system/"+p.launchLabel()).Output()
 		return strings.Contains(string(out), "state = running")
 	}
 	return false
@@ -267,38 +337,177 @@ func uninstall() error {
 		return err
 	}
 	p := paths()
-	switch initSystem() {
+	if agentEnv("AGENT_HOME") == "" {
+		manager := initSystem()
+		if err := uninstallService(manager, p, p.unitPath(manager)); err != nil {
+			return err
+		}
+	}
+	if err := os.RemoveAll(p.State); err != nil {
+		return err
+	}
+	if agentEnv("AGENT_HOME") == "" {
+		if err := os.RemoveAll(filepath.Dir(p.Config)); err != nil {
+			return err
+		}
+		if !isDarwin() {
+			if _, err := user.Lookup(p.serviceName()); err == nil {
+				if has("userdel") {
+					err = sh("userdel", p.serviceName())
+				} else {
+					err = sh("deluser", p.serviceName())
+				}
+				if err != nil {
+					return err
+				}
+			}
+		}
+	} else {
+		if err := removeUnit(p.Config); err != nil {
+			return err
+		}
+		old := filepath.Join(filepath.Dir(p.Config), oldAgent)
+		if target, _ := os.Readlink(old); target == "hunt-agent" {
+			if err := removeUnit(old); err != nil {
+				return err
+			}
+		}
+	}
+	if err := removeUnit(p.Bin); err != nil {
+		return err
+	}
+	fmt.Printf("Removed %s, its config and keys. Remove the machine in Hunt too.\n", p.serviceName())
+	return nil
+}
+
+func exited(err error, code int) bool {
+	var status *exec.ExitError
+	return errors.As(err, &status) && status.ExitCode() == code
+}
+
+// Treat only the manager's explicit stopped/missing response as success.
+func stopped(manager, name string) (bool, error) {
+	switch manager {
 	case "systemd":
-		_ = sh("systemctl", "disable", "--now", "hunt-agent-update.timer", "hunt-agent-update.path")
-		_ = sh("systemctl", "stop", "hunt-agent-update.service")
-		for path := range updaterFiles("systemd", p) {
-			_ = os.Remove(path)
+		out, err := exec.Command("systemctl", "show", "--property=ActiveState", "--value", name).Output()
+		if err != nil {
+			return false, err
 		}
-		_ = sh("systemctl", "disable", "--now", "hunt-agent")
-		_ = os.Remove(systemdUnit)
-		_ = sh("systemctl", "daemon-reload")
+		switch strings.TrimSpace(string(out)) {
+		case "inactive", "failed":
+			return true, nil
+		case "":
+			return false, fmt.Errorf("unknown systemd state for %s", name)
+		}
 	case "openrc":
-		_ = sh("rc-service", "hunt-agent", "stop")
-		_ = sh("rc-update", "del", "hunt-agent", "default")
-		_ = os.Remove(openrcScript)
-	case "launchd":
-		_ = sh("launchctl", "remove", reloadJob)
-		_ = sh("launchctl", "bootout", updateJob)
-		_ = os.Remove(updatePlist)
-		_ = sh("launchctl", "bootout", "system/dev.hunt.agent")
-		_ = os.Remove(launchdPlist)
-	}
-	_ = os.RemoveAll(p.State)
-	_ = os.RemoveAll(filepath.Dir(p.Config))
-	if !isDarwin() {
-		if has("userdel") {
-			_ = sh("userdel", "hunt-agent")
-		} else if has("deluser") {
-			_ = sh("deluser", "hunt-agent")
+		err := exec.Command("rc-service", name, "status").Run()
+		if exited(err, 3) {
+			return true, nil
 		}
+		if err != nil {
+			return false, err
+		}
+	case "launchd":
+		err := exec.Command("launchctl", "print", "system/"+name).Run()
+		if exited(err, 113) {
+			return true, nil
+		}
+		if err != nil {
+			return false, err
+		}
+	default:
+		return false, fmt.Errorf("cannot verify %s has stopped without a service manager", name)
 	}
-	_ = os.Remove(p.Bin)
-	fmt.Println("Removed hunt-agent, its service, config and keys. Remove the machine in Hunt too.")
+	return false, nil
+}
+
+func stopAndVerify(manager, name string) error {
+	if down, err := stopped(manager, name); down || err != nil {
+		return err
+	}
+	var err error
+	switch manager {
+	case "systemd":
+		err = sh("systemctl", "stop", name)
+	case "openrc":
+		err = sh("rc-service", name, "stop")
+	case "launchd":
+		err = sh("launchctl", "bootout", "system/"+name)
+	}
+	if err != nil {
+		return err
+	}
+	down, err := stopped(manager, name)
+	if err != nil {
+		return err
+	}
+	if !down {
+		return fmt.Errorf("%s is still running; keeping its files", name)
+	}
+	return nil
+}
+
+func uninstallService(manager string, p Paths, unit string) error {
+	name := p.serviceName()
+	switch manager {
+	case "systemd":
+		for _, suffix := range []string{"-update.timer", "-update.path", "-update.service"} {
+			path := filepath.Join(filepath.Dir(unit), name+suffix)
+			found, err := present(path)
+			if err != nil {
+				return err
+			}
+			if !found {
+				continue
+			}
+			if suffix != "-update.service" {
+				if err := sh("systemctl", "disable", "--now", name+suffix); err != nil {
+					return err
+				}
+			}
+			if err := stopAndVerify(manager, name+suffix); err != nil {
+				return err
+			}
+			if err := removeUnit(path); err != nil {
+				return err
+			}
+		}
+		if err := stopAndVerify(manager, name); err != nil {
+			return err
+		}
+		if found, err := present(unit); err != nil {
+			return err
+		} else if found {
+			if err := sh("systemctl", "disable", name); err != nil {
+				return err
+			}
+		}
+	case "openrc":
+		if err := stopAndVerify(manager, name); err != nil {
+			return err
+		}
+		if err := sh("rc-update", "del", name, "default"); err != nil {
+			return err
+		}
+	case "launchd":
+		label := p.launchLabel()
+		for _, job := range []string{label + "-update-reload", label + "-update", label} {
+			if err := stopAndVerify(manager, job); err != nil {
+				return err
+			}
+		}
+		if err := removeUnit(strings.TrimSuffix(unit, ".plist") + "-update.plist"); err != nil {
+			return err
+		}
+	default:
+		return fmt.Errorf("cannot verify %s has stopped without a service manager", name)
+	}
+	if err := removeUnit(unit); err != nil {
+		return err
+	}
+	if manager == "systemd" {
+		return sh("systemctl", "daemon-reload")
+	}
 	return nil
 }
 
