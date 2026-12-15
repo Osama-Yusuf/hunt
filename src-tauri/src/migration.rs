@@ -58,13 +58,37 @@ pub fn require_previous_quit() -> io::Result<()> {
     Ok(())
 }
 
+// macOS stores the ordered ACL separately from listxattr. Request only that
+// attribute, without following links. REPORT_FULLSIZE includes any truncated bytes.
+fn extended_security(path: &Path) -> io::Result<Vec<u8>> {
+    let path = CString::new(path.as_os_str().as_bytes())?;
+    let mut attrs = libc::attrlist {
+        bitmapcount: libc::ATTR_BIT_MAP_COUNT, reserved: 0,
+        commonattr: libc::ATTR_CMN_EXTENDED_SECURITY, volattr: 0, dirattr: 0, fileattr: 0, forkattr: 0,
+    };
+    let mut buf = vec![0u8; 256];
+    loop {
+        let rc = unsafe { libc::getattrlist(path.as_ptr(), (&raw mut attrs).cast(), buf.as_mut_ptr().cast(),
+            buf.len(), libc::FSOPT_NOFOLLOW | libc::FSOPT_REPORT_FULLSIZE) };
+        if rc != 0 { return Err(io::Error::last_os_error()); }
+        let size = u32::from_ne_bytes(buf[..4].try_into().unwrap()) as usize;
+        if size < 4 + size_of::<libc::attrreference_t>() { return Err(io::Error::other("Missing ACL attribute")); }
+        if size <= buf.len() { buf.truncate(size); return Ok(buf); }
+        buf.resize(size, 0);
+    }
+}
+
 fn same_tree(a: &Path, b: &Path) -> io::Result<bool> {
     use sha2::{Digest, Sha256};
     use std::os::unix::fs::MetadataExt;
     let left = fs::symlink_metadata(a)?;
     let right = fs::symlink_metadata(b)?;
     if left.mode() != right.mode() || left.uid() != right.uid() || left.gid() != right.gid() { return Ok(false); }
-    for name in xattr::list(a)? {
+    if extended_security(a)? != extended_security(b)? { return Ok(false); }
+    let names = |path: &Path| -> io::Result<std::collections::BTreeSet<_>> { Ok(xattr::list(path)?.collect()) };
+    let attributes = names(a)?;
+    if attributes != names(b)? { return Ok(false); }
+    for name in attributes {
         if xattr::get(a, &name)? != xattr::get(b, &name)? { return Ok(false); }
     }
     if left.is_symlink() { return Ok(fs::read_link(a)? == fs::read_link(b)?); }
@@ -351,6 +375,26 @@ mod tests {
         .unwrap();
         assert!(!old.get());
         migrate_registration(invoke, || false, || panic!("re-enabled after retirement")).unwrap();
+    }
+
+    #[test]
+    fn existing_store_with_different_acl_or_extra_attribute_is_retained() {
+        let root = tempfile::tempdir().unwrap();
+        let old = root.path().join("old");
+        let new = root.path().join("new");
+        fs::write(&old, b"private key").unwrap();
+        fs::write(&new, b"private key").unwrap();
+        xattr::set(&new, "com.hunt.test", b"extra").unwrap();
+        assert!(copy_store(&old, &new, &|| Ok(())).is_err());
+        xattr::remove(&new, "com.hunt.test").unwrap();
+        let add_acl = |p: &Path| assert!(std::process::Command::new("/bin/chmod")
+            .args(["+a", "everyone allow read"]).arg(p).status().unwrap().success());
+        add_acl(&new);
+        assert!(copy_store(&old, &new, &|| Ok(())).is_err());
+        assert_eq!(fs::read(&old).unwrap(), b"private key");
+        add_acl(&old);
+        assert!(copy_store(&old, &new, &|| Ok(())).unwrap());
+        assert!(!old.exists());
     }
 
     #[test]
