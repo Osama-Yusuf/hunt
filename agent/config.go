@@ -73,12 +73,16 @@ func paths() Paths {
 }
 
 func installedPaths(self string, old, current Paths) Paths {
-	// A restarted legacy unit must read its own policy and keys, even when
-	// a second installation exists or the new config is inaccessible.
-	oldConfig, oldErr := present(old.Config)
+	switch self {
+	case old.Bin:
+		return old
+	case current.Bin:
+		return current
+	}
+	// Only a standalone executable needs to discover the installation.
 	currentConfig, currentErr := present(current.Config)
-	if self == old.Bin || (!currentConfig && currentErr == nil) {
-		if oldConfig || oldErr != nil {
+	if !currentConfig && currentErr == nil {
+		if found, err := present(old.Config); found || err != nil {
 			return old
 		}
 		if found, err := present(old.State); found || err != nil {

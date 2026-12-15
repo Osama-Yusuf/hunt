@@ -52,8 +52,18 @@ func TestInstallationSelectionKeepsPolicyAndKeysTogether(t *testing.T) {
 	if err := os.Remove(next.Config); err != nil {
 		t.Fatal(err)
 	}
+	if got := installedPaths(next.Bin, old, next); got != next {
+		t.Fatal("installed Hunt binary selected legacy paths", got)
+	}
 	if got := installedPaths("/download/hunt-agent", old, next); got != old {
 		t.Fatal(got)
+	}
+	fixtureFile(t, next.Config, "current", 0600)
+	if err := os.RemoveAll(filepath.Dir(old.Config)); err != nil {
+		t.Fatal(err)
+	}
+	if got := installedPaths(old.Bin, old, next); got != old {
+		t.Fatal("orphaned legacy binary selected Hunt paths", got)
 	}
 }
 
