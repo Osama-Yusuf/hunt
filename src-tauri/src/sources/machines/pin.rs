@@ -196,6 +196,29 @@ mod tests {
         assert!(ring.load_private_key(PrivateKeyDer::from_pem_slice(fixed.as_bytes()).unwrap()).is_ok());
     }
 
+    #[test]
+    fn master_certificate_verifies_the_migration_receipt() {
+        let dir = tempfile::tempdir().unwrap();
+        let cert = dir.path().join("master.pem");
+        let public = dir.path().join("public.pem");
+        let message = dir.path().join("challenge");
+        let signature = dir.path().join("signature");
+        std::fs::write(&cert, SHORT_CERT).unwrap();
+        let key = Command::new("/usr/bin/openssl").args(["x509", "-pubkey", "-noout", "-in"]).arg(&cert).output().unwrap();
+        assert!(key.status.success());
+        std::fs::write(&public, key.stdout).unwrap();
+        let fp = "a".repeat(64);
+        let nonce = "b".repeat(64);
+        std::fs::write(&message, format!("hunt-migration-v1\n{fp}\n{nonce}")).unwrap();
+        for pem in [SHORT_KEY, SHORT_SEC1] {
+            let master = Master { fp: pem_fingerprint(SHORT_CERT).unwrap(), key: pem.into(), cert: SHORT_CERT.into(), action_key: None };
+            let signed = sign_migration(&master, &fp, &nonce).unwrap();
+            std::fs::write(&signature, base64::engine::general_purpose::STANDARD.decode(signed).unwrap()).unwrap();
+            assert!(Command::new("/usr/bin/openssl").args(["dgst", "-sha256", "-verify"]).arg(&public)
+                .arg("-signature").arg(&signature).arg(&message).output().unwrap().status.success());
+        }
+    }
+
     /// the padded key signs a real handshake for a server that demands a client certificate
     #[tokio::test(flavor = "multi_thread")]
     async fn padded_short_key_signs_a_handshake() {

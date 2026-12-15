@@ -676,50 +676,72 @@ func TestMigrationPairRetryWaitsForRootCommit(t *testing.T) {
 		}
 		return reply
 	}
+	master, err := loadOrCreateIdentity(filepath.Join(root, "master"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.cfg.MasterFP = fingerprint(master.Certificate[0])
 	for _, commit := range []bool{false, true} {
 		nonce := newToken()
 		probe := filepath.Join(dir, probeFile)
+		ack := filepath.Join(dir, ackFile)
 		journal := handoffJournal(a.p)
-		fixtureFile(t, probe, nonce, 0444)
-		fixtureFile(t, journal, "pending", 0600)
-		if err := savePairing(dir, &Pairing{Token: token, Expires: time.Now().Add(time.Hour)}); err != nil {
+		body, err := json.Marshal(Pairing{Token: token, Expires: time.Now().Add(time.Hour)})
+		if err != nil {
 			t.Fatal(err)
 		}
-		for i := 0; i < 2; i++ { // first reply was lost
-			reply := pair()
-			if reply["migration"] != nonce || reply["proof"] != pairProof(token, a.agentFP, a.cfg.MasterFP) {
-				t.Fatal(reply)
+		staged := func(path string, data []byte) handoffStep {
+			return handoffStep{Kind: "file", Path: path, Body: data, Mode: 0600, UID: os.Getuid(), GID: os.Getgid()}
+		}
+		witness := handoffStep{Kind: "verified", Path: ack, Source: nonce, MasterFP: a.cfg.MasterFP, AgentFP: a.agentFP}
+		h := handoff{Prepare: []handoffStep{
+			staged(probe, []byte(nonce)), staged(ack, []byte{}), staged(filepath.Join(dir, "pairing.json"), body), witness,
+		}, Retire: []handoffStep{{Kind: "remove", Path: probe}, {Kind: "remove", Path: ack}}}
+		err = h.perform(journal, func(step handoffStep, undo bool) error {
+			if step.Kind != "verified" || undo {
+				return runStep(step, undo)
 			}
-		}
-		for _, query := range []string{"", newToken(), nonce} {
-			snap := &Snapshot{}
-			a.migrationStatus(snap, a.p, query)
-			if (snap.Migration == nonce) != (query == nonce) {
-				t.Fatal("unrelated poll could confirm this attempt")
+			for i := 0; i < 2; i++ { // the first reply was lost
+				reply := pair()
+				if reply["migration"] != nonce || reply["proof"] != pairProof(token, a.agentFP, a.cfg.MasterFP) {
+					t.Fatal(reply)
+				}
 			}
-		}
-		pr := loadPairing(dir)
-		if !pr.Paired || pr.Token != "" || a.committedMigration(pr) != "" {
-			t.Fatal("premature commit")
-		}
-		if !commit {
-			if err := os.Remove(filepath.Join(dir, "pairing.json")); err != nil {
-				t.Fatal(err)
+			for _, query := range []string{"", newToken(), nonce} {
+				snap := &Snapshot{}
+				a.migrationStatus(snap, a.p, query)
+				if (snap.Migration == nonce) != (query == nonce) {
+					t.Fatal("unexpected challenge")
+				}
 			}
-		}
-		if err := os.Remove(probe); err != nil {
-			t.Fatal(err)
-		}
-		if a.committedMigration(loadPairing(dir)) != "" {
-			t.Fatal("unfinished journal")
-		}
-		if err := os.Remove(journal); err != nil {
-			t.Fatal(err)
+			pr := loadPairing(dir)
+			if !pr.Paired || pr.Token != "" || a.committedMigration(pr) != "" {
+				t.Fatal("premature commit")
+			}
+			step.PairExpires = time.Now().Add(-time.Second)
+			if commit {
+				hash := sha256.Sum256([]byte("hunt-migration-v1\n" + a.agentFP + "\n" + nonce))
+				sig, err := ecdsa.SignASN1(rand.Reader, master.PrivateKey.(*ecdsa.PrivateKey), hash[:])
+				if err != nil {
+					t.Fatal(err)
+				}
+				receipt, _ := json.Marshal(migrationAck{Nonce: nonce, Sig: sig, Cert: master.Certificate[0]})
+				fixtureFile(t, ack, string(receipt), 0600)
+				step.PairExpires = time.Now().Add(time.Hour)
+			}
+			return runStep(step, false)
+		})
+		if (err == nil) != commit {
+			t.Fatalf("commit=%v err=%v", commit, err)
 		}
 		if got := a.committedMigration(loadPairing(dir)); (got == nonce) != commit {
 			t.Fatal(got)
 		}
+		if err := absent(journal); err != nil {
+			t.Fatal(err)
+		}
 	}
+
 }
 
 func TestMigratedScopeReinstallVerifiesUnitAndRollsBackConflict(t *testing.T) {
