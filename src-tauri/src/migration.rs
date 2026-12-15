@@ -1,6 +1,7 @@
 //! Names that shipped in earlier desktop releases.
 pub const UPGRADE_MARKER: &str = ".hunt-upgrade";
 
+use std::os::unix::net::UnixListener;
 use std::{
     ffi::{CString, OsString},
     fs, io,
@@ -36,7 +37,7 @@ pub fn require_previous_quit() -> io::Result<()> {
         &objc2_foundation::NSString::from_str(OLD_ID));
     if apps.count() == 0 {
         let status = std::process::Command::new("/usr/bin/pgrep")
-            .args(["-ix", "devdock"]).status()?;
+            .args(["-ix", "devdock"]).stdout(std::process::Stdio::null()).status()?;
         if status.code() == Some(1) { return Ok(()); }
         if !status.success() { return Err(io::Error::other("Could not check for DevDock")); }
     }
@@ -48,7 +49,10 @@ fn same_tree(a: &Path, b: &Path) -> io::Result<bool> {
     use std::os::unix::fs::MetadataExt;
     let left = fs::symlink_metadata(a)?;
     let right = fs::symlink_metadata(b)?;
-    if left.mode() != right.mode() { return Ok(false); }
+    if left.mode() != right.mode() || left.uid() != right.uid() || left.gid() != right.gid() { return Ok(false); }
+    for name in xattr::list(a)? {
+        if xattr::get(a, &name)? != xattr::get(b, &name)? { return Ok(false); }
+    }
     if left.is_symlink() { return Ok(fs::read_link(a)? == fs::read_link(b)?); }
     if left.is_file() {
         if left.len() != right.len() { return Ok(false); }
@@ -122,8 +126,12 @@ pub fn paths(
         None => {
             quiet()?;
             let dest = support.join("Hunt");
-            if copy_store(&old, &dest, &quiet)? {
-                fs::File::create(dest.join(UPGRADE_MARKER))?;
+            let intent = support.join(".hunt-data-handoff");
+            if old.is_dir() && !intent.try_exists()? { fs::File::create_new(&intent)?.sync_all()?; }
+            copy_store(&old, &dest, &quiet)?;
+            if intent.try_exists()? {
+                if !dest.join(UPGRADE_MARKER).try_exists()? { fs::File::create_new(dest.join(UPGRADE_MARKER))?; }
+                fs::remove_file(intent)?;
             }
             dest
         }
@@ -134,7 +142,11 @@ pub fn paths(
         None => {
             let file = data.join("hunt-settings.json");
             let previous = data.join("devdock-settings.json");
-            if copy_store(&previous, &file, &quiet)? { fs::File::create(data.join(UPGRADE_MARKER))?; }
+            if previous.try_exists()? && !data.join(UPGRADE_MARKER).try_exists()? {
+                quiet()?;
+                fs::File::create_new(data.join(UPGRADE_MARKER))?;
+            }
+            copy_store(&previous, &file, &quiet)?;
             file
         }
     };
@@ -225,32 +237,21 @@ pub fn wake_previous() -> bool {
         && UnixStream::connect(OLD_SOCKET).is_ok()
 }
 
-pub fn listen_for_previous(reopen: impl Fn() + Send + 'static) {
-    use std::os::unix::{
-        fs::{FileTypeExt, MetadataExt, PermissionsExt},
-        net::UnixListener,
-    };
+pub fn reserve_previous_socket() -> io::Result<UnixListener> {
+    use std::os::unix::fs::{FileTypeExt, MetadataExt, PermissionsExt};
     if let Ok(meta) = fs::symlink_metadata(OLD_SOCKET) {
-        if !meta.file_type().is_socket()
-            || meta.uid() != unsafe { libc::geteuid() }
-            || wake_previous()
-        {
-            return;
+        if !meta.file_type().is_socket() || meta.uid() != unsafe { libc::geteuid() } || wake_previous() {
+            return Err(io::Error::other("Previous instance socket is in use"));
         }
-        // A crashed legacy process can leave its socket behind.
-        if fs::remove_file(OLD_SOCKET).is_err() {
-            return;
-        }
+        fs::remove_file(OLD_SOCKET)?;
     }
-    let Ok(listener) = UnixListener::bind(OLD_SOCKET) else {
-        return;
-    };
-    if let Ok(meta) = fs::symlink_metadata(OLD_SOCKET) {
-        let _ = SOCKET_INODE.set(meta.ino());
-    }
-    if fs::set_permissions(OLD_SOCKET, fs::Permissions::from_mode(0o600)).is_err() {
-        return;
-    }
+    let listener = UnixListener::bind(OLD_SOCKET)?;
+    let _ = SOCKET_INODE.set(fs::symlink_metadata(OLD_SOCKET)?.ino());
+    fs::set_permissions(OLD_SOCKET, fs::Permissions::from_mode(0o600))?;
+    Ok(listener)
+}
+
+pub fn listen_for_previous(listener: UnixListener, reopen: impl Fn() + Send + 'static) {
     std::thread::spawn(move || {
         use std::io::Read;
         for stream in listener.incoming() {
