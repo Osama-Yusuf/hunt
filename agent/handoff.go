@@ -23,7 +23,8 @@ import (
 // the replacement, recovery undoes the attempted prefix in reverse order.
 // After commit, only idempotent retirement actions remain.
 type handoffStep struct {
-	Published                         bool // durable before the candidate can consume a staged pairing token
+	ServiceScope                      *Scope `json:",omitempty"`
+	Published                         bool   // durable before the candidate can consume a staged pairing token
 	Device, Inode                     uint64
 	image                             *os.File // held across rollback if this command runs from the staged binary
 	Kind, Path, Source, Digest, Stage string
@@ -332,6 +333,9 @@ func runStep(s handoffStep, undo bool) error {
 		}
 		if m["LoadState"] != "loaded" || m["FragmentPath"] != s.Path || m["DropInPaths"] != strings.Join(s.Args, " ") || m["NeedDaemonReload"] != "no" {
 			return fmt.Errorf("destination has unexpected effective settings: %s", s.Path)
+		}
+		if s.ServiceScope != nil {
+			return verifyServiceScope(m, *s.ServiceScope)
 		}
 		return nil
 	case "link", "unlink":
@@ -650,6 +654,9 @@ func planHandoff(manager string, old, next Paths, requested *Config, pairing *Pa
 		want := u
 		want.kill, want.docker = requested.Scope.Actions, requested.Scope.Containers
 		for i, s := range h.Prepare {
+			if s.Kind == "effective" && s.Path == next.unitPath(manager) {
+				h.Prepare[i].ServiceScope = &requested.Scope
+			}
 			if s.Kind == "file" && s.Path == next.unitPath(manager) {
 				if string(s.Body) != serviceDefinition(manager, next, u) {
 					return nil, fmt.Errorf("review the custom unit before changing container or action privileges")

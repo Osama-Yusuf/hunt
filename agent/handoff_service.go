@@ -23,7 +23,7 @@ type serviceHandoff struct {
 func unitName(path string) string { return strings.TrimSuffix(filepath.Base(path), ".plist") }
 
 func systemdProperties(unit string) (map[string]string, error) {
-	out, err := output("systemctl", "show", "--property=LoadState,FragmentPath,DropInPaths,NeedDaemonReload,ActiveState,UnitFileState", unit)
+	out, err := output("systemctl", "show", "--property=LoadState,FragmentPath,DropInPaths,NeedDaemonReload,ActiveState,UnitFileState,User,Group,SupplementaryGroups,AmbientCapabilities,CapabilityBoundingSet,NoNewPrivileges", unit)
 	m := map[string]string{}
 	for _, line := range strings.Split(out, "\n") {
 		k, v, ok := strings.Cut(line, "=")
@@ -35,6 +35,31 @@ func systemdProperties(unit string) (map[string]string, error) {
 		return nil, err
 	}
 	return m, nil
+}
+
+// Check systemd's merged unit after daemon-reload and before either service
+// changes state. Missing properties cannot establish the requested scope.
+func verifyServiceScope(m map[string]string, scope Scope) error {
+	caps, groups := "", ""
+	if scope.Actions {
+		caps = "cap_kill"
+	}
+	if scope.Containers {
+		groups = "docker"
+	}
+	want := map[string]string{"User": "hunt-agent", "Group": "hunt-agent",
+		"SupplementaryGroups": groups, "AmbientCapabilities": caps,
+		"CapabilityBoundingSet": caps, "NoNewPrivileges": "yes"}
+	for key, expected := range want {
+		value, found := m[key]
+		if key == "AmbientCapabilities" || key == "CapabilityBoundingSet" {
+			value = strings.ToLower(value)
+		}
+		if !found || value != expected {
+			return fmt.Errorf("effective systemd %s conflicts with the requested scope; review the service overrides", key)
+		}
+	}
+	return nil
 }
 
 // Translate references to installed artifacts. Unknown references in administrator

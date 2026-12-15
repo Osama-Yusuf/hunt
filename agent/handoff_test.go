@@ -570,3 +570,35 @@ func TestPendingJournalIsVisibleDuringPairingProbe(t *testing.T) {
 		t.Fatalf("%+v", snap)
 	}
 }
+
+func TestEffectiveServiceRejectsPrivilegesFromDropIns(t *testing.T) {
+	dir := fixtureDir(t)
+	t.Setenv("PATH", dir)
+	unit := filepath.Join(dir, "hunt-agent.service")
+	drop := unit + ".d/privileges.conf"
+	t.Setenv("UNIT", unit)
+	t.Setenv("DROP", drop)
+	fixtureFile(t, filepath.Join(dir, "systemctl"), `#!/bin/sh
+echo "LoadState=loaded"
+echo "FragmentPath=$UNIT"
+echo "DropInPaths=$DROP"
+echo "NeedDaemonReload=no"
+echo "User=hunt-agent"
+echo "Group=hunt-agent"
+echo "NoNewPrivileges=yes"
+echo "SupplementaryGroups=$GROUP_OVERRIDE"
+echo "AmbientCapabilities=$CAP_OVERRIDE"
+echo "CapabilityBoundingSet=$CAP_OVERRIDE"
+`, 0755)
+	step := handoffStep{Kind: "effective", Path: unit, Args: []string{drop}, ServiceScope: &Scope{}}
+	for _, tc := range []struct {
+		groups, caps string
+		valid        bool
+	}{{"docker", "", false}, {"", "CAP_KILL", false}, {"", "", true}} {
+		t.Setenv("GROUP_OVERRIDE", tc.groups)
+		t.Setenv("CAP_OVERRIDE", tc.caps)
+		if err := runStep(step, false); (err == nil) != tc.valid {
+			t.Fatalf("%+v: %v", tc, err)
+		}
+	}
+}
