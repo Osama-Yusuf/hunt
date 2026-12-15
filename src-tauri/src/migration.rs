@@ -300,6 +300,24 @@ mod tests {
     }
 
     #[test]
+    fn live_process_at_retirement_keeps_both_verified_copies() {
+        let root = tempfile::tempdir().unwrap();
+        let a = root.path().join("old");
+        let b = root.path().join("new");
+        fs::write(&a, b"settings").unwrap();
+        let checks = std::cell::Cell::new(0);
+        let guard = || {
+            checks.set(checks.get() + 1);
+            if checks.get() == 3 { Err(io::Error::other("previous process launched")) } else { Ok(()) }
+        };
+        assert!(copy_store(&a, &b, &guard).is_err());
+        assert!(same_tree(&a, &b).unwrap());
+        copy_store(&a, &b, &|| Ok(())).unwrap();
+        assert!(!a.exists());
+        assert_eq!(fs::read(b).unwrap(), b"settings");
+    }
+
+    #[test]
     fn data_move_resumes_without_overwriting_either_copy() {
         let fixture = tempfile::tempdir().unwrap();
         let home = fixture.path().canonicalize().unwrap().join("home");

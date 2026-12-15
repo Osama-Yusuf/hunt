@@ -226,16 +226,17 @@ pub fn serve() {
     tauri::async_runtime::block_on(async move { start(res, false); crate::server::serve(l).await });
 }
 
+fn focus_previous() -> bool {
+    use objc2_app_kit::{NSApplicationActivationOptions, NSRunningApplication};
+    let apps = NSRunningApplication::runningApplicationsWithBundleIdentifier(
+        &objc2_foundation::NSString::from_str(crate::migration::OLD_ID));
+    apps.firstObject().is_some_and(|app| crate::migration::wake_previous() ||
+        app.activateWithOptions(NSApplicationActivationOptions::empty()))
+}
+
 /// Another program has Hunt's port (an old Hunt still in the menu bar, say): say so and stop
 fn taken(e: std::io::Error) -> ! {
-    if e.kind() == std::io::ErrorKind::AddrInUse {
-        use objc2_app_kit::{NSApplicationActivationOptions, NSRunningApplication};
-        let old = NSRunningApplication::runningApplicationsWithBundleIdentifier(
-            &objc2_foundation::NSString::from_str(crate::migration::OLD_ID));
-        if let Some(app) = old.firstObject() {
-            if crate::migration::wake_previous() || app.activateWithOptions(NSApplicationActivationOptions::empty()) { std::process::exit(0); }
-        }
-    }
+    if e.kind() == std::io::ErrorKind::AddrInUse && focus_previous() { std::process::exit(0); }
     let msg = format!("Port {} is in use ({e}). Quit the copy already running on this port and reopen Hunt.", crate::server::port());
     let _ = std::process::Command::new("/usr/bin/osascript")
         .args(["-e", "on run argv", "-e", "display alert \"Hunt can't start\" message (item 1 of argv) as critical", "-e", "end run", &msg]).status();
@@ -263,6 +264,7 @@ pub fn run() {
             let legacy_data = home.join("Library/Application Support/DevDock");
             let shared = crate::migration::var_os("HUNT_DATA").is_none_or(|p| std::path::Path::new(&p) == legacy_data);
             let previous = if shared {
+                if focus_previous() { std::process::exit(0); }
                 crate::migration::require_previous_quit()?;
                 let socket = crate::migration::reserve_previous_socket();
                 let migrating = legacy_data.try_exists()? || home.join("Library/WebKit").join(crate::migration::OLD_ID).try_exists()?;
