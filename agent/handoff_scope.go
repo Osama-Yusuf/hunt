@@ -136,14 +136,8 @@ func (h *handoff) planScopeUnit(manager string, p Paths, unit string, before svc
 		}
 		effective = handoffStep{Kind: "effective", Path: unit, Args: strings.Fields(m["DropInPaths"]), ServiceScope: &scope}
 	} else {
-		entries, err := os.ReadDir(filepath.Join(filepath.Dir(filepath.Dir(unit)), "conf.d"))
-		if err != nil && !os.IsNotExist(err) {
+		if _, err := openRCOverrides(unit, true); err != nil {
 			return err
-		}
-		for _, e := range entries {
-			if e.Name() == unitName(unit) || strings.HasPrefix(e.Name(), unitName(unit)+".") {
-				return fmt.Errorf("review the OpenRC configuration override %s before changing privileges", e.Name())
-			}
 		}
 		if string(body) != oldUnit && string(body) != newUnit {
 			return fmt.Errorf("review the custom OpenRC service before changing privileges")
@@ -218,4 +212,21 @@ func setDockerMembership(s handoffStep, undo bool) error {
 		return sh("gpasswd", "-d", s.Path, "docker")
 	}
 	return sh("delgroup", s.Path, "docker")
+}
+
+func openRCOverrides(unit string, changingScope bool) ([]string, error) {
+	entries, err := os.ReadDir(filepath.Join(filepath.Dir(filepath.Dir(unit)), "conf.d"))
+	if err != nil && !os.IsNotExist(err) {
+		return nil, err
+	}
+	var overrides []string
+	for _, e := range entries {
+		if e.Name() == unitName(unit) || strings.HasPrefix(e.Name(), unitName(unit)+".") {
+			if changingScope {
+				return nil, fmt.Errorf("review the OpenRC configuration override %s before changing privileges", e.Name())
+			}
+			overrides = append(overrides, e.Name())
+		}
+	}
+	return overrides, nil
 }

@@ -307,11 +307,29 @@ func TestOpenRCPreservesNondefaultRunlevelAndConfiguration(t *testing.T) {
 	s := serviceHandoff{old: filepath.Join(dir, "init.d", oldAgent), new: filepath.Join(dir, "init.d", "hunt-agent")}
 	fixtureFile(t, s.old, "#!/sbin/openrc-run\ncommand="+old.Bin+"\n", 0755)
 	cfg := filepath.Join(dir, "conf.d", oldAgent+".work")
-	fixtureFile(t, cfg, "export REGION=west\n", 0640)
+	fixtureFile(t, cfg, "capabilities=cap_kill\n", 0640)
 	if err := os.Symlink(s.old, filepath.Join(dir, "runlevels/work", oldAgent)); err != nil {
 		t.Fatal(err)
 	}
 	fixtureFile(t, filepath.Join(dir, "rc-service"), "#!/bin/sh\nexit 3\n", 0755)
+	s.changeScope = true
+	for _, override := range []string{cfg, filepath.Join(dir, "conf.d", "hunt-agent")} {
+		if override != cfg {
+			if err := os.Rename(cfg, override); err != nil {
+				t.Fatal(err)
+			}
+		}
+		h := new(handoff)
+		if err := h.inspectService("openrc", &s, old, next); err == nil || !strings.Contains(err.Error(), filepath.Base(override)) || len(h.Prepare) != 0 {
+			t.Fatalf("scope change with %s: plan=%v err=%v", override, h.Prepare, err)
+		}
+		if override != cfg {
+			if err := os.Rename(override, cfg); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	s.changeScope = false
 	h := new(handoff)
 	if err := h.inspectService("openrc", &s, old, next); err != nil {
 		t.Fatal(err)
@@ -320,7 +338,7 @@ func TestOpenRCPreservesNondefaultRunlevelAndConfiguration(t *testing.T) {
 		t.Fatal(s)
 	}
 	for _, step := range h.Prepare {
-		if step.Source == cfg && step.Path == filepath.Join(dir, "conf.d", "hunt-agent.work") && string(step.Body) == "export REGION=west\n" {
+		if step.Source == cfg && step.Path == filepath.Join(dir, "conf.d", "hunt-agent.work") && string(step.Body) == "capabilities=cap_kill\n" {
 			return
 		}
 	}

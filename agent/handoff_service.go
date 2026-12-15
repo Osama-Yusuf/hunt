@@ -16,6 +16,7 @@ type serviceHandoff struct {
 	active, enabled bool
 	levels          []string
 	oneShot         bool
+	changeScope     bool
 	drops           []string
 	links           []handoffStep
 }
@@ -347,6 +348,15 @@ func (h *handoff) inspectService(manager string, s *serviceHandoff, old, next Pa
 		st := info.Sys().(*syscall.Stat_t)
 		return h.file(s.old, s.new, []byte(text), int(st.Uid), int(st.Gid), true)
 	case "openrc":
+		overrides, err := openRCOverrides(s.old, s.changeScope)
+		if err != nil {
+			return err
+		}
+		if s.changeScope {
+			if _, err := openRCOverrides(s.new, true); err != nil {
+				return err
+			}
+		}
 		down, err := stopped(manager, unitName(s.old))
 		if err != nil {
 			return err
@@ -357,16 +367,9 @@ func (h *handoff) inspectService(manager string, s *serviceHandoff, old, next Pa
 		if err != nil {
 			return err
 		}
-		entries, err := os.ReadDir(filepath.Join(etc, "conf.d"))
-		if err != nil && !os.IsNotExist(err) {
-			return err
-		}
-		for _, entry := range entries {
-			name := entry.Name()
-			if name == oldAgent || strings.HasPrefix(name, oldAgent+".") {
-				if err := h.definition(filepath.Join(etc, "conf.d", name), filepath.Join(etc, "conf.d", "hunt-agent"+strings.TrimPrefix(name, oldAgent)), old, next); err != nil {
-					return err
-				}
+		for _, name := range overrides {
+			if err := h.definition(filepath.Join(etc, "conf.d", name), filepath.Join(etc, "conf.d", "hunt-agent"+strings.TrimPrefix(name, oldAgent)), old, next); err != nil {
+				return err
 			}
 		}
 	}
@@ -451,8 +454,8 @@ func serviceState(kind string, args []string) error {
 	return fmt.Errorf("unsupported service state %s for %s", kind, manager)
 }
 
-func (h *handoff) planServices(manager string, old, next Paths, ack, nonce string, u svcUser) error {
-	main := serviceHandoff{old: old.unitPath(manager), new: next.unitPath(manager)}
+func (h *handoff) planServices(manager string, old, next Paths, ack, nonce string, u svcUser, changeScope bool) error {
+	main := serviceHandoff{old: old.unitPath(manager), new: next.unitPath(manager), changeScope: changeScope}
 	if err := h.inspectService(manager, &main, old, next); err != nil {
 		return err
 	}

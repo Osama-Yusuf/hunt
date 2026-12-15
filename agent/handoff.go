@@ -674,7 +674,8 @@ func planHandoff(manager string, old, next Paths, requested *Config, pairing *Pa
 	h.Prepare = append(h.Prepare, handoffStep{Kind: "file", Path: probe, Body: []byte(nonce), Mode: 0444, UID: 0, GID: 0})
 	h.Prepare = append(h.Prepare, handoffStep{Kind: "file", Path: ack, Body: []byte{}, Mode: 0600, UID: u.uid, GID: u.gid})
 	h.Retire = append(h.Retire, handoffStep{Kind: "remove", Path: probe}, handoffStep{Kind: "remove", Path: ack})
-	if err := h.planServices(manager, old, next, ack, nonce, u); err != nil {
+	changeScope := requested != nil && manager != "launchd" && (requested.Scope.Actions != u.kill || requested.Scope.Containers != u.docker)
+	if err := h.planServices(manager, old, next, ack, nonce, u, changeScope); err != nil {
 		return nil, err
 	}
 	masterFP := cfg.MasterFP
@@ -690,7 +691,7 @@ func planHandoff(manager string, old, next Paths, requested *Config, pairing *Pa
 			h.Prepare[i].AgentFP = fingerprint(cert.Certificate[0])
 		}
 	}
-	if requested != nil && manager != "launchd" && (requested.Scope.Actions != u.kill || requested.Scope.Containers != u.docker) {
+	if changeScope {
 		want := u
 		want.kill, want.docker = requested.Scope.Actions, requested.Scope.Containers
 		for i, s := range h.Prepare {
