@@ -16,3 +16,10 @@ test('a swapped bundle serves the same signed helper to both processes', () => {
   fs.accessSync(helper, fs.constants.X_OK);
   if (process.platform === 'darwin') execFileSync('codesign', ['--verify', '--strict', helper]);
 });
+
+test('a v1.9.27 process hashes the installer published for its cached URL', () => {
+  const script = fs.readFileSync(path.resolve(tauri, compat['Resources/agent/install-agent.sh']));
+  const digest = require('node:crypto').createHash('sha256').update(script).digest('hex');
+  assert.equal(digest, '21139449b48df3109550ad81f5c486e2ee4e55fdb6a815e00a6074cfeb32527d');
+  assert.ok(!Object.values(resources).includes('agent/install-agent.sh'));
+});

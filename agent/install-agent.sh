@@ -1,1 +1,1 @@
-migration/install-agent.sh
+migration/v2/install-agent.sh

@@ -2,7 +2,8 @@
   "bundle": {
     "macOS": {
       "files": {
-        "Resources/native/devdock-key": "../native/hunt-key"
+        "Resources/native/devdock-key": "../native/hunt-key",
+        "Resources/agent/install-agent.sh": "migration/v1.9.27/install-agent.sh"
       }
     }
   }

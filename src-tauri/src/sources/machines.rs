@@ -29,6 +29,7 @@ mod history;
 const PRUNE_REQUEST_TIMEOUT: Duration = Duration::from_secs(150);
 const KEEP: i64 = 15 * 60 * 1000;
 // what people compare by eye: the agent prints the same groups when it installs (agent keyCode)
+const INSTALLER_RESOURCE: &str = "agent/migration/v2/install-agent.sh";
 const READY: &str = "hunt-install";
 static PORT_CHECKS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(8);
 const SCOPES: [&str; 5] = ["system", "processes", "ports", "containers", "actions"];
@@ -540,7 +541,7 @@ impl Machines {
         if m["scope"]["actions"] == json!(true) { args.push_str(&format!(" --action-key {}", master.action_key.as_deref().unwrap_or("null"))); }
         let url = crate::migration::var("HUNT_INSTALL_URL").unwrap_or_else(|_| format!("https://github.com/Osama-Yusuf/hunt/releases/download/v{}/install-agent.sh", c.version));
         // the installer must hash to the copy we ship: a swapped file on GitHub, or anyone in between, fails before sudo runs anything
-        let sha = std::fs::read(c.res.join("agent/install-agent.sh")).map(|b| sha256_hex(&b)).unwrap_or_default();
+        let sha = std::fs::read(c.res.join(INSTALLER_RESOURCE)).map(|b| sha256_hex(&b)).unwrap_or_default();
         Self::install_shell(&url, &sha, &args, m.str_of("token"), via_ssh)
     }
 
@@ -1361,6 +1362,17 @@ mod tests {
         let bad = br#"{"version":"1.3","expires":"2099-01-01T00:00:00Z"}"#;
         cache.apply(check_manifest(bad, b"AAAA", 2_000), 2_000);
         assert_eq!(cache.poll(2_001).0, None);
+    }
+
+    #[test]
+    fn bundled_installer_matches_the_release_asset_and_development_copy() {
+        let config: Value = serde_json::from_str(include_str!("../../tauri.conf.json")).unwrap();
+        let resources = config["bundle"]["resources"].as_object().unwrap();
+        let (source, _) = resources.iter().find(|(_, dest)| **dest == INSTALLER_RESOURCE).unwrap();
+        let tauri = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let release = include_bytes!("../../../agent/install-agent.sh").as_slice();
+        assert_eq!(std::fs::read(tauri.join(source)).unwrap(), release);
+        assert_eq!(std::fs::read(tauri.parent().unwrap().join(INSTALLER_RESOURCE)).unwrap(), release);
     }
 
     #[test]
