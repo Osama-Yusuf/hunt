@@ -842,6 +842,14 @@ impl Jobs {
             if !staged_before { return Err(ApiErr::bad("Loaded destination plist is missing")); }
         }
 
+        logs.stage(old_pid.is_some()).map_err(io)?;
+        let staged = if staged_before { None } else {
+            let mut file = tempfile::NamedTempFile::new_in(dest.parent().unwrap()).map_err(io)?;
+            doc.to_writer_xml(&mut file).map_err(|e| ApiErr::bad(e.to_string()))?;
+            file.as_file().sync_all().map_err(io)?;
+            Some(file)
+        };
+        if path != parked && parked.symlink_metadata().is_ok() { return Err(ApiErr::bad("Conflicting handoff file")); }
         // Record the intended override and whether bootstrap could run work twice.
         // Both survive logout and a crash between any of the manager calls.
         let (new_disabled, deferred, was_loaded): (bool, bool, bool) = if resuming {
@@ -861,15 +869,7 @@ impl Jobs {
             intent
         };
         let wait_for_login = was_loaded && deferred && (old_pid.is_some() || !(new_loaded || new_disabled));
-        logs.stage(old_pid.is_some()).map_err(io)?;
-        let staged = if staged_before { None } else {
-            let mut file = tempfile::NamedTempFile::new_in(dest.parent().unwrap()).map_err(io)?;
-            doc.to_writer_xml(&mut file).map_err(|e| ApiErr::bad(e.to_string()))?;
-            file.as_file().sync_all().map_err(io)?;
-            Some(file)
-        };
         if path != parked {
-            if parked.symlink_metadata().is_ok() { return Err(ApiErr::bad("Conflicting handoff file")); }
             self.call(LAUNCHCTL, &["disable", &format!("{}/{label}", domain())], None)?;
             crate::migration::rename_exclusive(&original, &parked).map_err(io)?;
         }

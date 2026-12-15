@@ -190,7 +190,9 @@ fn migration_copies_nested_logs_and_retries_without_clobbering() {
     jobs.migrate(&data);
     assert_eq!(fs::read(new.join(rel)).unwrap(), b"other log");
     assert_eq!(fs::read(old.join(rel)).unwrap(), b"log\0bytes");
-    assert!(data.join(".handoff-dev.devdock.sync").exists() && source.exists());
+    assert!(!data.join(".handoff-dev.devdock.sync").exists() && source.exists());
+    guard_handoff(&dir, &data, "dev.devdock.sync").unwrap();
+    assert!(!calls.lock().unwrap().iter().any(|s| s.contains(" disable ") || s.contains(" enable ")));
     fs::remove_file(new.join(rel)).unwrap();
     jobs.migrate(&data);
     assert!(data.join(".hunt-jobs-migrated").exists());
