@@ -1404,7 +1404,7 @@ mod tests {
     fn pairing_proof_matches_the_agents_hmac() {
         // Golden v1 pairing proof shared with the Go agent.
         let mut mac = Hmac::<Sha256>::new_from_slice(b"tok").unwrap();
-        mac.update(format!("{}aa|bb", crate::migration::PAIR_DOMAIN).as_bytes());
+        mac.update(b"devdock-pair-v1|aa|bb");
         let proof: String = mac.finalize().into_bytes().iter().map(|x| format!("{x:02x}")).collect();
         assert!(pair_proof_ok("tok", "aa", "bb", &proof));
         assert!(!pair_proof_ok("tok", "aa", "bc", &proof));
