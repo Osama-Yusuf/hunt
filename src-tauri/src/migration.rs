@@ -182,6 +182,11 @@ pub fn demo_paths(home: &Path, data: Option<PathBuf>, settings: Option<PathBuf>)
     Ok((data, settings))
 }
 
+fn default_data(home: &Path, data: Option<&Path>) -> bool {
+    let support = home.join("Library/Application Support");
+    data.is_none_or(|p| p == support.join("DevDock") || p == support.join("Hunt"))
+}
+
 pub fn paths(
     home: &Path,
     data: Option<PathBuf>,
@@ -190,7 +195,7 @@ pub fn paths(
 ) -> io::Result<(PathBuf, PathBuf)> {
     let support = home.join("Library/Application Support");
     let old = support.join("DevDock");
-    let default_data = data.as_ref().is_none_or(|path| path == &old);
+    let default_data = default_data(home, data.as_deref());
     let data = match data.filter(|_| !default_data) {
         Some(data) => data,
         None => {
@@ -228,7 +233,7 @@ pub fn desktop_stores<S>(home: &Path, data: Option<&Path>, quiet: impl Fn() -> i
     reserve: impl FnOnce() -> io::Result<S>) -> io::Result<Option<S>> {
     quiet()?;
     let legacy_data = home.join("Library/Application Support/DevDock");
-    let shared = data.is_none_or(|p| p == legacy_data);
+    let shared = default_data(home, data);
     let socket = reserve();
     let migrating = (shared && legacy_data.try_exists()?) || home.join("Library/WebKit").join(OLD_ID).try_exists()?;
     let socket = if migrating { Some(socket?) } else { socket.ok() };
@@ -467,6 +472,22 @@ mod tests {
         assert!(!old.exists());
         desktop_stores(home, None, || Ok(()), no_socket).unwrap();
         assert_eq!(fs::read(webkit_dir.join("com.hunt.desktop/preferences")).unwrap(), b"previous");
+    }
+
+    #[test]
+    fn explicit_hunt_default_reserves_socket_and_moves_the_old_identity() {
+        let home = tempfile::tempdir().unwrap();
+        let support = home.path().join("Library/Application Support");
+        let old = support.join("DevDock");
+        let hunt = support.join("Hunt");
+        fs::create_dir_all(&old).unwrap();
+        fs::write(old.join("master-key.pem"), b"paired").unwrap();
+        assert!(desktop_stores(home.path(), Some(&hunt), || Ok(()),
+            || Err::<(), _>(io::Error::other("busy"))).is_err());
+        let (dest, _) = paths(home.path(), Some(hunt.clone()), None, || Ok(())).unwrap();
+        assert_eq!(dest, hunt);
+        assert_eq!(fs::read(dest.join("master-key.pem")).unwrap(), b"paired");
+        assert!(!old.exists());
     }
 
     #[test]
