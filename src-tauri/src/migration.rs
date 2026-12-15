@@ -48,11 +48,22 @@ fn uses_store(argv: Option<&[String]>) -> bool {
     argv.and_then(|args| args.get(1)).is_none_or(|arg| arg != "run-agent")
 }
 
+pub fn wait_for_previous_quit() -> io::Result<()> {
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(3);
+    loop {
+        match require_previous_quit() {
+            Err(e) if e.kind() == io::ErrorKind::WouldBlock && std::time::Instant::now() < until =>
+                std::thread::sleep(std::time::Duration::from_millis(100)),
+            result => return result,
+        }
+    }
+}
+
 pub fn require_previous_quit() -> io::Result<()> {
     use objc2_app_kit::NSRunningApplication;
     let apps = NSRunningApplication::runningApplicationsWithBundleIdentifier(
         &objc2_foundation::NSString::from_str(OLD_ID));
-    let busy = || io::Error::other("Quit DevDock before opening Hunt");
+    let busy = || io::Error::new(io::ErrorKind::WouldBlock, "Quit DevDock before opening Hunt");
     if apps.iter().any(|app| previous_uses_store(app.processIdentifier())) { return Err(busy()); }
 
     // Unbundled desktop and serve processes can open the same user's store.
@@ -88,6 +99,10 @@ fn extended_security(path: &Path) -> io::Result<Vec<u8>> {
 }
 
 fn same_tree(a: &Path, b: &Path) -> io::Result<bool> {
+    compare_tree(a, b, None)
+}
+
+fn compare_tree(a: &Path, b: &Path, imported_data: Option<&Path>) -> io::Result<bool> {
     use sha2::{Digest, Sha256};
     use std::os::unix::fs::MetadataExt;
     let left = fs::symlink_metadata(a)?;
@@ -115,9 +130,18 @@ fn same_tree(a: &Path, b: &Path) -> io::Result<bool> {
         fs::read_dir(path)?.map(|e| e.map(|e| e.file_name())).collect()
     };
     let entries = names(a)?;
-    if entries != names(b)? { return Ok(false); }
+    if imported_data.is_none() && entries != names(b)? { return Ok(false); }
     for name in entries {
-        if !same_tree(&a.join(&name), &b.join(&name))? { return Ok(false); }
+        let mut dest = b.join(&name);
+        if imported_data == Some(a) && name == "devdock-settings.json" && !dest.try_exists()? {
+            dest = b.join("hunt-settings.json");
+        }
+        match compare_tree(&a.join(name), &dest, imported_data) {
+            Ok(true) => {}
+            Ok(false) => return Ok(false),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(false),
+            Err(e) => return Err(e),
+        }
     }
     Ok(true)
 }
@@ -228,6 +252,7 @@ pub fn paths(
             let dest = support.join("Hunt");
             recognize_completed_store(&dest, "data", dest.join(UPGRADE_MARKER).is_file())?;
             handoff_store(&old, &dest, "data", &quiet)?;
+            retry_data_retirement(&old, &dest, &quiet)?;
             dest
         }
     };
@@ -279,6 +304,52 @@ fn recognize_completed_store(dest: &Path, kind: &str, previously_opened: bool) -
     Ok(())
 }
 
+// Hunt can change its copy between launches. Identify the verified source
+// by its inode and the change times of its entire tree (including ACL edits,
+// replacements and directory entry changes), without following links.
+fn source_stamp(old: &Path) -> io::Result<String> {
+    use sha2::{Digest, Sha256};
+    use std::os::unix::fs::MetadataExt;
+    fn visit(path: &Path, hash: &mut Sha256) -> io::Result<()> {
+        let m = fs::symlink_metadata(path)?;
+        for n in [m.dev(), m.ino(), m.ctime() as u64, m.ctime_nsec() as u64] {
+            hash.update(n.to_be_bytes());
+        }
+        if m.is_dir() {
+            let entries: std::collections::BTreeSet<_> = fs::read_dir(path)?.map(|e| e.map(|e| e.path())).collect::<io::Result<_>>()?;
+            for entry in entries { visit(&entry, hash)?; }
+        }
+        Ok(())
+    }
+    let mut hash = Sha256::new();
+    visit(old, &mut hash)?;
+    Ok(format!("{:x}", hash.finalize()))
+}
+
+fn retry_data_retirement(old: &Path, dest: &Path, quiet: &impl Fn() -> io::Result<()>) -> io::Result<()> {
+    let parent = old.parent().unwrap();
+    let done = parent.join(".hunt-data-migrated");
+    if !old.symlink_metadata().is_ok_and(|m| m.is_dir()) || !dest.symlink_metadata().is_ok_and(|m| m.is_dir()) { return Ok(()); }
+    let previous = fs::read_to_string(&done)?;
+    if previous == "retired" { return Ok(()); }
+    let stamp = source_stamp(old)?;
+    if previous != stamp {
+        // Earlier builds used an empty completion marker even if DevDock
+        // still held the source. Verify every old entry before claiming it.
+        if !compare_tree(old, dest, Some(old))? || source_stamp(old)? != stamp { return Ok(()); }
+        fs::write(&done, &stamp)?;
+    }
+    if source_stamp(old)? != stamp { return Ok(()); }
+    if let Err(e) = quiet() {
+        warn(format!("Keeping {} until DevDock quits: {e}", old.display()));
+        return Ok(());
+    }
+    let stage = tempfile::tempdir_in(parent)?;
+    rename_exclusive(old, &stage.path().join("retired"))?;
+    fs::write(done, "retired")?;
+    stage.close()
+}
+
 fn store_pending(old: &Path, kind: &str) -> io::Result<bool> {
     let parent = old.parent().unwrap();
     Ok(!parent.join(format!(".hunt-{kind}-migrated")).try_exists()? &&
@@ -299,6 +370,7 @@ fn handoff_store(old: &Path, dest: &Path, kind: &str, quiet: &impl Fn() -> io::R
     if kind == "data" && !dest.join(UPGRADE_MARKER).try_exists()? {
         fs::File::create_new(dest.join(UPGRADE_MARKER))?.sync_all()?;
     }
+    if kind == "data" { fs::write(&intent, "retired")?; }
     rename_exclusive(&intent, &done)?;
     fs::File::open(parent)?.sync_all()
 }
@@ -494,6 +566,32 @@ mod tests {
         copy_store(&a, &b, &|| Ok(())).unwrap();
         assert!(!a.exists());
         assert_eq!(fs::read(b).unwrap(), b"settings");
+    }
+
+    #[test]
+    fn later_launch_retires_previously_imported_data_after_devdock_quits() {
+        let home = tempfile::tempdir().unwrap();
+        let support = home.path().join("Library/Application Support");
+        let old = support.join("DevDock");
+        let hunt = support.join("Hunt");
+        fs::create_dir_all(&old).unwrap();
+        fs::write(old.join("devdock-settings.json"), b"settings").unwrap();
+        fs::write(old.join("master-key.pem"), b"paired").unwrap();
+        verified_copy(&old, &hunt).unwrap();
+        fs::rename(hunt.join("devdock-settings.json"), hunt.join("hunt-settings.json")).unwrap();
+        fs::write(hunt.join(UPGRADE_MARKER), []).unwrap();
+        fs::write(hunt.join("new-file"), b"from Hunt").unwrap();
+        let launch = |busy| startup_paths(home.path(), None, None, || {
+            if busy { Err(io::Error::other("DevDock is shutting down")) } else { Ok(()) }
+        });
+        assert_eq!(launch(true).0, hunt);
+        assert!(old.exists());
+        fs::write(hunt.join("hunt-settings.json"), b"updated in Hunt").unwrap();
+        assert_eq!(launch(false).0, hunt);
+        assert_eq!(fs::read(hunt.join("hunt-settings.json")).unwrap(), b"updated in Hunt");
+        assert!(!old.exists());
+        assert_eq!(fs::read(hunt.join("master-key.pem")).unwrap(), b"paired");
+        assert_eq!(fs::read(hunt.join("new-file")).unwrap(), b"from Hunt");
     }
 
     #[test]

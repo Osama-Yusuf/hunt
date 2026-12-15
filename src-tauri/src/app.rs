@@ -224,7 +224,10 @@ fn start(res: std::path::PathBuf, desktop: bool) -> &'static crate::state::Ctx {
     };
     if ready && desktop && crate::migration::var_os("HUNT_STORAGE_ROOT").is_none() && !demo {
         if let Err(e) = crate::migration::login_item(&res, &data) { crate::migration::warn(format!("Login item migration: {e}")); }
-        crate::sources::jobs::Jobs::default().migrate(&data);
+        match crate::migration::wait_for_previous_quit() {
+            Ok(()) => crate::sources::jobs::Jobs::default().migrate(&data),
+            Err(e) => crate::migration::warn(format!("Job migration will retry on the next launch: {e}")),
+        }
     }
     let c = crate::state::init(res, data, settings, demo);
     tauri::async_runtime::spawn(c.ports_loop());
