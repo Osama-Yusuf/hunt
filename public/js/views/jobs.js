@@ -309,7 +309,7 @@
     return { text: a.length ? a.map(quote).join(' ') : j.program || '', editable: false };
   }
 
-  const editable = j => j.kind === 'cron' || (j.kind === 'launchd' && j.scope === 'user');
+  const editable = j => j.kind === 'cron' || (j.kind === 'launchd' && j.scope === 'user' && !j.pendingHandoff);
   const PRESETS = [['minutes', 'Minutes'], ['hours', 'Hours'], ['daily', 'Daily'], ['weekly', 'Weekly'], ['monthly', 'Monthly'], ['login', 'At login'], ['keepalive', 'Keep alive'], ['boot', 'At boot'], ['cron', 'Cron']];
   const ONLY = { login: 'launchd', keepalive: 'launchd', boot: 'cron', cron: 'cron' };
   // the Schedule kinds a scheduler offers
@@ -917,6 +917,7 @@
   const failed = j => !j.pid && j.lastExit > 0;
 
   function status(j) {
+    if (j.pendingHandoff) return '<span class="chip chip-idle" title="Log out and reopen Hunt after signing in to finish the rename">rename pending</span>';
     if (j.pid) return `<span class="chip chip-live" title="PID ${j.pid}">running</span>`;
     if (failed(j)) return `<span class="chip chip-dup" title="It last exited with status ${j.lastExit}">exit ${esc(String(j.lastExit))}</span>`;
     if (j.lastExit < 0) return `<span class="code" title="Last stopped by signal ${-j.lastExit}">stopped</span>`;

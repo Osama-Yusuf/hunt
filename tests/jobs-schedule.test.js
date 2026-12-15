@@ -105,6 +105,11 @@ test('job row menus: your jobs can change, system ones only copy and reveal', ()
   const sys = { id: 's', kind: 'launchd', scope: 'daemon', label: 'com.apple.y', path: '/System/Library/LaunchDaemons/com.apple.y.plist', program: '/usr/libexec/y', args: [] };
   assert.deepEqual(labels(menuHTML(sys, 1)), ['Show plist in Finder', 'Copy label', 'Copy command', 'Hide']);
   assert.match(menuHTML({ ...user, loaded: false }, 2), />Enable</);
+  for (const loaded of [true, false]) {
+    const pending = { ...user, loaded, pendingHandoff: true };
+    assert.deepEqual(labels(menuHTML(pending, 0)), ['Show plist in Finder', 'Copy label', 'Copy command', 'Hide']);
+    assert.match(jobsView.rowHTML(pending, 0), />rename pending</);
+  }
 });
 
 test('jobs default to your own; the system toggle brings the rest back', () => {

@@ -321,8 +321,25 @@ where F: Fn(String) -> Fut, Fut: std::future::Future<Output = Out> {
     }
 }
 
+// A parked plist is shared by all backend data directories. The journal also
+// covers interruptions before the old plist has been parked.
+fn pending_handoff(dir: &Path, data: &Path, label: &str) -> std::io::Result<bool> {
+    let Some(suffix) = label.strip_prefix("dev.hunt.").or_else(|| label.strip_prefix(OLD_PREFIX)) else { return Ok(false) };
+    if !valid_label(label) { return Ok(false); }
+    let old = format!("{OLD_PREFIX}{suffix}");
+    Ok(dir.join(format!("{old}.handoff")).try_exists()? ||
+        (data.join(format!(".handoff-{old}")).try_exists()? && dir.join(format!("{old}.plist")).try_exists()?))
+}
+
+fn guard_handoff(dir: &Path, data: &Path, label: &str) -> ApiResult<()> {
+    if pending_handoff(dir, data, label).map_err(io)? {
+        return Err(ApiErr::new(409, "Job rename pending. Log out and reopen Hunt after signing in."));
+    }
+    Ok(())
+}
+
 /// Every plist in the three launchd folders. `home` is passed in so tests can point it elsewhere
-pub fn launchd_jobs(home: &Path, list: &HashMap<String, (Option<i64>, Option<i64>)>, cache: &mut Cache, ids: &HashSet<String>) -> Vec<Value> {
+pub fn launchd_jobs(home: &Path, data: &Path, list: &HashMap<String, (Option<i64>, Option<i64>)>, cache: &mut Cache, ids: &HashSet<String>) -> Vec<Value> {
     let dirs = [(home.join("Library/LaunchAgents"), "user"), ("/Library/LaunchAgents".into(), "system-agent"), ("/Library/LaunchDaemons".into(), "daemon")];
     let (mut out, mut seen) = (vec![], HashSet::new());
     for (dir, scope) in dirs {
@@ -334,7 +351,12 @@ pub fn launchd_jobs(home: &Path, list: &HashMap<String, (Option<i64>, Option<i64
             if cache.get(&key).is_none_or(|c| c.0 != mtime) { let d = plist_json(&p, &KEYS);
                 cache.insert(key.clone(), (mtime, KEYS.iter().filter(|k| !d[**k].is_null()).map(|k| (k.to_string(), d[*k].clone())).collect())); }
             let mut row = launchd_job(&cache[&key].1, &key, scope, list);
-            if scope == "user" { row["app"] = json!(is_app(&cache[&key].1, home, ids)); }
+            if scope == "user" {
+                row["app"] = json!(is_app(&cache[&key].1, home, ids));
+                if pending_handoff(&dir, data, row["label"].as_str().unwrap_or("")).unwrap_or(true) {
+                    row["pendingHandoff"] = json!(true);
+                }
+            }
             out.push(row);
             seen.insert(key);
         }
@@ -349,11 +371,12 @@ impl Jobs {
             let (list, cron) = tokio::join!(run(LAUNCHCTL, &["list"], T), run(CRONTAB, &["-l"], T));
             let listed = list.code == 0;
             let list = parse_list(&list.stdout);
-            let h = home();
+            let h = self.home.clone();
+            let data = c.data.clone();
             let mut cache = std::mem::take(&mut *self.plists.lock().unwrap());
             let mut names = std::mem::take(&mut *self.names.lock().unwrap());
             let (mut jobs, cache, todo, mut names) = tokio::task::spawn_blocking(move || {
-                let mut j = launchd_jobs(&h, &list, &mut cache, &bundle_ids(&app_dirs()));
+                let mut j = launchd_jobs(&h, &data, &list, &mut cache, &bundle_ids(&app_dirs()));
                 let todo = name_rows(&mut j, &cache, &h, &mut names); (j, cache, todo, names) }).await.unwrap_or_default();
             probe_rows(&mut jobs, todo, &mut names, |p| async move { run("/usr/sbin/pkgutil", &["--file-info", &p], crate::util::SEC).await }).await;
             *self.names.lock().unwrap() = names;
@@ -807,10 +830,11 @@ impl Jobs {
     fn unload(&self, label: &str) -> ApiResult<()> { self.call(LAUNCHCTL, &["bootout", &format!("{}/{label}", domain())], None).map(|_| ()) }
 
     /// A launchd row Hunt may change: (label, plist path)
-    fn user_job(&self, j: &Value) -> ApiResult<(String, PathBuf)> {
+    fn user_job(&self, data: &Path, j: &Value) -> ApiResult<(String, PathBuf)> {
         let label = j["label"].as_str().unwrap_or("");
         if j["kind"] != "launchd" || j["scope"] != "user" { return Err(ApiErr::new(403, "Hunt only changes your own LaunchAgents")); }
         if !valid_label(label) { return Err(ApiErr::bad("That label has characters Hunt won't pass to launchctl")); }
+        guard_handoff(&self.home.join("Library/LaunchAgents"), data, label)?;
         // the file guard runs where a file is written (create, save, delete), not here
         Ok((label.to_string(), PathBuf::from(j["path"].as_str().unwrap_or(""))))
     }
@@ -846,6 +870,7 @@ impl Jobs {
                 let mkdir = self.advanced(&mut d, &p["advanced"])?;
                 let dir = self.home.join("Library/LaunchAgents");
                 std::fs::create_dir_all(&dir).map_err(io)?;
+                guard_handoff(&dir, data, label)?;
                 let path = dir.join(format!("{label}.plist"));
                 if path.symlink_metadata().is_ok() { return Err(ApiErr::bad("A job with that label exists")); }
                 let made = make_dir(mkdir)?;
@@ -880,7 +905,7 @@ impl Jobs {
             let off = if j["loaded"] == false { OFF } else { "" };
             return self.edit_cron(data, j["id"].as_str().unwrap_or(""), |l| format!("{off}{when} {}", cmd.unwrap_or_else(|| cron_split(l).1.to_string())), false);
         }
-        let (label, path) = self.user_job(&j)?;
+        let (label, path) = self.user_job(data, &j)?;
         let path = self.guard("user", &path)?;
         let cur = std::fs::read(&path).map_err(io)?;
         let conv = (self.runner)(PLUTIL, &["-convert", "json", "-o", "-", &path.to_string_lossy()], None);
@@ -952,7 +977,7 @@ impl Jobs {
         let mut jobs = Vec::new();
         for id in &ids {
             let j = self.job(&json!({ "id": id }))?;
-            if j["kind"] != "cron" { self.user_job(&j)?; }
+            if j["kind"] != "cron" { self.user_job(data, &j)?; }
             jobs.push(j);
         }
         let cron: Vec<&str> = jobs.iter().filter(|j| j["kind"] == "cron").filter_map(|j| j["id"].as_str()).collect();
@@ -977,7 +1002,7 @@ impl Jobs {
         if j["kind"] == "cron" {
             return self.edit_cron(data, j["id"].as_str().unwrap_or(""), |l| cron_toggle_line(l, on), false);
         }
-        let (label, path) = self.user_job(&j)?;
+        let (label, path) = self.user_job(data, &j)?;
         // enable/disable also flip launchd's override so the choice survives a login
         let target = format!("{}/{label}", domain());
         let loaded = self.live(&label).0;
@@ -989,7 +1014,7 @@ impl Jobs {
     pub fn delete(&self, data: &Path, p: &Value) -> ApiResult<Value> {
         let j = self.job(p)?;
         if j["kind"] == "cron" { return self.edit_cron(data, j["id"].as_str().unwrap_or(""), |l| l.to_string(), true); }
-        let (label, path) = self.user_job(&j)?;
+        let (label, path) = self.user_job(data, &j)?;
         let path = self.guard("user", &path)?;
         backup(data, &format!("launchd.{label}"), &std::fs::read(&path).map_err(io)?)?;
         if j["loaded"] == true { self.stop(&label)?; }
@@ -999,8 +1024,8 @@ impl Jobs {
         Ok(json!({}))
     }
 
-    pub fn run_now(&self, _: &Path, p: &Value) -> ApiResult<Value> {
-        let (label, _) = self.user_job(&self.job(p)?)?;
+    pub fn run_now(&self, data: &Path, p: &Value) -> ApiResult<Value> {
+        let (label, _) = self.user_job(data, &self.job(p)?)?;
         if self.live(&label).1 { return Err(ApiErr::bad("Already running")); }
         self.call(LAUNCHCTL, &["kickstart", &format!("{}/{label}", domain())], None).map(|_| json!({}))
     }
@@ -1352,7 +1377,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("com.t.plist"), r#"<?xml version="1.0"?><plist version="1.0"><dict><key>Label</key><string>com.t</string><key>StartInterval</key><integer>60</integer></dict></plist>"#).unwrap();
         let mut cache = Cache::new();
-        let jobs = launchd_jobs(&home, &HashMap::new(), &mut cache, &HashSet::new());
+        let jobs = launchd_jobs(&home, &home, &HashMap::new(), &mut cache, &HashSet::new());
         assert_eq!(cache.len(), jobs.len());
         let j = jobs.iter().find(|j| j["scope"] == "user").unwrap();
         assert_eq!((j["label"].clone(), j["schedule"]["interval"].clone(), j["loaded"].clone()), (json!("com.t"), json!(60), json!(false)));
@@ -1553,6 +1578,18 @@ mod tests {
             jobs.migrate(&data);
             assert!(source.with_extension("handoff").exists() && !source.exists() && dest.exists() && !data.join(".hunt-jobs-migrated").exists());
             assert!(calls.lock().unwrap().iter().any(|s| s.ends_with(&format!("disable {}/dev.devdock.sync", domain()))));
+            let scan = || launchd_jobs(&jobs.home, &data, &HashMap::new(), &mut Cache::new(), &HashSet::new());
+            let row = scan().into_iter().find(|j| j["label"] == "dev.hunt.sync").unwrap();
+            assert_eq!(row["pendingHandoff"], true);
+            let action = json!({ "id": row["id"], "enable": true, "command": "test" });
+            *jobs.last.lock().unwrap() = vec![row];
+            let count = calls.lock().unwrap().len();
+            assert!(jobs.toggle(&data, &action).is_err());
+            assert!(jobs.delete(&data, &action).is_err());
+            assert!(jobs.save(&data, &action).is_err());
+            assert!(jobs.run_now(&data, &action).is_err());
+            assert!(jobs.bulk(&data, &json!({ "op": "delete", "ids": [action["id"]] })).is_err());
+            assert_eq!(calls.lock().unwrap().len(), count);
             // A second app start in this login, then a new login.
             *state.lock().unwrap() = "-\t0\tdev.devdock.sync".into();
             jobs.migrate(&data);
@@ -1560,6 +1597,7 @@ mod tests {
             *state.lock().unwrap() = "42\t0\tdev.hunt.sync".into();
             jobs.migrate(&data);
             assert!(!source.exists() && dest.exists() && data.join(".hunt-jobs-migrated").exists());
+            assert!(scan().iter().all(|j| j["pendingHandoff"] != true));
             assert!(!calls.lock().unwrap().iter().any(|s| s.contains(" bootout ") || s.contains(" bootstrap ")));
             std::fs::remove_dir_all(data.parent().unwrap()).unwrap();
         }
