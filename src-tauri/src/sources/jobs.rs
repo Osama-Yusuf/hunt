@@ -652,9 +652,9 @@ impl Jobs {
             if !entry.file_type().is_ok_and(|t| t.is_file()) || path.extension().is_none_or(|x| x != "plist") { continue; }
             let Some(label) = path.file_stem().and_then(|x| x.to_str()) else { continue };
             if let Some(suffix) = label.strip_prefix(OLD_PREFIX) {
-                if let Err(e) = self.migrate_label(data, &path, label, &format!("dev.hunt.{suffix}")) {
-                    complete = false;
-                    eprintln!("Keeping {label} for a later migration: {}", e.msg);
+                match self.migrate_label(data, &path, label, &format!("dev.hunt.{suffix}")) {
+                    Ok(finished) => complete &= finished,
+                    Err(e) => { complete = false; eprintln!("Keeping {label} for a later migration: {}", e.msg); }
                 }
             }
         }
@@ -682,45 +682,90 @@ impl Jobs {
         Ok(())
     }
 
-    fn migrate_label(&self, data: &Path, path: &Path, label: &str, new: &str) -> ApiResult<()> {
+    fn migrate_label(&self, data: &Path, path: &Path, label: &str, new: &str) -> ApiResult<bool> {
         let mut doc = plist::Value::from_file(self.guard("user", path)?).map_err(|e| ApiErr::bad(e.to_string()))?;
         let dict = doc.as_dictionary_mut().ok_or_else(|| ApiErr::bad("Expected a plist dictionary"))?;
         if !valid_label(label) { return Err(ApiErr::bad("Unsupported launchd label")); }
         if dict.get("Label").and_then(plist::Value::as_string) != Some(label) { return Err(ApiErr::bad("Label differs from the filename")); }
         let default_disabled = dict.get("Disabled").and_then(plist::Value::as_boolean).unwrap_or(false);
+        // Only swap simple interval/calendar jobs live. Other launchd keys
+        // (including RunAtLoad and dictionary-valued KeepAlive) can start work on load.
+        let passive = dict.keys().all(|k| matches!(k.as_str(),
+            "Label" | "Program" | "ProgramArguments" | "StartInterval" | "StartCalendarInterval" |
+            "StandardErrorPath" | "StandardOutPath" | "WorkingDirectory" | "EnvironmentVariables" |
+            "Disabled" | "ProcessType" | "Nice" | "LowPriorityIO" | "ThrottleInterval"));
         dict.insert("Label".into(), new.into());
         let dest = path.with_file_name(format!("{new}.plist"));
         if dest.symlink_metadata().is_ok_and(|m| m.is_symlink()) { return Err(ApiErr::bad("Destination is a symbolic link")); }
         let dest = self.guard("user", &dest)?;
-        backup(data, &format!("migration.{label}"), &std::fs::read(path).map_err(io)?)?;
-        if dest.try_exists().map_err(io)? && plist::Value::from_file(&dest).ok().as_ref() != Some(&doc) {
+        let staged_before = dest.try_exists().map_err(io)?;
+        if staged_before && plist::Value::from_file(&dest).ok().as_ref() != Some(&doc) {
             return Err(ApiErr::bad("A different job already uses the new label"));
         }
         let overrides = self.call(LAUNCHCTL, &["print-disabled", &domain()], None)?;
-        let key = format!("\"{label}\"");
-        let value = overrides.stdout.lines().filter_map(|l| l.trim().split_once(" => "))
-            .find(|(k, _)| *k == key).map(|(_, v)| v.trim_end_matches([',', ';']));
-        let disabled = match value {
-            Some("disabled" | "true") => true,
-            Some("enabled" | "false") => false,
-            None => default_disabled,
-            Some(_) => return Err(ApiErr::bad("Unknown launchd override")),
+        let disabled = |name: &str| -> ApiResult<bool> {
+            let key = format!("\"{name}\"");
+            match overrides.stdout.lines().filter_map(|l| l.trim().split_once(" => "))
+                .find(|(k, _)| *k == key).map(|(_, v)| v.trim_end_matches([',', ';'])) {
+                Some("disabled" | "true") => Ok(true),
+                Some("enabled" | "false") => Ok(false),
+                None => Ok(default_disabled),
+                Some(_) => Err(ApiErr::bad("Unknown launchd override")),
+            }
         };
-        self.call(LAUNCHCTL, &[if disabled { "disable" } else { "enable" }, &format!("{}/{new}", domain())], None)?;
-        let mut staged = tempfile::NamedTempFile::new_in(dest.parent().unwrap()).map_err(io)?;
-        doc.to_writer_xml(&mut staged).map_err(|e| ApiErr::bad(e.to_string()))?;
-        staged.as_file().sync_all().map_err(io)?;
-        match staged.persist_noclobber(&dest) {
-            Ok(_) => {}
-            Err(e) if e.error.kind() == std::io::ErrorKind::AlreadyExists &&
-                plist::Value::from_file(&dest).ok().as_ref() == Some(&doc) => {}
-            Err(e) => return Err(io(e.error)),
+        let list = self.call(LAUNCHCTL, &["list"], None)?;
+        let mut lines = list.stdout.lines();
+        if lines.next() != Some("PID\tStatus\tLabel") {
+            return Err(ApiErr::bad("Could not determine launchd job state"));
         }
-        if !disabled && !self.live(new).0 {
-            self.load(&dest)?;
+        let pid = |name: &str| lines.clone().find_map(|line| {
+            let (pid, rest) = line.split_once('\t')?;
+            let (_, job) = rest.split_once('\t')?;
+            (job == name).then_some(pid)
+        });
+        let old_pid = pid(label);
+        let new_loaded = pid(new).is_some();
+        let old_disabled = disabled(label)?;
+        let pending = data.join(format!(".handoff-{label}"));
+        let deferred_before = pending.try_exists().map_err(io)?;
+        let new_disabled = if deferred_before { disabled(new)? } else { old_disabled };
+        let deferred = deferred_before || !passive || old_pid.is_some_and(|p| p != "-");
+        let wait_for_login = deferred && (old_pid.is_some() || !(new_loaded || new_disabled));
+
+        if !deferred_before {
+            self.call(LAUNCHCTL, &[if new_disabled { "disable" } else { "enable" }, &format!("{}/{new}", domain())], None)?;
         }
-        self.stop(label)?;
-        self.write("user", path, None)
+        let staged = if staged_before { None } else {
+            backup(data, &format!("migration.{label}"), &std::fs::read(path).map_err(io)?)?;
+            let mut file = tempfile::NamedTempFile::new_in(dest.parent().unwrap()).map_err(io)?;
+            doc.to_writer_xml(&mut file).map_err(|e| ApiErr::bad(e.to_string()))?;
+            file.as_file().sync_all().map_err(io)?;
+            Some(file)
+        };
+        if wait_for_login {
+            // Record which override to use on retry before disabling future loads
+            // of the legacy plist. Its live instance stays registered until logout.
+            if !deferred_before {
+                std::fs::create_dir_all(data).and_then(|_| std::fs::write(&pending, [])).map_err(io)?;
+            }
+            if !old_disabled {
+                self.call(LAUNCHCTL, &["disable", &format!("{}/{label}", domain())], None)?;
+            }
+        }
+        if let Some(file) = staged {
+            match file.persist_noclobber(&dest) {
+                Ok(_) => {}
+                Err(e) if e.error.kind() == std::io::ErrorKind::AlreadyExists &&
+                    plist::Value::from_file(&dest).ok().as_ref() == Some(&doc) => {}
+                Err(e) => return Err(io(e.error)),
+            }
+        }
+        if wait_for_login { return Ok(false); }
+        if old_pid.is_some() { self.unload(label)?; }
+        if !new_disabled && !new_loaded { self.load(&dest)?; }
+        self.write("user", path, None)?;
+        if deferred_before { std::fs::remove_file(pending).map_err(io)?; }
+        Ok(true)
     }
 
     fn lint(&self, path: &Path) -> ApiResult<()> { self.call(PLUTIL, &["-lint", &path.to_string_lossy()], None).map(|_| ()) }
@@ -1339,6 +1384,7 @@ mod tests {
                 (PLUTIL, Some("-convert")) if args[1] == "xml1" => { std::fs::write(args[3], stdin.unwrap()).unwrap(); ok("") }
                 (PLUTIL, Some("-convert")) => ok(&plist),
                 // launchd as a flag: bootstrap loads, bootout unloads, print sees it
+                (LAUNCHCTL, Some("list")) => ok("PID\tStatus\tLabel\n-\t0\tdev.devdock.sync\n"),
                 (LAUNCHCTL, Some("bootstrap")) => { *up.lock().unwrap() = true; ok("") }
                 (LAUNCHCTL, Some("bootout")) => { *up.lock().unwrap() = false; ok("") }
                 (LAUNCHCTL, Some("print")) if !*up.lock().unwrap() => Out { code: 113, stdout: String::new(), stderr: "Could not find service".into() },
@@ -1377,10 +1423,52 @@ mod tests {
         let calls = calls.lock().unwrap();
         let bootstrap = calls.iter().position(|s| s.contains(" bootstrap ")).unwrap();
         let bootout = calls.iter().position(|s| s.contains(" bootout ")).unwrap();
-        assert!(bootstrap < bootout);
+        assert!(bootout < bootstrap);
         assert_eq!(calls.iter().filter(|s| s.contains(" bootstrap ")).count(), 1);
         assert_eq!(*cron.lock().unwrap(), format!("# keep\n{OFF}@daily echo  old\n"));
         std::fs::remove_dir_all(data.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn migration_defers_active_and_login_jobs_until_launchd_loads_the_replacement() {
+        for (tag, trigger, pid) in [("login", Some("RunAtLoad"), "-"),
+            ("keep", Some("KeepAlive"), "-"), ("busy", None, "123")] {
+            let (mut jobs, data, calls, _) = fake(tag, "", "");
+            let dir = jobs.home.join("Library/LaunchAgents");
+            let source = dir.join("dev.devdock.sync.plist");
+            let dest = dir.join("dev.hunt.sync.plist");
+            let mut dict = plist::Dictionary::new();
+            dict.insert("Label".into(), "dev.devdock.sync".into());
+            dict.insert("Program".into(), "/usr/bin/false".into());
+            if let Some(key) = trigger { dict.insert(key.into(), true.into()); }
+            plist::to_file_xml(&source, &dict).unwrap();
+            let state = Arc::new(Mutex::new(format!("{pid}\t0\tdev.devdock.sync")));
+            let list = state.clone();
+            let old_disabled = Mutex::new(false);
+            let runner = jobs.runner;
+            jobs.runner = Box::new(move |file, args, stdin| {
+                let mut out = runner(file, args, stdin);
+                match args.first() {
+                    Some(&"list") => out.stdout = format!("PID\tStatus\tLabel\n{}", list.lock().unwrap()),
+                    Some(&"disable") if args[1].ends_with("/dev.devdock.sync") => *old_disabled.lock().unwrap() = true,
+                    Some(&"print-disabled") if *old_disabled.lock().unwrap() => out.stdout = "\"dev.devdock.sync\" => disabled".into(),
+                    _ => {}
+                }
+                out
+            });
+            jobs.migrate(&data);
+            assert!(source.exists() && dest.exists() && !data.join(".hunt-jobs-migrated").exists());
+            assert!(calls.lock().unwrap().iter().any(|s| s.ends_with(&format!("disable {}/dev.devdock.sync", domain()))));
+            // A second app start in this login, then a new login.
+            *state.lock().unwrap() = "-\t0\tdev.devdock.sync".into();
+            jobs.migrate(&data);
+            assert!(source.exists());
+            *state.lock().unwrap() = "42\t0\tdev.hunt.sync".into();
+            jobs.migrate(&data);
+            assert!(!source.exists() && dest.exists() && data.join(".hunt-jobs-migrated").exists());
+            assert!(!calls.lock().unwrap().iter().any(|s| s.contains(" bootout ") || s.contains(" bootstrap ")));
+            std::fs::remove_dir_all(data.parent().unwrap()).unwrap();
+        }
     }
 
     fn backups(data: &Path) -> usize { std::fs::read_dir(data.join("jobs-backup")).map(|d| d.count()).unwrap_or(0) }
