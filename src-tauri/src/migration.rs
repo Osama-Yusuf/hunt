@@ -30,18 +30,32 @@ pub fn var(name: &str) -> Result<String, std::env::VarError> {
         .map_err(std::env::VarError::NotUnicode)
 }
 
-// Check both bundled releases and the unbundled executable (including serve mode).
+// The legacy executable dispatches run-agent before initializing desktop state.
+pub fn previous_uses_store(pid: i32) -> bool {
+    uses_store(crate::procs::argv(pid).as_deref())
+}
+
+fn uses_store(argv: Option<&[String]>) -> bool {
+    argv.and_then(|args| args.get(1)).is_none_or(|arg| arg != "run-agent")
+}
+
 pub fn require_previous_quit() -> io::Result<()> {
     use objc2_app_kit::NSRunningApplication;
     let apps = NSRunningApplication::runningApplicationsWithBundleIdentifier(
         &objc2_foundation::NSString::from_str(OLD_ID));
-    if apps.count() == 0 {
-        let status = std::process::Command::new("/usr/bin/pgrep")
-            .args(["-ix", "devdock"]).stdout(std::process::Stdio::null()).status()?;
-        if status.code() == Some(1) { return Ok(()); }
-        if !status.success() { return Err(io::Error::other("Could not check for DevDock")); }
+    let busy = || io::Error::other("Quit DevDock before opening Hunt");
+    if apps.iter().any(|app| previous_uses_store(app.processIdentifier())) { return Err(busy()); }
+
+    // Unbundled desktop and serve processes can open the same user's store.
+    let matches = std::process::Command::new("/usr/bin/pgrep")
+        .args(["-ix", "-u", &unsafe { libc::geteuid() }.to_string(), "devdock"]).output()?;
+    if matches.status.code() == Some(1) { return Ok(()); }
+    if !matches.status.success() { return Err(io::Error::other("Could not check for DevDock")); }
+    for pid in String::from_utf8_lossy(&matches.stdout).split_whitespace() {
+        let pid = pid.parse().map_err(|_| io::Error::other("Invalid PID from pgrep"))?;
+        if previous_uses_store(pid) { return Err(busy()); }
     }
-    Err(io::Error::other("Quit DevDock before opening Hunt"))
+    Ok(())
 }
 
 fn same_tree(a: &Path, b: &Path) -> io::Result<bool> {
@@ -271,6 +285,16 @@ pub fn expired_cookie(port: u16) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_agent_runners_can_survive_shared_store_migration() {
+        let argv = |args: &[&str]| args.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert!(!uses_store(Some(&argv(&["/Applications/DevDock.app/Contents/MacOS/DevDock", "run-agent", "/tmp/run 1"]))));
+        for args in [vec!["DevDock"], vec!["DevDock", "serve"], vec!["DevDock", "--flag", "run-agent"]] {
+            assert!(uses_store(Some(&argv(&args))));
+        }
+        assert!(uses_store(None));
+    }
 
     #[test]
     fn old_login_item_retires_only_after_new_registration_is_enabled() {

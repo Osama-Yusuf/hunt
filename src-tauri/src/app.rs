@@ -230,7 +230,7 @@ fn focus_previous() -> bool {
     use objc2_app_kit::{NSApplicationActivationOptions, NSRunningApplication};
     let apps = NSRunningApplication::runningApplicationsWithBundleIdentifier(
         &objc2_foundation::NSString::from_str(crate::migration::OLD_ID));
-    apps.firstObject().is_some_and(|app| crate::migration::wake_previous() ||
+    apps.iter().find(|app| crate::migration::previous_uses_store(app.processIdentifier())).is_some_and(|app| crate::migration::wake_previous() ||
         app.activateWithOptions(NSApplicationActivationOptions::empty()))
 }
 
