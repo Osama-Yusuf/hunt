@@ -1,0 +1,9 @@
+{
+  "bundle": {
+    "macOS": {
+      "files": {
+        "Resources/native/devdock-key": "../native/hunt-key"
+      }
+    }
+  }
+}

@@ -2,6 +2,7 @@
 set -eu
 target="$(uname -m)-apple-macos13.0"
 swiftc -target "$target" -O native/hunt-key.swift -o native/hunt-key
+codesign --force --sign - native/hunt-key
 bridge=build/LoginMigration.app
 mkdir -p "$bridge/Contents/MacOS"
 cp native/login-migration/Info.plist "$bridge/Contents/Info.plist"
