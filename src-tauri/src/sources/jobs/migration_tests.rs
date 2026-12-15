@@ -1,0 +1,236 @@
+use super::*;
+
+#[test]
+fn migration_preserves_schedule_and_retries_conflicts() {
+    let (j, data, calls, cron) = fake("rename", "# keep\n#devdock-off# @daily echo  old\n", "");
+    let label = format!("{OLD_PREFIX}sync");
+    let dir = j.home.join("Library/LaunchAgents");
+    let source = dir.join(format!("{label}.plist"));
+    let dest = dir.join("dev.hunt.sync.plist");
+    let mut dict = plist::Dictionary::new();
+    for (k, v) in [("Label", label.as_str()), ("Program", "/usr/bin/true"), ("StandardOutPath", "/custom/old.log")] {
+        dict.insert(k.into(), v.into());
+    }
+    dict.insert("StartInterval".into(), 300i64.into());
+    plist::to_file_binary(&source, &dict).unwrap();
+    std::fs::write(&dest, "keep").unwrap();
+    j.migrate(&data);
+    assert!(source.exists());
+    assert_eq!(std::fs::read(&dest).unwrap(), b"keep");
+    std::fs::remove_file(&dest).unwrap();
+    j.migrate(&data);
+    j.migrate(&data);
+    assert!(!source.exists());
+    dict.insert("Label".into(), "dev.hunt.sync".into());
+    assert_eq!(plist::Value::from_file(dest).unwrap(), plist::Value::Dictionary(dict));
+    let calls = calls.lock().unwrap();
+    let bootstrap = calls.iter().position(|s| s.contains(" bootstrap ")).unwrap();
+    let bootout = calls.iter().position(|s| s.contains(" bootout ")).unwrap();
+    assert!(bootout < bootstrap);
+    assert_eq!(calls.iter().filter(|s| s.contains(" bootstrap ")).count(), 1);
+    assert_eq!(*cron.lock().unwrap(), format!("# keep\n{OFF}@daily echo  old\n"));
+    std::fs::remove_dir_all(data.parent().unwrap()).unwrap();
+}
+
+#[test]
+fn migration_rejects_foreign_loaded_label_and_resumes_failed_bootstrap() {
+    let (mut jobs, data, calls, _) = fake("foreign", "", "");
+    let dir = jobs.home.join("Library/LaunchAgents");
+    let source = dir.join("dev.devdock.sync.plist");
+    let dest = dir.join("dev.hunt.sync.plist");
+    let mut dict = plist::Dictionary::new();
+    dict.insert("Label".into(), "dev.devdock.sync".into());
+    dict.insert("StartInterval".into(), 300i64.into());
+    plist::to_file_xml(&source, &dict).unwrap();
+    let phase = Arc::new(Mutex::new(0));
+    let mode = phase.clone();
+    let runner = jobs.runner;
+    jobs.runner = Box::new(move |file, args, stdin| {
+        let mut out = runner(file, args, stdin);
+        match (*mode.lock().unwrap(), args.first()) {
+            (0, Some(&"list")) => out.stdout.push_str("-\t0\tdev.hunt.sync\n"),
+            (0, Some(&"print")) if args[1].ends_with("/dev.hunt.sync") =>
+                out.stdout = "path = /Library/LaunchAgents/foreign.plist".into(),
+            (1, Some(&"bootstrap")) => out.code = 1,
+            (2, Some(&"list")) => out.stdout = "PID\tStatus\tLabel\n".into(),
+            _ => {}
+        }
+        out
+    });
+    jobs.migrate(&data);
+    assert!(source.exists() && !dest.exists());
+    assert!(!calls.lock().unwrap().iter().any(|s| s.contains(" enable ") || s.contains(" disable ")));
+    *phase.lock().unwrap() = 1;
+    jobs.migrate(&data);
+    assert!(!source.exists() && dest.exists() && source.with_extension("handoff").exists());
+    *phase.lock().unwrap() = 2;
+    jobs.migrate(&data);
+    assert!(dest.exists() && data.join(".hunt-jobs-migrated").exists());
+    assert!(!source.with_extension("handoff").exists());
+    std::fs::remove_dir_all(data.parent().unwrap()).unwrap();
+}
+
+#[test]
+fn migrating_an_unloaded_job_preserves_its_session_state() {
+    let (mut jobs, data, calls, _) = fake("unloaded", "", "");
+    let dir = jobs.home.join("Library/LaunchAgents");
+    let source = dir.join("dev.devdock.sync.plist");
+    let mut dict = plist::Dictionary::new();
+    dict.insert("Label".into(), "dev.devdock.sync".into());
+    dict.insert("StartInterval".into(), 60i64.into());
+    plist::to_file_xml(&source, &dict).unwrap();
+    let runner = jobs.runner;
+    jobs.runner = Box::new(move |file, args, stdin| {
+        let mut out = runner(file, args, stdin);
+        if args.first() == Some(&"list") { out.stdout = "PID\tStatus\tLabel\n".into(); }
+        out
+    });
+    jobs.migrate(&data);
+    assert!(dir.join("dev.hunt.sync.plist").is_file() && !source.exists());
+    assert!(data.join(".hunt-jobs-migrated").is_file());
+    assert!(!calls.lock().unwrap().iter().any(|s| s.contains(" bootstrap ") || s.contains(" bootout ")));
+    std::fs::remove_dir_all(data.parent().unwrap()).unwrap();
+}
+
+#[test]
+fn migration_defers_active_and_login_jobs_until_launchd_loads_the_replacement() {
+    for (tag, trigger, pid) in [("login", Some("RunAtLoad"), "-"),
+        ("keep", Some("KeepAlive"), "-"), ("busy", None, "123")] {
+        let (mut jobs, data, calls, _) = fake(tag, "", "");
+        let dir = jobs.home.join("Library/LaunchAgents");
+        let source = dir.join("dev.devdock.sync.plist");
+        let dest = dir.join("dev.hunt.sync.plist");
+        let mut dict = plist::Dictionary::new();
+        dict.insert("Label".into(), "dev.devdock.sync".into());
+        dict.insert("Program".into(), "/usr/bin/false".into());
+        if let Some(key) = trigger { dict.insert(key.into(), true.into()); }
+        plist::to_file_xml(&source, &dict).unwrap();
+        let state = Arc::new(Mutex::new(format!("{pid}\t0\tdev.devdock.sync")));
+        let list = state.clone();
+        let old_disabled = Mutex::new(false);
+        let runner = jobs.runner;
+        jobs.runner = Box::new(move |file, args, stdin| {
+            let mut out = runner(file, args, stdin);
+            match args.first() {
+                Some(&"list") => out.stdout = format!("PID\tStatus\tLabel\n{}", list.lock().unwrap()),
+                Some(&"disable") if args[1].ends_with("/dev.devdock.sync") => *old_disabled.lock().unwrap() = true,
+                Some(&"print-disabled") if *old_disabled.lock().unwrap() => out.stdout = "\"dev.devdock.sync\" => disabled".into(),
+                _ => {}
+            }
+            out
+        });
+        jobs.migrate(&data);
+        assert!(source.with_extension("handoff").exists() && !source.exists() && dest.exists() && !data.join(".hunt-jobs-migrated").exists());
+        assert!(calls.lock().unwrap().iter().any(|s| s.ends_with(&format!("disable {}/dev.devdock.sync", domain()))));
+        let scan = || launchd_jobs(&jobs.home, &data, &HashMap::new(), &mut Cache::new(), &HashSet::new());
+        let row = scan().into_iter().find(|j| j["label"] == "dev.hunt.sync").unwrap();
+        assert_eq!(row["pendingHandoff"], true);
+        let action = json!({ "id": row["id"], "enable": true, "command": "test" });
+        *jobs.last.lock().unwrap() = vec![row];
+        let count = calls.lock().unwrap().len();
+        assert!(jobs.toggle(&data, &action).is_err());
+        assert!(jobs.delete(&data, &action).is_err());
+        assert!(jobs.save(&data, &action).is_err());
+        assert!(jobs.run_now(&data, &action).is_err());
+        assert!(jobs.bulk(&data, &json!({ "op": "delete", "ids": [action["id"]] })).is_err());
+        assert_eq!(calls.lock().unwrap().len(), count);
+        // A second app start in this login, then a new login.
+        *state.lock().unwrap() = "-\t0\tdev.devdock.sync".into();
+        jobs.migrate(&data);
+        assert!(source.with_extension("handoff").exists());
+        *state.lock().unwrap() = "42\t0\tdev.hunt.sync".into();
+        jobs.migrate(&data);
+        assert!(!source.exists() && dest.exists() && data.join(".hunt-jobs-migrated").exists());
+        assert!(scan().iter().all(|j| j["pendingHandoff"] != true));
+        assert!(!calls.lock().unwrap().iter().any(|s| s.contains(" bootout ") || s.contains(" bootstrap ")));
+        std::fs::remove_dir_all(data.parent().unwrap()).unwrap();
+    }
+}
+
+#[test]
+fn migration_copies_nested_logs_and_retries_without_clobbering() {
+    use std::fs;
+    use std::os::unix::fs::symlink;
+    let (mut jobs, data, calls, _) = fake("logs", "", "");
+    let runner = jobs.runner;
+    jobs.runner = Box::new(move |file, args, stdin| {
+        let mut out = runner(file, args, stdin);
+        if args.first() == Some(&"list") { out.stdout = "PID\tStatus\tLabel\n".into(); }
+        out
+    });
+    let dir = jobs.home.join("Library/LaunchAgents");
+    let source = dir.join("dev.devdock.sync.plist");
+    let old = jobs.home.join("Library/Logs/DevDock");
+    let new = jobs.home.join("Library/Logs/Hunt");
+    let rel = "daily/stdout.log";
+    fs::create_dir_all(old.join("daily")).unwrap();
+    fs::create_dir_all(&new).unwrap();
+    fs::write(old.join(rel), b"log\0bytes").unwrap();
+    fs::write(old.join("unrelated"), b"keep").unwrap();
+    let outside = jobs.home.join("elsewhere");
+    fs::create_dir(&outside).unwrap();
+    symlink(&outside, new.join("daily")).unwrap();
+    let mut dict = plist::Dictionary::new();
+    dict.insert("Label".into(), "dev.devdock.sync".into());
+    dict.insert("RunAtLoad".into(), true.into());
+    for (key, name) in [("StandardOutPath", rel), ("StandardErrorPath", "missing/stderr")] {
+        dict.insert(key.into(), old.join(name).to_str().unwrap().into());
+    }
+    plist::to_file_binary(&source, &dict).unwrap();
+    jobs.migrate(&data);
+    assert!(source.exists() && !outside.join("stdout.log").exists());
+    fs::remove_file(new.join("daily")).unwrap();
+    fs::create_dir(new.join("daily")).unwrap();
+    fs::write(new.join(rel), b"other log").unwrap();
+    jobs.migrate(&data);
+    assert_eq!(fs::read(new.join(rel)).unwrap(), b"other log");
+    assert_eq!(fs::read(old.join(rel)).unwrap(), b"log\0bytes");
+    assert!(data.join(".handoff-dev.devdock.sync").exists() && source.exists());
+    fs::remove_file(new.join(rel)).unwrap();
+    jobs.migrate(&data);
+    assert!(data.join(".hunt-jobs-migrated").exists());
+    let dest = plist::Value::from_file(dir.join("dev.hunt.sync.plist")).unwrap();
+    let dest = dest.as_dictionary().unwrap();
+    for (key, name) in [("StandardOutPath", rel), ("StandardErrorPath", "missing/stderr")] {
+        assert_eq!(dest[key].as_string(), new.join(name).to_str());
+    }
+    assert_eq!(fs::read(new.join(rel)).unwrap(), b"log\0bytes");
+    assert!(!old.join("daily").exists() && new.join("missing").is_dir());
+    assert_eq!(fs::read(old.join("unrelated")).unwrap(), b"keep");
+    assert!(!calls.lock().unwrap().iter().any(|c| c.contains(" bootstrap ") || c.contains(" kickstart ")));
+    fs::remove_dir_all(data.parent().unwrap()).unwrap();
+}
+
+#[test]
+fn migration_keeps_live_writes_through_deferred_log_handoff() {
+    use std::{fs, io::Write};
+    let (mut jobs, data, calls, _) = fake("live-logs", "", "");
+    let dir = jobs.home.join("Library/LaunchAgents");
+    let old = jobs.home.join("Library/Logs/DevDock");
+    let new = jobs.home.join("Library/Logs/Hunt");
+    fs::create_dir_all(&old).unwrap();
+    let mut log = fs::File::create(old.join("combined")).unwrap();
+    log.write_all(b"before ").unwrap();
+    let mut dict = plist::Dictionary::new();
+    dict.insert("Label".into(), "dev.devdock.sync".into());
+    dict.insert("RunAtLoad".into(), true.into());
+    for field in ["StandardOutPath", "StandardErrorPath"] {
+        dict.insert(field.into(), old.join("combined").to_str().unwrap().into());
+    }
+    plist::to_file_xml(dir.join("dev.devdock.sync.plist"), &dict).unwrap();
+    jobs.migrate(&data);
+    assert!(dir.join("dev.devdock.sync.handoff").exists() && old.join("combined").is_file());
+    log.write_all(b"during ").unwrap();
+    let runner = jobs.runner;
+    jobs.runner = Box::new(move |file, args, stdin| {
+        let mut out = runner(file, args, stdin);
+        if args.first() == Some(&"list") { out.stdout = "PID\tStatus\tLabel\n-\t0\tdev.hunt.sync\n".into(); }
+        out
+    });
+    jobs.migrate(&data);
+    log.write_all(b"after").unwrap();
+    assert_eq!(fs::read(new.join("combined")).unwrap(), b"before during after");
+    assert!(!old.exists() && data.join(".hunt-jobs-migrated").is_file());
+    assert!(!calls.lock().unwrap().iter().any(|c| c.contains(" bootstrap ") || c.contains(" kickstart ")));
+    fs::remove_dir_all(data.parent().unwrap()).unwrap();
+}

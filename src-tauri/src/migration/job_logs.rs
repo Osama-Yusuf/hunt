@@ -1,0 +1,154 @@
+//! Migrate only stdout/stderr files named in the parked job's original plist.
+use std::os::unix::fs::MetadataExt;
+use std::{
+    fs, io,
+    path::{Component, Path, PathBuf},
+};
+
+pub(crate) struct JobLogs {
+    home: PathBuf,
+    old: PathBuf,
+    new: PathBuf,
+    files: Vec<PathBuf>,
+}
+
+impl JobLogs {
+    pub(crate) fn rewrite(home: &Path, dict: &mut plist::Dictionary) -> Self {
+        let old = home.join("Library/Logs/DevDock");
+        let new = home.join("Library/Logs/Hunt");
+        let mut files = Vec::new();
+        for field in ["StandardOutPath", "StandardErrorPath"] {
+            let Some(path) = dict.get(field).and_then(plist::Value::as_string) else {
+                continue;
+            };
+            let Ok(rel) = Path::new(path).strip_prefix(&old) else {
+                continue;
+            };
+            if rel.as_os_str().is_empty()
+                || !rel.components().all(|c| matches!(c, Component::Normal(_)))
+            {
+                continue;
+            }
+            let rel = rel.to_owned();
+            dict.insert(field.into(), new.join(&rel).to_str().unwrap().into());
+            if !files.contains(&rel) {
+                files.push(rel);
+            }
+        }
+        Self {
+            home: home.into(),
+            old,
+            new,
+            files,
+        }
+    }
+
+    // Inspect each component before using it, including missing destination directories.
+    fn directories(&self, dir: &Path, create: bool) -> io::Result<()> {
+        let mut path = self.home.clone();
+        for name in dir.strip_prefix(&self.home).unwrap() {
+            path.push(name);
+            match path.symlink_metadata() {
+                Ok(m) if m.is_dir() => {}
+                Ok(_) => {
+                    return Err(io::Error::other(format!(
+                        "Expected log directory at {}",
+                        path.display()
+                    )));
+                }
+                Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                    if !create {
+                        break;
+                    }
+                    fs::create_dir(&path)?;
+                }
+                Err(e) => return Err(e),
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn stage(&self, loaded: bool) -> io::Result<()> {
+        for rel in &self.files {
+            let old = self.old.join(rel);
+            let new = self.new.join(rel);
+            self.directories(old.parent().unwrap(), false)?;
+            let parent = new.parent().unwrap();
+            self.directories(parent, true)?;
+            let dest = regular_file(&new)?;
+            let Some(source) = regular_file(&old)? else {
+                continue;
+            };
+            if dest.is_none() {
+                // Another job may share this file, even when this label is unloaded.
+                // A linked copy retains any writes through already-open descriptors.
+                match fs::hard_link(&old, &new) {
+                    Ok(()) => {}
+                    Err(e) if !loaded && e.raw_os_error() == Some(libc::EXDEV) => {
+                        let stage = tempfile::tempdir_in(parent)?;
+                        let copy = stage.path().join("log");
+                        super::verified_copy(&old, &copy)?;
+                        fs::File::open(&copy)?.sync_all()?;
+                        super::rename_exclusive(&copy, &new)?;
+                    }
+                    Err(e) => return Err(e),
+                }
+            }
+            verify_log(&old, &new, &source)?;
+            fs::File::open(&new)?.sync_all()?;
+            fs::File::open(parent)?.sync_all()?;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn retire(&self) -> io::Result<()> {
+        for rel in &self.files {
+            let old = self.old.join(rel);
+            let new = self.new.join(rel);
+            self.directories(old.parent().unwrap(), false)?;
+            self.directories(new.parent().unwrap(), false)?;
+            if let Some(source) = regular_file(&old)? {
+                verify_log(&old, &new, &source)?;
+                fs::remove_file(&old)?;
+            }
+            for dir in old
+                .parent()
+                .unwrap()
+                .ancestors()
+                .take_while(|d| d.starts_with(&self.old))
+            {
+                match fs::remove_dir(dir) {
+                    Ok(()) => {}
+                    Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+                    Err(e) if e.kind() == io::ErrorKind::DirectoryNotEmpty => break,
+                    Err(e) => return Err(e),
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+fn regular_file(path: &Path) -> io::Result<Option<fs::Metadata>> {
+    match path.symlink_metadata() {
+        Ok(m) if m.is_file() => Ok(Some(m)),
+        Ok(_) => Err(io::Error::other(format!(
+            "Expected regular log file at {}",
+            path.display()
+        ))),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+fn verify_log(old: &Path, new: &Path, source: &fs::Metadata) -> io::Result<()> {
+    if let Some(dest) = regular_file(new)? {
+        if (source.dev(), source.ino()) == (dest.dev(), dest.ino()) || super::same_tree(old, new)? {
+            return Ok(());
+        }
+    }
+    Err(io::Error::other(format!(
+        "Conflicting log at {}. Keeping both logs",
+        new.display()
+    )))
+}

@@ -102,8 +102,8 @@ fn real_run(file: &str, args: &[&str], stdin: Option<&str>) -> Out {
 }
 
 /// Prefix Hunt puts on a cron line it disables, so the row stays listed and can come back
-const OLD_PREFIX: &str = "dev.devdock.";
-fn cron_off(line: &str) -> Option<&str> { line.strip_prefix(OFF).or_else(|| line.strip_prefix("#devdock-off# ")) }
+use crate::migration::{OLD_JOB_PREFIX as OLD_PREFIX, OLD_CRON_OFF};
+fn cron_off(line: &str) -> Option<&str> { line.strip_prefix(OFF).or_else(|| line.strip_prefix(OLD_CRON_OFF)) }
 const OFF: &str = "#hunt-off# ";
 const LAUNCHCTL: &str = "/bin/launchctl";
 const CRONTAB: &str = "/usr/bin/crontab";
@@ -692,7 +692,7 @@ impl Jobs {
         let old = self.crontab()?;
         let new: String = old.split_inclusive('\n').map(|line| {
             let trimmed = line.trim_start_matches([' ', '\t']);
-            match trimmed.strip_prefix("#devdock-off# ") {
+            match trimmed.strip_prefix(OLD_CRON_OFF) {
                 Some(tail) => format!("{}{OFF}{tail}", &line[..line.len() - trimmed.len()]),
                 None => line.to_string(),
             }
@@ -726,6 +726,7 @@ impl Jobs {
             "Label" | "Program" | "ProgramArguments" | "StartInterval" | "StartCalendarInterval" |
             "StandardErrorPath" | "StandardOutPath" | "WorkingDirectory" | "EnvironmentVariables" |
             "Disabled" | "ProcessType" | "Nice" | "LowPriorityIO" | "ThrottleInterval"));
+        let logs = crate::migration::job_logs::JobLogs::rewrite(&self.home, dict);
         dict.insert("Label".into(), new.into());
         let dest = path.with_file_name(format!("{new}.plist"));
         if dest.symlink_metadata().is_ok_and(|m| m.is_symlink()) { return Err(ApiErr::bad("Destination is a symbolic link")); }
@@ -790,6 +791,7 @@ impl Jobs {
             intent
         };
         let wait_for_login = was_loaded && deferred && (old_pid.is_some() || !(new_loaded || new_disabled));
+        logs.stage(old_pid.is_some()).map_err(io)?;
         let staged = if staged_before { None } else {
             let mut file = tempfile::NamedTempFile::new_in(dest.parent().unwrap()).map_err(io)?;
             doc.to_writer_xml(&mut file).map_err(|e| ApiErr::bad(e.to_string()))?;
@@ -813,6 +815,7 @@ impl Jobs {
         std::fs::File::open(dest.parent().unwrap()).and_then(|f| f.sync_all()).map_err(io)?;
         if wait_for_login { return Ok(false); }
         if old_pid.is_some() { self.unload(label)?; }
+        logs.retire().map_err(io)?;
         if was_loaded && !new_disabled && !new_loaded { self.load(&dest)?; }
         if new_loaded || was_loaded && !new_disabled { check_owner(new, &dest)?; }
         std::fs::remove_file(parked).map_err(io)?;
@@ -1439,7 +1442,7 @@ mod tests {
                 (PLUTIL, Some("-convert")) if args[1] == "xml1" => { std::fs::write(args[3], stdin.unwrap()).unwrap(); ok("") }
                 (PLUTIL, Some("-convert")) => ok(&plist),
                 // launchd as a flag: bootstrap loads, bootout unloads, print sees it
-                (LAUNCHCTL, Some("list")) => ok("PID\tStatus\tLabel\n-\t0\tdev.devdock.sync\n"),
+                (LAUNCHCTL, Some("list")) => ok(&format!("PID\tStatus\tLabel\n-\t0\t{OLD_PREFIX}sync\n")),
                 (LAUNCHCTL, Some("bootstrap")) => { *up.lock().unwrap() = true; ok("") }
                 (LAUNCHCTL, Some("bootout")) => { *up.lock().unwrap() = false; ok("") }
                 (LAUNCHCTL, Some("print")) if args[1].ends_with(".sync") => {
@@ -1456,151 +1459,8 @@ mod tests {
         (Jobs { last: Default::default(), plists: Default::default(), names: Default::default(), runner, tryer, bins: None, home, cron_lock: Default::default() }, root.join("data"), calls, cron)
     }
 
-    #[test]
-    fn migration_preserves_schedule_and_retries_conflicts() {
-        let (j, data, calls, cron) = fake("rename", "# keep\n#devdock-off# @daily echo  old\n", "");
-        let label = format!("{OLD_PREFIX}sync");
-        let dir = j.home.join("Library/LaunchAgents");
-        let source = dir.join(format!("{label}.plist"));
-        let dest = dir.join("dev.hunt.sync.plist");
-        let mut dict = plist::Dictionary::new();
-        for (k, v) in [("Label", label.as_str()), ("Program", "/usr/bin/true"), ("StandardOutPath", "/custom/old.log")] {
-            dict.insert(k.into(), v.into());
-        }
-        dict.insert("StartInterval".into(), 300i64.into());
-        plist::to_file_binary(&source, &dict).unwrap();
-        std::fs::write(&dest, "keep").unwrap();
-        j.migrate(&data);
-        assert!(source.exists());
-        assert_eq!(std::fs::read(&dest).unwrap(), b"keep");
-        std::fs::remove_file(&dest).unwrap();
-        j.migrate(&data);
-        j.migrate(&data);
-        assert!(!source.exists());
-        dict.insert("Label".into(), "dev.hunt.sync".into());
-        assert_eq!(plist::Value::from_file(dest).unwrap(), plist::Value::Dictionary(dict));
-        let calls = calls.lock().unwrap();
-        let bootstrap = calls.iter().position(|s| s.contains(" bootstrap ")).unwrap();
-        let bootout = calls.iter().position(|s| s.contains(" bootout ")).unwrap();
-        assert!(bootout < bootstrap);
-        assert_eq!(calls.iter().filter(|s| s.contains(" bootstrap ")).count(), 1);
-        assert_eq!(*cron.lock().unwrap(), format!("# keep\n{OFF}@daily echo  old\n"));
-        std::fs::remove_dir_all(data.parent().unwrap()).unwrap();
-    }
-
-    #[test]
-    fn migration_rejects_foreign_loaded_label_and_resumes_failed_bootstrap() {
-        let (mut jobs, data, calls, _) = fake("foreign", "", "");
-        let dir = jobs.home.join("Library/LaunchAgents");
-        let source = dir.join("dev.devdock.sync.plist");
-        let dest = dir.join("dev.hunt.sync.plist");
-        let mut dict = plist::Dictionary::new();
-        dict.insert("Label".into(), "dev.devdock.sync".into());
-        dict.insert("StartInterval".into(), 300i64.into());
-        plist::to_file_xml(&source, &dict).unwrap();
-        let phase = Arc::new(Mutex::new(0));
-        let mode = phase.clone();
-        let runner = jobs.runner;
-        jobs.runner = Box::new(move |file, args, stdin| {
-            let mut out = runner(file, args, stdin);
-            match (*mode.lock().unwrap(), args.first()) {
-                (0, Some(&"list")) => out.stdout.push_str("-\t0\tdev.hunt.sync\n"),
-                (0, Some(&"print")) if args[1].ends_with("/dev.hunt.sync") =>
-                    out.stdout = "path = /Library/LaunchAgents/foreign.plist".into(),
-                (1, Some(&"bootstrap")) => out.code = 1,
-                (2, Some(&"list")) => out.stdout = "PID\tStatus\tLabel\n".into(),
-                _ => {}
-            }
-            out
-        });
-        jobs.migrate(&data);
-        assert!(source.exists() && !dest.exists());
-        assert!(!calls.lock().unwrap().iter().any(|s| s.contains(" enable ") || s.contains(" disable ")));
-        *phase.lock().unwrap() = 1;
-        jobs.migrate(&data);
-        assert!(!source.exists() && dest.exists() && source.with_extension("handoff").exists());
-        *phase.lock().unwrap() = 2;
-        jobs.migrate(&data);
-        assert!(dest.exists() && data.join(".hunt-jobs-migrated").exists());
-        assert!(!source.with_extension("handoff").exists());
-        std::fs::remove_dir_all(data.parent().unwrap()).unwrap();
-    }
-
-    #[test]
-    fn migrating_an_unloaded_job_preserves_its_session_state() {
-        let (mut jobs, data, calls, _) = fake("unloaded", "", "");
-        let dir = jobs.home.join("Library/LaunchAgents");
-        let source = dir.join("dev.devdock.sync.plist");
-        let mut dict = plist::Dictionary::new();
-        dict.insert("Label".into(), "dev.devdock.sync".into());
-        dict.insert("StartInterval".into(), 60i64.into());
-        plist::to_file_xml(&source, &dict).unwrap();
-        let runner = jobs.runner;
-        jobs.runner = Box::new(move |file, args, stdin| {
-            let mut out = runner(file, args, stdin);
-            if args.first() == Some(&"list") { out.stdout = "PID\tStatus\tLabel\n".into(); }
-            out
-        });
-        jobs.migrate(&data);
-        assert!(dir.join("dev.hunt.sync.plist").is_file() && !source.exists());
-        assert!(data.join(".hunt-jobs-migrated").is_file());
-        assert!(!calls.lock().unwrap().iter().any(|s| s.contains(" bootstrap ") || s.contains(" bootout ")));
-        std::fs::remove_dir_all(data.parent().unwrap()).unwrap();
-    }
-
-    #[test]
-    fn migration_defers_active_and_login_jobs_until_launchd_loads_the_replacement() {
-        for (tag, trigger, pid) in [("login", Some("RunAtLoad"), "-"),
-            ("keep", Some("KeepAlive"), "-"), ("busy", None, "123")] {
-            let (mut jobs, data, calls, _) = fake(tag, "", "");
-            let dir = jobs.home.join("Library/LaunchAgents");
-            let source = dir.join("dev.devdock.sync.plist");
-            let dest = dir.join("dev.hunt.sync.plist");
-            let mut dict = plist::Dictionary::new();
-            dict.insert("Label".into(), "dev.devdock.sync".into());
-            dict.insert("Program".into(), "/usr/bin/false".into());
-            if let Some(key) = trigger { dict.insert(key.into(), true.into()); }
-            plist::to_file_xml(&source, &dict).unwrap();
-            let state = Arc::new(Mutex::new(format!("{pid}\t0\tdev.devdock.sync")));
-            let list = state.clone();
-            let old_disabled = Mutex::new(false);
-            let runner = jobs.runner;
-            jobs.runner = Box::new(move |file, args, stdin| {
-                let mut out = runner(file, args, stdin);
-                match args.first() {
-                    Some(&"list") => out.stdout = format!("PID\tStatus\tLabel\n{}", list.lock().unwrap()),
-                    Some(&"disable") if args[1].ends_with("/dev.devdock.sync") => *old_disabled.lock().unwrap() = true,
-                    Some(&"print-disabled") if *old_disabled.lock().unwrap() => out.stdout = "\"dev.devdock.sync\" => disabled".into(),
-                    _ => {}
-                }
-                out
-            });
-            jobs.migrate(&data);
-            assert!(source.with_extension("handoff").exists() && !source.exists() && dest.exists() && !data.join(".hunt-jobs-migrated").exists());
-            assert!(calls.lock().unwrap().iter().any(|s| s.ends_with(&format!("disable {}/dev.devdock.sync", domain()))));
-            let scan = || launchd_jobs(&jobs.home, &data, &HashMap::new(), &mut Cache::new(), &HashSet::new());
-            let row = scan().into_iter().find(|j| j["label"] == "dev.hunt.sync").unwrap();
-            assert_eq!(row["pendingHandoff"], true);
-            let action = json!({ "id": row["id"], "enable": true, "command": "test" });
-            *jobs.last.lock().unwrap() = vec![row];
-            let count = calls.lock().unwrap().len();
-            assert!(jobs.toggle(&data, &action).is_err());
-            assert!(jobs.delete(&data, &action).is_err());
-            assert!(jobs.save(&data, &action).is_err());
-            assert!(jobs.run_now(&data, &action).is_err());
-            assert!(jobs.bulk(&data, &json!({ "op": "delete", "ids": [action["id"]] })).is_err());
-            assert_eq!(calls.lock().unwrap().len(), count);
-            // A second app start in this login, then a new login.
-            *state.lock().unwrap() = "-\t0\tdev.devdock.sync".into();
-            jobs.migrate(&data);
-            assert!(source.with_extension("handoff").exists());
-            *state.lock().unwrap() = "42\t0\tdev.hunt.sync".into();
-            jobs.migrate(&data);
-            assert!(!source.exists() && dest.exists() && data.join(".hunt-jobs-migrated").exists());
-            assert!(scan().iter().all(|j| j["pendingHandoff"] != true));
-            assert!(!calls.lock().unwrap().iter().any(|s| s.contains(" bootout ") || s.contains(" bootstrap ")));
-            std::fs::remove_dir_all(data.parent().unwrap()).unwrap();
-        }
+    mod migration_tests {
+        include!("jobs/migration_tests.rs");
     }
 
     fn backups(data: &Path) -> usize { std::fs::read_dir(data.join("jobs-backup")).map(|d| d.count()).unwrap_or(0) }

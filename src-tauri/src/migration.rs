@@ -1,4 +1,6 @@
 //! Names that shipped in earlier desktop releases.
+pub(crate) mod job_logs;
+
 pub const UPGRADE_MARKER: &str = ".hunt-upgrade";
 
 use std::os::unix::net::UnixListener;
@@ -13,6 +15,8 @@ use std::{
 pub const PAIR_DOMAIN: &str = "devdock-pair-v1|";
 pub const ACTION_DOMAIN: &str = "devdock-action-v1";
 
+pub const OLD_JOB_PREFIX: &str = "dev.devdock.";
+pub const OLD_CRON_OFF: &str = "#devdock-off# ";
 pub const OLD_ID: &str = "com.devdock.desktop";
 pub const OLD_AGENT: &str = "devdock-agent";
 pub const OLD_SESSION: &str = "devdock-agent-";
@@ -122,6 +126,14 @@ pub(crate) fn rename_exclusive(old: &Path, new: &Path) -> io::Result<()> {
     Ok(())
 }
 
+fn verified_copy(old: &Path, copy: &Path) -> io::Result<()> {
+    let status = std::process::Command::new("/usr/bin/ditto").arg(old).arg(copy).status()?;
+    if !status.success() || !same_tree(old, copy)? {
+        return Err(io::Error::other(format!("Could not verify copy of {}", old.display())));
+    }
+    Ok(())
+}
+
 fn copy_store(old: &Path, new: &Path, quiet: &impl Fn() -> io::Result<()>) -> io::Result<bool> {
     let meta = match fs::symlink_metadata(old) {
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(false),
@@ -133,10 +145,7 @@ fn copy_store(old: &Path, new: &Path, quiet: &impl Fn() -> io::Result<()>) -> io
     if !new.try_exists()? {
         // ditto preserves ACLs, resource forks, xattrs and links in the WebKit store.
         let copy = stage.path().join("copy");
-        let status = std::process::Command::new("/usr/bin/ditto").arg(old).arg(&copy).status()?;
-        if !status.success() || !same_tree(old, &copy)? {
-            return Err(io::Error::other(format!("Could not verify copy of {}", old.display())));
-        }
+        verified_copy(old, &copy)?;
         quiet()?;
         rename_exclusive(&copy, new)?;
     }
