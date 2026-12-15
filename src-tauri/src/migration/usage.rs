@@ -113,6 +113,7 @@ fn minutes(bytes: &[u8]) -> io::Result<Option<Vec<u8>>> {
 
 fn rewrite(
     path: &Path,
+    recover_index: bool,
     transform: fn(&[u8]) -> io::Result<Option<Vec<u8>>>,
     quiet: &impl Fn() -> io::Result<()>,
 ) -> io::Result<()> {
@@ -127,8 +128,22 @@ fn rewrite(
         )));
     }
     let before = fs::read(path)?;
-    let Some(after) = transform(&before)? else {
-        return Ok(());
+    let after = match transform(&before) {
+        Ok(Some(after)) => after,
+        Ok(None) => return Ok(()),
+        Err(e) if recover_index => {
+            let parent = path.parent().unwrap();
+            let dir = tempfile::Builder::new().prefix("usage-recovery-").tempdir_in(parent)?.keep();
+            let backup = dir.join("usage-keys.json");
+            super::copy_store(path, &backup, &|| {
+                quiet()?;
+                if fs::read(path)? != before { return Err(io::Error::other("Usage index changed during recovery")); }
+                Ok(())
+            })?;
+            super::warn(format!("Could not read the usage index ({e}). Its original bytes are saved at {}.", backup.display()));
+            return Ok(());
+        }
+        Err(e) => return Err(e),
     };
     let parent = path.parent().unwrap();
     let stage = tempfile::tempdir_in(parent)?;
@@ -163,8 +178,8 @@ pub(super) fn migrate(data: &Path, quiet: &impl Fn() -> io::Result<()>) -> io::R
         return Ok(());
     }
     quiet()?;
-    rewrite(&key_file, keys, quiet)?;
-    rewrite(&history, minutes, quiet)?;
+    rewrite(&key_file, true, keys, quiet)?;
+    rewrite(&history, false, minutes, quiet)?;
     fs::File::create_new(done)?.sync_all()
 }
 
@@ -173,6 +188,23 @@ mod tests {
     use super::*;
     use serde_json::json;
     use std::os::unix::fs::MetadataExt;
+
+    #[test]
+    fn damaged_index_is_saved_before_the_recorder_can_replace_it() {
+        for bytes in [b"".as_slice(), b"{\"a\":"] {
+            let home = tempfile::tempdir().unwrap();
+            let data = home.path().join("custom");
+            fs::create_dir(&data).unwrap();
+            let index = data.join("usage-keys.json");
+            fs::write(&index, bytes).unwrap();
+            let (active, _, ready) = crate::migration::startup_paths(home.path(), Some(data.clone()), None, || Ok(()));
+            assert!(ready && active == data && data.join(".hunt-usage-migrated").exists());
+            fs::write(&index, b"{}").unwrap();
+            let dir = fs::read_dir(&data).unwrap().map(|e| e.unwrap().path()).find(|p| p.is_dir()).unwrap();
+            assert_eq!(fs::read(dir.join("usage-keys.json")).unwrap(), bytes);
+            assert!(crate::migration::warnings().iter().any(|m| m.contains(dir.to_str().unwrap())));
+        }
+    }
 
     #[test]
     fn migrates_usage_files_through_data_handoff_and_merges_each_minute() {
