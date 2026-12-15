@@ -119,9 +119,11 @@ impl JobLogs {
                 let plist = plist::Value::from_file(&path)
                     .map_err(|e| io::Error::other(format!("Could not check log references in {}: {e}", path.display())))?;
                 if let Some(dict) = plist.as_dictionary() {
+                    let cwd = Path::new(dict.get("WorkingDirectory").and_then(plist::Value::as_string).unwrap_or("/"));
+                    paths.push(cwd.canonicalize().unwrap_or_else(|_| cwd.to_owned()));
                     for field in ["StandardOutPath", "StandardErrorPath"] {
                         if let Some(value) = dict.get(field).and_then(plist::Value::as_string) {
-                            let log = PathBuf::from(value);
+                            let log = cwd.join(value);
                             paths.push(log.canonicalize().unwrap_or(log));
                         }
                     }

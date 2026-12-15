@@ -262,6 +262,12 @@ fn shared_log_remains_until_the_last_plist_or_pending_job_retires() {
         plist::to_file_xml(dir.join(name), &dict).unwrap();
     }
     let source = dir.join("dev.devdock.sync.plist");
+    // launchd resolves a relative log against this job's own working directory.
+    let mut relative = plist::Dictionary::new();
+    relative.insert("Label".into(), "custom".into());
+    relative.insert("WorkingDirectory".into(), old.parent().unwrap().to_str().unwrap().into());
+    relative.insert("StandardOutPath".into(), "shared".into());
+    plist::to_file_xml(dir.join("custom.plist"), &relative).unwrap();
     let malformed = dir.join("unrelated.plist");
     fs::write(&malformed, b"broken").unwrap();
     assert!(jobs.migrate_label(&data, &source, "dev.devdock.sync", "dev.hunt.sync").unwrap());
