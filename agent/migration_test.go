@@ -66,7 +66,12 @@ stop) [ -f "$SERVICE_FIXTURE/can-stop" ] && : > "$SERVICE_FIXTURE/stopped"; exit
 esac
 exit 1
 `
-	unit := filepath.Join(root, oldAgent)
+	unit := filepath.Join(root, "init.d", oldAgent)
+	for _, dir := range []string{"init.d", "runlevels"} {
+		if err := os.Mkdir(filepath.Join(root, dir), 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
 	for path, body := range map[string]string{unit: "service", filepath.Join(root, "rc-service"): rc,
 		filepath.Join(root, "rc-update"): "#!/bin/sh\n[ \"$*\" = 'del devdock-agent default' ]\n"} {
 		if err := os.WriteFile(path, []byte(body), 0755); err != nil {
@@ -217,6 +222,42 @@ func TestUnmanagedInstallRefusesEverySurvivingLegacyPath(t *testing.T) {
 			}
 			if err := requireNoLegacyInstall(old); err == nil {
 				t.Fatal("accepted legacy " + part)
+			}
+		})
+	}
+}
+
+func TestOpenRCUninstallRemovesVerifiedRunlevels(t *testing.T) {
+	for _, levels := range [][]string{nil, {"work"}, {"default", "work"}} {
+		t.Run("levels-"+strings.Join(levels, "-"), func(t *testing.T) {
+			root := fixtureDir(t)
+			t.Setenv("PATH", root)
+			t.Setenv("FIXTURE", root)
+			for _, dir := range []string{"init.d", "runlevels"} {
+				if err := os.Mkdir(filepath.Join(root, dir), 0755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			unit := filepath.Join(root, "init.d", oldAgent)
+			fixtureFile(t, unit, "service", 0755)
+			fixtureFile(t, filepath.Join(root, "rc-service"), "#!/bin/sh\n[ \"$2\" = status ] && exit 3\nexit 1\n", 0755)
+			fixtureFile(t, filepath.Join(root, "rc-update"), "#!/bin/sh\n[ \"$1\" = del ] && /bin/rm \"$FIXTURE/runlevels/$3/$2\"\n", 0755)
+			for _, level := range levels {
+				dir := filepath.Join(root, "runlevels", level)
+				if err := os.Mkdir(dir, 0755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Symlink(unit, filepath.Join(dir, oldAgent)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := uninstallService("openrc", legacyPaths(), unit); err != nil {
+				t.Fatal(err)
+			}
+			for _, level := range levels {
+				if found, err := present(filepath.Join(root, "runlevels", level, oldAgent)); err != nil || found {
+					t.Fatal(level, err)
+				}
 			}
 		})
 	}

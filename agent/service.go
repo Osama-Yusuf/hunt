@@ -498,11 +498,24 @@ func uninstallService(manager string, p Paths, unit string) error {
 			}
 		}
 	case "openrc":
+		levels, err := openRCLevels(unit, "")
+		if err != nil {
+			return err
+		}
 		if err := stopAndVerify(manager, name); err != nil {
 			return err
 		}
-		if err := sh("rc-update", "del", name, "default"); err != nil {
+		for _, level := range levels {
+			if err := sh("rc-update", "del", name, level); err != nil {
+				return err
+			}
+		}
+		remaining, err := openRCLevels(unit, "")
+		if err != nil {
 			return err
+		}
+		if len(remaining) != 0 {
+			return fmt.Errorf("service is still enabled in %v", remaining)
 		}
 	case "launchd":
 		label := p.launchLabel()

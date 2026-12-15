@@ -316,28 +316,9 @@ func (h *handoff) inspectService(manager string, s *serviceHandoff, old, next Pa
 		}
 		s.active = !down
 		etc := filepath.Dir(filepath.Dir(s.old))
-		levels, err := os.ReadDir(filepath.Join(etc, "runlevels"))
+		s.levels, err = openRCLevels(s.old, unitName(s.new))
 		if err != nil {
 			return err
-		}
-		for _, level := range levels {
-			if !level.IsDir() {
-				continue
-			}
-			root := filepath.Join(etc, "runlevels", level.Name())
-			if err := absent(filepath.Join(root, unitName(s.new))); err != nil {
-				return err
-			}
-			src := filepath.Join(root, unitName(s.old))
-			if found, err := present(src); err != nil {
-				return err
-			} else if found {
-				real, err := filepath.EvalSymlinks(src)
-				if err != nil || real != s.old {
-					return fmt.Errorf("unexpected runlevel entry %s", src)
-				}
-				s.levels = append(s.levels, level.Name())
-			}
 		}
 		entries, err := os.ReadDir(filepath.Join(etc, "conf.d"))
 		if err != nil && !os.IsNotExist(err) {
@@ -353,6 +334,42 @@ func (h *handoff) inspectService(manager string, s *serviceHandoff, old, next Pa
 		}
 	}
 	return h.definition(s.old, s.new, old, next)
+}
+
+// Read every membership before changing service state. During migration the
+// replacement name must also be free in each runlevel.
+func openRCLevels(unit, replacement string) ([]string, error) {
+	root := filepath.Join(filepath.Dir(filepath.Dir(unit)), "runlevels")
+	dirs, err := os.ReadDir(root)
+	if err != nil {
+		return nil, err
+	}
+	var levels []string
+	for _, dir := range dirs {
+		if !dir.IsDir() {
+			continue
+		}
+		level := filepath.Join(root, dir.Name())
+		if replacement != "" {
+			if err := absent(filepath.Join(level, replacement)); err != nil {
+				return nil, err
+			}
+		}
+		link := filepath.Join(level, unitName(unit))
+		found, err := present(link)
+		if err != nil {
+			return nil, err
+		}
+		if !found {
+			continue
+		}
+		target, err := filepath.EvalSymlinks(link)
+		if err != nil || target != unit {
+			return nil, fmt.Errorf("unexpected runlevel entry %s", link)
+		}
+		levels = append(levels, dir.Name())
+	}
+	return levels, nil
 }
 
 func stateStep(kind, manager, path, want, prior, level string) handoffStep {
