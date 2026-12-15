@@ -30,6 +30,9 @@ if (typeof module !== 'undefined') module.exports = Object.assign(migrateStorage
 else {
   // Migration compatibility for the native menu still running after a bundle swap.
   // TODO: Remove the previous callback after the next release.
-  if (typeof window !== 'undefined') window.devdockCommand = cmd => window.huntCommand?.(cmd);
+  if (typeof window !== 'undefined') {
+    if (window.__DEVDOCK_APP__) window.__HUNT_APP__ = true;
+    window.devdockCommand = cmd => window.huntCommand?.(cmd);
+  }
   try { if (typeof localStorage !== 'undefined') migrateStorage(localStorage); } catch (e) { console.warn('Could not migrate dashboard preferences', e); }
 }

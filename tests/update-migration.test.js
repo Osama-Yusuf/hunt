@@ -34,3 +34,19 @@ test('the previous native menu reaches the command handler after dashboard reloa
   window.devdockCommand('tab-jobs');
   assert.deepEqual(calls, ['settings', 'tab-jobs']);
 });
+
+test('a dashboard reload recognizes either native window before laying out the title bar', () => {
+  const html = fs.readFileSync(path.resolve(tauri, '../public/index.html'), 'utf8');
+  const script = fs.readFileSync(require.resolve('../public/js/migration.js'), 'utf8');
+  const layout = html.match(/<script>([^<]*classList\.add\('app'\)[^<]*)<\/script>/);
+  assert.ok(html.indexOf('/js/migration.js') < layout.index);
+  for (const window of [{ __DEVDOCK_APP__: true }, { __HUNT_APP__: true }, {}]) {
+    const native = Object.keys(window).length > 0;
+    const classes = new Set();
+    const context = { window, document: { documentElement: { classList: classes } } };
+    require('node:vm').runInNewContext(script, context);
+    require('node:vm').runInNewContext(layout[1], context);
+    assert.equal(classes.has('app'), native);
+    assert.equal(Boolean(window.__HUNT_APP__), native);
+  }
+});
