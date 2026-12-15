@@ -94,9 +94,12 @@ test('pairing instructions use the trusted snapshot or give both installed comma
   }
 });
 
-test('a pending service handoff shows the migration retry command', () => {
-  const machine = { id: 'test', status: 'online', snap: { version: '1.0', pendingRename: true, uptime: 60 } };
-  const { view } = openMachineSettings(machine, '1.0');
-  assert.match(view.html, /Run <code>sudo hunt-agent migrate<\/code>/);
-  assert.doesNotMatch(view.html, /install-updater/);
+test('a pending handoff uses the surviving binary and older agents update first', () => {
+  for (const binary of ['hunt-agent', 'devdock-agent', undefined]) {
+    const snap = { version: '1.0', pendingRename: true, migrationBinary: binary, huntAgent: binary === 'hunt-agent', uptime: 60 };
+    const { view } = openMachineSettings({ id: 'test', status: 'online', snap }, '1.0');
+    const command = binary ? `sudo /usr/local/bin/${binary} migrate` : 'sudo /usr/local/bin/devdock-agent update';
+    assert.ok(view.html.includes(`${binary ? 'Run' : 'Update the agent first with'} <code>${command}</code>`));
+    if (!binary) assert.doesNotMatch(view.html, /-agent migrate/);
+  }
 });

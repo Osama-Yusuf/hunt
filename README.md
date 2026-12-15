@@ -17,7 +17,7 @@ Open **Ports** (⌘2), search for `3000` and group by agent session to see who s
 
 ## Install
 
-**Upgrading from DevDock?** Quit DevDock and install Hunt alongside it. On first launch, Hunt copies and verifies the previous data and WebKit store. Check your settings and schedules in Hunt before removing the previous app. Re-grant Full Disk Access and Automation when prompted and check Launch at Startup in the menu bar. For a pending agent rename, open Machines and run `sudo hunt-agent migrate` on the server, or reinstall if the command is unavailable.
+**Upgrading from DevDock?** Quit DevDock and install Hunt alongside it. On first launch, Hunt copies and verifies the previous data and WebKit store. Check your settings and schedules in Hunt before removing the previous app. Re-grant Full Disk Access and Automation when prompted and check Launch at Startup in the menu bar. For a pending agent rename, open Machines and run the command shown for the installed agent on the server.
 
 Download the `.dmg` from the [latest release](https://github.com/Osama-Yusuf/hunt/releases/latest) and drag Hunt to Applications. Official releases are signed and notarized.
 

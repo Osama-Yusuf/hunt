@@ -118,6 +118,9 @@ pub fn clean(b: &Value) -> Option<Value> {
     let mut o = Map::new();
     o.insert("updater".into(), json!(b["updater"] == json!(true)));
     o.insert("huntAgent".into(), json!(b["binary"] == "hunt-agent"));
+    if matches!(b["binary"].as_str(), Some("hunt-agent" | crate::migration::OLD_AGENT)) {
+        o.insert("migrationBinary".into(), b["binary"].clone());
+    }
     if b["binary"].is_null() || b["binary"] == crate::migration::OLD_AGENT || b["pendingRename"] == true { o.insert("pendingRename".into(), json!(true)); }
     o.insert("version".into(), bounded_text(&b["version"], 32));
     o.insert("at".into(), json_number(&b["at"]));
@@ -1376,6 +1379,16 @@ mod tests {
             for k in ["images","containers","buildCache"] {
                 assert_eq!(s["dockerDisk"][k], json!({"total":num(bytes),"reclaimable":num(bytes)}));
             }
+        }
+    }
+
+    #[test]
+    fn retry_binary_requires_a_recognized_agent_advertisement() {
+        for bin in [json!("devdock-agent"), json!("hunt-agent"), Value::Null, json!("unrecognized")] {
+            let snap = clean(&json!({ "binary": bin })).unwrap();
+            if matches!(bin.as_str(), Some("hunt-agent" | "devdock-agent")) {
+                assert_eq!(snap["migrationBinary"], bin);
+            } else { assert!(snap["migrationBinary"].is_null()); }
         }
     }
 

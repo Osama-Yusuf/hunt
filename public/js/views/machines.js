@@ -914,8 +914,9 @@
       }
     }
     if (s.pendingRename) {
-      const command = 'sudo hunt-agent migrate';
-      status += `${status ? ' · ' : ''}Service rename pending · Run <code>${command}</code> (reinstall if unavailable) ` + copyItem(command, 'command');
+      const capable = ['hunt-agent', 'devdock-agent'].includes(s.migrationBinary);
+      const command = capable ? `sudo /usr/local/bin/${s.migrationBinary} migrate` : agentCommands(m, 'update')[0];
+      status += `${status ? ' · ' : ''}Service rename pending · ${capable ? 'Run' : 'Update the agent first with'} <code>${command}</code> ` + copyItem(command, 'command');
     }
     return `<dt>Agent</dt><dd>v${esc(s.version)}${status ? ' · ' + status : ''}</dd>`;
   }
