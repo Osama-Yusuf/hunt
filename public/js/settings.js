@@ -39,7 +39,7 @@ async function openSettings() {
   $('diskLowGB').value = String(currentSettings.diskLowGB ?? 15);
   $('weeklyClean').checked = currentSettings.weeklyClean === true;
   $('autoUpdateToggle').checked = currentSettings.autoUpdate !== false;
-  $('tmuxOpen').value = currentSettings.tmuxOpen || 'hunt';
+  $('tmuxOpen').value = currentSettings.tmuxOpen === 'terminal' ? 'terminal' : 'hunt';
   fillAgentSettings();
   loadAgentModels();
   editors = await fetch('/api/editors').then(r => r.json()).catch(() => []);

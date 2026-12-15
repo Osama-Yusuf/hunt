@@ -2127,6 +2127,13 @@ test('terminal replaces the previous session, ignores stale output and closes on
   assert.deepEqual(socket.sent.at(-1), { type: 'term-close' });
 });
 
+test('settings show the in-app terminal selected for the previous server value', async () => {
+  const { context, document, replies } = dashboard();
+  replies.set('/api/settings', { tmuxOpen: 'devdock' });
+  await context.openSettings();
+  assert.equal(document.getElementById('tmuxOpen').value, 'hunt');
+});
+
 test('settings load populates the modal and a change saves typed preferences', async () => {
   const { context, document, replies } = dashboard();
   const el = id => document.getElementById(id);
