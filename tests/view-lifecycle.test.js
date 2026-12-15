@@ -1123,6 +1123,18 @@ test('Agent finishes survive a missing snapshot and notify once', () => {
   assert.equal(notices.length, 1);
 });
 
+test('the agent window attaches to the session returned before the first snapshot', () => {
+  const { context, document } = dashboard();
+  const id = 'abcd1234';
+  const session = 'devdock-agent-' + id;
+  let target;
+  context.openSession = params => { target = params.id; };
+  context.HuntAgents.show(id, { session, agent: 'codex', label: 'Codex', request: 'Example' });
+  const win = document.querySelector('.agent-win');
+  win.dispatchEvent({ type: 'click', target: win.querySelector('[data-do="term"]') });
+  assert.equal(target, session);
+});
+
 test('Agent replies retain explicit read-only access until dismissal succeeds', async () => {
   const { context, document } = dashboard();
   const id = 'abcd1234';

@@ -338,7 +338,7 @@
       dock.querySelector('.composer')?.remove();
       clear();
     } else selected.clear();
-    window.HuntAgents?.show(res.id, { agent: agent.id, label: agent.label, request, readOnly: ro });
+    window.HuntAgents?.show(res.id, { session: res.session, agent: agent.id, label: agent.label, request, readOnly: ro });
   }
 
   // Agent marks: a colored initial, not a logo

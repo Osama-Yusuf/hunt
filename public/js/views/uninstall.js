@@ -209,7 +209,7 @@
       btn.disabled = false;
       if (!res) return;
       close();
-      window.HuntAgents?.show(res.id, { agent: r.id, label: r.label, request, readOnly: true });
+      window.HuntAgents?.show(res.id, { session: res.session, agent: r.id, label: r.label, request, readOnly: true });
     };
   }
 

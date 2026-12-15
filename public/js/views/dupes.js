@@ -91,7 +91,7 @@
     const res = await sourceAction('agents', 'start', { agent: r0.id, request, readOnly: true, cwd: '',
       items: top.map(({ g, f, keep }) => ({ kind: 'file', name: tilde(f.path), facts: { path: f.path, size: fmtBytes(g.size), kept: keep.path, modified: date(f.mtime), keptModified: date(keep.mtime) } })) });
     if (!res) return false;
-    window.HuntAgents?.show(res.id, { agent: r0.id, label: r0.label, request, readOnly: true });
+    window.HuntAgents?.show(res.id, { session: res.session, agent: r0.id, label: r0.label, request, readOnly: true });
     return true;
   }
 

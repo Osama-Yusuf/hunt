@@ -343,7 +343,7 @@
 
   function show(id, optimistic) {
     if (optimistic && !runs().some(r => r.id === id)) {
-      pending = { id, ...optimistic, state: 'starting', alive: true, events: [], createdAt: Date.now(), session: 'hunt-agent-' + id };
+      pending = { id, ...optimistic, state: 'starting', alive: true, events: [], createdAt: Date.now() };
     }
     openId = id;
     if (!states.has(id)) states.set(id, 'running');

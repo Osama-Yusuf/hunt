@@ -1069,7 +1069,7 @@
       ask.disabled = go.disabled = false;
       if (!res) return;
       close();
-      window.HuntAgents?.show(res.id, { agent: a.id, label: a.label, request, readOnly: true });
+      window.HuntAgents?.show(res.id, { session: res.session, agent: a.id, label: a.label, request, readOnly: true });
     };
     ov.querySelector('#stRvGo').onclick = async () => {
       ov.dataset.running = '1';

@@ -129,7 +129,7 @@
         items: shown.slice(0, 40).map(i => ({ kind: 'folder', name: tilde(i.path), facts: { path: i.path, size: fmtBytes(i.size) } })) });
       if (!res) { $('#binAsk').disabled = false; return; }
       close();
-      window.HuntAgents?.show(res.id, { agent: r0.id, label: r0.label, request, readOnly: true });
+      window.HuntAgents?.show(res.id, { session: res.session, agent: r0.id, label: r0.label, request, readOnly: true });
     };
     $('#binGo').onclick = async () => {
       ov.dataset.running = '1';
