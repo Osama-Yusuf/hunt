@@ -53,15 +53,49 @@ fi
 
 rm -rf "$OUT"; mkdir -p "$OUT"
 # Tauri names build outputs after productName. Keep the published download names stable.
-cp "$T/dmg/Hunt_${V}_aarch64.dmg" "$OUT/Hunt-$V-arm64.dmg"
+DMG="$OUT/Hunt-$V-arm64.dmg"
+# Edit a writable copy of the Tauri layout, then seal the finished volume.
+(
+  stage=$(mktemp -d)
+  mount="$stage/volume"
+  mkdir "$mount"
+  mounted=
+  cleanup() {
+    if [ -n "$mounted" ]; then hdiutil detach "$mount" || return 1; fi
+    rm -f "$stage/layout.dmg"
+    if [ -d "$mount" ]; then rmdir "$mount"; fi
+    rmdir "$stage"
+  }
+  trap cleanup EXIT
+  trap 'exit 1' HUP INT TERM
+  hdiutil convert "$T/dmg/Hunt_${V}_aarch64.dmg" -format UDRW -o "$stage/layout.dmg"
+  hdiutil attach "$stage/layout.dmg" -readwrite -nobrowse -noautoopen -mountpoint "$mount"
+  mounted=1
+  cp src-tauri/icons/icon.icns "$mount/.VolumeIcon.icns"
+  SetFile -a C "$mount"
+  hdiutil detach "$mount"
+  mounted=
+  hdiutil convert "$stage/layout.dmg" -format UDZO -o "$DMG"
+  mkdir -p "$mount"
+  hdiutil attach "$DMG" -readonly -nobrowse -noautoopen -mountpoint "$mount"
+  mounted=1
+  cmp src-tauri/icons/icon.icns "$mount/.VolumeIcon.icns"
+  [ "$(GetFileInfo -aC "$mount")" = 1 ]
+  hdiutil detach "$mount"
+  mounted=
+)
+if [ -n "$ID" ]; then
+  codesign --force "$TS" -s "$ID" "$DMG"
+  codesign --verify "$DMG"
+fi
 cp "$T/macos/Hunt.app.tar.gz" "$OUT/Hunt-$V-arm64.app.tar.gz"
 cp "$T/macos/Hunt.app.tar.gz.sig" "$OUT/Hunt-$V-arm64.app.tar.gz.sig"
 
 if [ -n "$DEVID" ]; then
   if [ -n "${APPLE_API_KEY:-}" ]; then set -- --key "$APPLE_API_KEY_PATH" --key-id "$APPLE_API_KEY" --issuer "$APPLE_API_ISSUER"
   else set -- --apple-id "$APPLE_ID" --password "$APPLE_PASSWORD" --team-id "$APPLE_TEAM_ID"; fi
-  xcrun notarytool submit "$OUT/Hunt-$V-arm64.dmg" "$@" --wait
-  xcrun stapler staple "$OUT/Hunt-$V-arm64.dmg"
+  xcrun notarytool submit "$DMG" "$@" --wait
+  xcrun stapler staple "$DMG"
 fi
 
 # notes: the release's text, filled in on GitHub; the app shows a link to it
