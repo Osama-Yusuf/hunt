@@ -143,7 +143,7 @@ func (a *Agent) do(action, target string) error {
 		if target != "" {
 			return fmt.Errorf("update requires an empty target")
 		}
-		return requestUpdate(a.p.State, updaterInstalled())
+		return requestUpdate(a.p.State, updaterInstalled(a.p))
 	case "process-stop", "process-kill", "process-hup":
 		pid, err := strconv.ParseInt(target, 10, 32)
 		if err != nil || pid <= 1 {

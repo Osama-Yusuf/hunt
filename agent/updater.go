@@ -61,14 +61,19 @@ WantedBy=timers.target
 	return nil
 }
 
-func updaterInstalled() bool {
-	var path string
-	switch initSystem() {
+func (p Paths) updaterUnit(manager string) string {
+	switch manager {
 	case "systemd":
-		path = updateUnit + ".service"
+		return filepath.Join(filepath.Dir(p.unitPath(manager)), p.serviceName()+"-update.service")
 	case "launchd":
-		path = updatePlist
-	default:
+		return filepath.Join(filepath.Dir(p.unitPath(manager)), p.launchLabel()+"-update.plist")
+	}
+	return ""
+}
+
+func updaterInstalled(p Paths) bool {
+	path := p.updaterUnit(initSystem())
+	if path == "" || agentEnv("AGENT_HOME") != "" {
 		return false
 	}
 	info, err := os.Stat(path)

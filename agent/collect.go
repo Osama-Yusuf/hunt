@@ -132,7 +132,7 @@ func (c *Collector) Snapshot(s Scope) *Snapshot {
 	if c.prevAt.IsZero() || secs <= 0 {
 		secs = 0 // first call: no rates yet
 	}
-	snap := &Snapshot{Updater: updaterInstalled(), Version: version, At: now.Unix(), Scope: s}
+	snap := &Snapshot{Version: version, At: now.Unix(), Scope: s}
 	fail := func(what string, err error) {
 		if err != nil {
 			snap.Errors = append(snap.Errors, what+": "+err.Error())

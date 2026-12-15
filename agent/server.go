@@ -188,6 +188,7 @@ func (a *Agent) routes() http.Handler {
 	})
 	mux.HandleFunc("GET /v1/snapshot", func(w http.ResponseWriter, r *http.Request) {
 		snap := a.collect.Snapshot(a.cfg.Scope)
+		snap.Updater = updaterInstalled(a.p)
 		snap.Binary = filepath.Base(a.p.Bin)
 		reply(w, 200, snap)
 	})

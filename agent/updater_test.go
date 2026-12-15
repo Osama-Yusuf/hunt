@@ -89,3 +89,17 @@ func TestUpdaterFiles(t *testing.T) {
 		t.Error("unsupported manager")
 	}
 }
+
+func TestUpdaterBelongsToSelectedInstallation(t *testing.T) {
+	for _, c := range []struct {
+		p                Paths
+		systemd, launchd string
+	}{
+		{defaultPaths(), updateUnit + ".service", updatePlist},
+		{legacyPaths(), "/etc/systemd/system/devdock-agent-update.service", "/Library/LaunchDaemons/dev.devdock.agent-update.plist"},
+	} {
+		if c.p.updaterUnit("systemd") != c.systemd || c.p.updaterUnit("launchd") != c.launchd || c.p.updaterUnit("openrc") != "" {
+			t.Fatalf("wrong updater for %s", c.p.Config)
+		}
+	}
+}
