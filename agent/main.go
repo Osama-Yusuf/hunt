@@ -228,7 +228,7 @@ func install(args []string) error {
 		if found, err := present(legacyPaths().Config); err != nil || found {
 			return fmt.Errorf("reinstall the legacy unmanaged agent under its supervisor")
 		}
-	} else if handled, err := migrateInstalled(cfg, pair); err != nil || handled {
+	} else if handled, err := migrateInstalled(cfg, pair, image); err != nil || handled {
 		return err
 	}
 	p := paths()

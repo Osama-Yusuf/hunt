@@ -491,7 +491,7 @@ func (h *handoff) activateServices(manager string, units []serviceHandoff, ack, 
 		}
 	}
 	if manager == "systemd" {
-		h.Prepare = append(h.Prepare, reload)
+		h.Prepare = append(h.Prepare, handoffStep{Kind: "command", Args: reload.Args, Undo: reload.Args})
 		h.Retire = append(h.Retire, reload)
 	}
 	return nil

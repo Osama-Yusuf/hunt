@@ -81,6 +81,15 @@ func migrateCommand() error {
 	if err := needRoot(); err != nil {
 		return err
 	}
-	_, err := migrateInstalled(nil, nil)
+	self, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	image, err := os.Open(self)
+	if err != nil {
+		return err
+	}
+	defer image.Close()
+	_, err = migrateInstalled(nil, nil, image)
 	return err
 }

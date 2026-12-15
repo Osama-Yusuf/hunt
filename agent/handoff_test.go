@@ -66,6 +66,10 @@ func TestSystemdHandoffPreservesEffectiveUnitAndBootState(t *testing.T) {
 					if err := os.Mkdir(unit.old+".d", 0700); err != nil {
 						t.Fatal(err)
 					}
+					if err := os.Mkdir(filepath.Join(dir, "service.d"), 0755); err != nil {
+						t.Fatal(err)
+					}
+					fixtureFile(t, filepath.Join(dir, "service.d", "10-shared.conf"), "[Service]\nTasksMax=42\n", 0644)
 					override := "[Service]\nEnvironment=REGION=west\nMemoryMax=33M\n"
 					fixtureFile(t, filepath.Join(unit.old+".d", "20-policy.conf"), override, 0644)
 					fixtureFile(t, old.Config, "old port and master", 0600)
@@ -81,7 +85,7 @@ show)
   if [ ! -f "$3" ]; then echo LoadState=not-found; exit 4; fi
   echo LoadState=loaded
   echo "FragmentPath=$FIXTURE/$3"
-  echo "DropInPaths=$FIXTURE/$3.d/20-policy.conf"
+  echo "DropInPaths=$FIXTURE/service.d/10-shared.conf $FIXTURE/$3.d/20-policy.conf"
   echo NeedDaemonReload=no
   if [ -L "custom.target.wants/$3" ]; then echo UnitFileState=enabled; else echo UnitFileState=disabled; fi
   if [ -f "$3.active" ]; then echo ActiveState=active; else echo ActiveState=inactive; fi ;;
@@ -105,6 +109,9 @@ esac
 						t.Fatal(err)
 					}
 					if err := h.activateServices("systemd", []serviceHandoff{unit}, "ack", "nonce"); err != nil {
+						t.Fatal(err)
+					}
+					if err := h.quarantineOriginals(next); err != nil {
 						t.Fatal(err)
 					}
 					journal := filepath.Join(dir, "journal")

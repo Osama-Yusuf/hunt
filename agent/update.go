@@ -148,20 +148,13 @@ func update(args []string) error {
 	if hex.EncodeToString(sum[:]) != strings.ToLower(a.SHA256) {
 		return fmt.Errorf("the download doesn't match the signed checksum: not installing it")
 	}
-	if err := migrateCommand(); err != nil {
-		return err
-	}
 	p := paths()
-	manager := initSystem()
 	systemInstall := agentEnv("AGENT_HOME") == ""
-	managed := false
-	if systemInstall {
-		managed, err = managedInstall(p)
-		if err != nil {
+	if !systemInstall {
+		if err := checkTrial(agentEnv("AGENT_HOME")); err != nil {
 			return err
 		}
 	}
-	hasUpdater := managed && (manager == "systemd" || manager == "launchd")
 	file, err := os.CreateTemp(filepath.Dir(p.Bin), ".hunt-agent-*")
 	if err != nil {
 		return err
@@ -174,6 +167,29 @@ func update(args []string) error {
 	if err = errors.Join(err, file.Close()); err != nil {
 		return err
 	}
+	manager := initSystem()
+	managed := false
+	if systemInstall {
+		image, err := os.Open(tmp)
+		if err != nil {
+			return err
+		}
+		handled, err := migrateInstalled(nil, nil, image)
+		image.Close()
+		if err != nil {
+			return err
+		}
+		if handled && fileSHA(defaultPaths().Bin) == hex.EncodeToString(sum[:]) {
+			fmt.Printf("Updated %s → %s\n", version, m.Version)
+			return nil
+		}
+		p = paths()
+		managed, err = managedInstall(p)
+		if err != nil {
+			return err
+		}
+	}
+	hasUpdater := managed && (manager == "systemd" || manager == "launchd")
 	if err := os.Rename(tmp, p.Bin); err != nil {
 		return err
 	}

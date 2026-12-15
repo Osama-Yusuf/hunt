@@ -486,7 +486,7 @@ func handoffJournal(next Paths) string {
 	return filepath.Join(filepath.Dir(filepath.Dir(next.Config)), ".hunt-agent-handoff.json")
 }
 
-func migrateInstalled(cfg *Config, pairing *Pairing) (bool, error) {
+func migrateInstalled(cfg *Config, pairing *Pairing, image *os.File) (bool, error) {
 	old, next := legacyPaths(), defaultPaths()
 	manager := initSystem()
 	journal := handoffJournal(next)
@@ -498,15 +498,6 @@ func migrateInstalled(cfg *Config, pairing *Pairing) (bool, error) {
 	if err = syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
 		return false, err
 	}
-	self, err := os.Executable()
-	if err != nil {
-		return false, err
-	}
-	image, err := os.Open(self)
-	if err != nil {
-		return false, err
-	}
-	defer image.Close()
 	if f, info, err := plainFile(journal); err == nil {
 		defer f.Close()
 		if err := checkUpdaterBinary(filepath.Dir(journal)); err != nil {
