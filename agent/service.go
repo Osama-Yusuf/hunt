@@ -5,7 +5,6 @@ package main
 // the agent if it ever dies, which is the first layer of self-healing.
 
 import (
-	"encoding/json"
 	"encoding/pem"
 	"errors"
 	"fmt"
@@ -350,28 +349,11 @@ func uninstall() error {
 }
 
 func uninstallSystem(p Paths, manager, unit string) error {
-	// Only uninstall can resume from this receipt in the root-owned config
-	// directory. Install and repair still require the live unit definition.
-	receipt := filepath.Join(filepath.Dir(p.Config), ".hunt-uninstall")
-	saved, err := os.ReadFile(receipt)
-	if err != nil && !os.IsNotExist(err) {
-		return err
-	}
-	verified := err == nil
-	if verified {
-		var original string
-		if err := json.Unmarshal(saved, &original); err != nil {
-			return err
-		}
-		if original != manager {
-			return fmt.Errorf("uninstall requires the original service manager %s", original)
-		}
-	}
 	found, err := present(unit)
 	if err != nil {
 		return err
 	}
-	if !found && !verified {
+	if !found {
 		managed, err := managedInstall(p)
 		if err != nil {
 			return err
@@ -381,28 +363,21 @@ func uninstallSystem(p Paths, manager, unit string) error {
 		}
 		return removeInstall(p, true, false)
 	}
-	if found {
-		if err := deactivateService(manager, p, unit); err != nil {
-			return err
-		}
-		if !verified {
-			if err := writeJSON(receipt, manager, 0600); err != nil {
-				return err
-			}
-			if err := syncDir(filepath.Dir(receipt)); err != nil {
-				return err
-			}
-		}
-		if err := removeUnit(unit); err != nil {
-			return err
-		}
+	if err := deactivateService(manager, p, unit); err != nil {
+		return err
+	}
+	if err := removeInstall(p, true, true); err != nil {
+		return err
+	}
+	if err := removeUnit(unit); err != nil {
+		return err
 	}
 	if manager == "systemd" {
 		if err := sh("systemctl", "daemon-reload"); err != nil {
 			return err
 		}
 	}
-	return removeInstall(p, true, true)
+	return nil
 }
 
 func removeInstall(p Paths, system, managed bool) error {
@@ -440,7 +415,7 @@ func removeInstall(p Paths, system, managed bool) error {
 	if err := removeUnit(p.Bin); err != nil {
 		return err
 	}
-	fmt.Printf("Removed %s, its config and keys. Remove the machine in Hunt too.\n", p.serviceName())
+	fmt.Printf("Removed %s, its config and keys.\n", p.serviceName())
 	return nil
 }
 
@@ -511,6 +486,35 @@ func stopAndVerify(manager, name string) error {
 	return nil
 }
 
+func openRCLevels(unit string) ([]string, error) {
+	root := filepath.Join(filepath.Dir(filepath.Dir(unit)), "runlevels")
+	dirs, err := os.ReadDir(root)
+	if err != nil {
+		return nil, err
+	}
+	var levels []string
+	for _, dir := range dirs {
+		if !dir.IsDir() {
+			continue
+		}
+		level := filepath.Join(root, dir.Name())
+		link := filepath.Join(level, filepath.Base(unit))
+		found, err := present(link)
+		if err != nil {
+			return nil, err
+		}
+		if !found {
+			continue
+		}
+		target, err := filepath.EvalSymlinks(link)
+		if err != nil || target != unit {
+			return nil, fmt.Errorf("unexpected runlevel entry %s", link)
+		}
+		levels = append(levels, dir.Name())
+	}
+	return levels, nil
+}
+
 func deactivateService(manager string, p Paths, unit string) error {
 	name := p.serviceName()
 	switch manager {
@@ -547,7 +551,7 @@ func deactivateService(manager string, p Paths, unit string) error {
 			}
 		}
 	case "openrc":
-		levels, err := openRCLevels(unit, "")
+		levels, err := openRCLevels(unit)
 		if err != nil {
 			return err
 		}
@@ -559,7 +563,7 @@ func deactivateService(manager string, p Paths, unit string) error {
 				return err
 			}
 		}
-		remaining, err := openRCLevels(unit, "")
+		remaining, err := openRCLevels(unit)
 		if err != nil {
 			return err
 		}

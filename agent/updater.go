@@ -107,10 +107,8 @@ func rootGroup(gid uint32) bool {
 	return runtime.GOOS == "linux" && err == nil && g.Name == "staff"
 }
 
-const preservedService = ".hunt-migrated-service"
-
-func installUpdater(explicit bool) error {
-	if agentEnv("AGENT_HOME") != "" {
+func installUpdater(p Paths) error {
+	if agentEnv("AGENT_HOME") != "" || p.serviceName() == oldAgent {
 		return nil
 	}
 	if err := needRoot(); err != nil {
@@ -120,31 +118,16 @@ func installUpdater(explicit bool) error {
 	if manager != "systemd" && manager != "launchd" {
 		return nil
 	}
-	p := defaultPaths()
 	managed, err := managedInstall(p)
 	if err != nil || !managed {
 		return err
 	}
-	preserved, err := present(filepath.Join(filepath.Dir(p.Config), preservedService))
-	if err != nil {
-		return err
-	}
-	if preserved {
-		if !explicit {
-			return nil
-		}
-		for path := range updaterFiles(manager, p) {
-			if exists, err := present(path); exists || err != nil {
-				return err
-			}
-		}
-	}
-	if err := checkUpdaterBinary(defaultPaths().Bin); err != nil {
+	if err := checkUpdaterBinary(p.Bin); err != nil {
 		fmt.Fprintf(os.Stderr, "Skipping automatic updates: %v\n", err)
 		return nil
 	}
 	changed := false
-	for path, body := range updaterFiles(manager, defaultPaths()) {
+	for path, body := range updaterFiles(manager, p) {
 		old, _ := os.ReadFile(path)
 		if bytes.Equal(old, []byte(body)) {
 			continue

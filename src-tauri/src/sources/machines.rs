@@ -119,10 +119,7 @@ pub fn clean(b: &Value) -> Option<Value> {
     let mut o = Map::new();
     o.insert("updater".into(), json!(b["updater"] == json!(true)));
     o.insert("huntAgent".into(), json!(b["binary"] == "hunt-agent"));
-    if matches!(b["binary"].as_str(), Some("hunt-agent" | crate::migration::OLD_AGENT)) {
-        o.insert("migrationBinary".into(), b["binary"].clone());
-    }
-    if b["binary"].is_null() || b["binary"] == crate::migration::OLD_AGENT || b["pendingRename"] == true { o.insert("pendingRename".into(), json!(true)); }
+    o.insert("legacyInstall".into(), json!(b["legacyInstall"] == true || b["binary"] == crate::migration::OLD_AGENT || b["binary"].is_null()));
     o.insert("version".into(), bounded_text(&b["version"], 32));
     o.insert("at".into(), json_number(&b["at"]));
     o.insert("uptime".into(), json_number(&b["uptime"]));
@@ -392,25 +389,13 @@ fn save_locked(dir: &Path, list: &[Value], paired: &mut Option<Arc<[Value]>>) ->
 }
 fn merge_pairings(list: &mut [Value], results: Vec<(Value, Value)>) {
     for (before, paired) in results {
-        let Some(m) = list.iter_mut().find(|m| ["id", "host", "port", "token", "migrationPair", "agentFp"]
+        let Some(m) = list.iter_mut().find(|m| ["id", "host", "port", "token", "agentFp"]
             .iter().all(|key| m[*key] == before[*key])) else { continue };
-        for key in ["agentFp", "agentCert", "pairedAt", "confirmed", "migrationPair", "token"] {
+        for key in ["agentFp", "agentCert", "pairedAt", "confirmed", "token"] {
             if let Some(value) = paired.get(key) { m[key] = value.clone(); }
             else { m.as_object_mut().unwrap().remove(key); }
         }
     }
-}
-
-// Only an authenticated report for this attempt can promote a provisional pin.
-fn finish_migration_pair(m: &mut Value, info: &Value) -> bool {
-    let candidate = &m["migrationPair"];
-    if candidate["confirmed"] != true || info["paired"] != true || info["agentFp"] != candidate["agentFp"]
-        || !has(candidate, "nonce") || info["committedMigration"] != candidate["nonce"] { return false; }
-    let candidate = m.as_object_mut().unwrap().remove("migrationPair").unwrap();
-    for key in ["agentFp", "agentCert", "confirmed"] { m[key] = candidate[key].clone(); }
-    m["pairedAt"] = json!(now_ms());
-    m.as_object_mut().unwrap().remove("token");
-    true
 }
 
 fn find<'a>(list: &'a mut [Value], id: &str) -> ApiResult<&'a mut Value> {
@@ -539,10 +524,14 @@ impl Machines {
         let mut args = format!("--master {} --scope {scope} --port {}", master.fp, m["port"]);
         if m.str_of("networks") == "any" { args.push_str(" --networks any"); }
         if m["scope"]["actions"] == json!(true) { args.push_str(&format!(" --action-key {}", master.action_key.as_deref().unwrap_or("null"))); }
+        Self::installer(c, &args, m.str_of("token"), via_ssh)
+    }
+
+    fn installer(c: &Ctx, args: &str, token: &str, via_ssh: bool) -> String {
         let url = crate::migration::var("HUNT_INSTALL_URL").unwrap_or_else(|_| format!("https://github.com/Osama-Yusuf/hunt/releases/download/v{}/install-agent.sh", c.version));
         // the installer must hash to the copy we ship: a swapped file on GitHub, or anyone in between, fails before sudo runs anything
         let sha = std::fs::read(c.res.join(INSTALLER_RESOURCE)).map(|b| sha256_hex(&b)).unwrap_or_default();
-        Self::install_shell(&url, &sha, &args, m.str_of("token"), via_ssh)
+        Self::install_shell(&url, &sha, args, token, via_ssh)
     }
 
     fn install_shell(url: &str, sha: &str, args: &str, token: &str, via_ssh: bool) -> String {
@@ -562,13 +551,6 @@ impl Machines {
     /// Ok(None) = paired; Ok(Some(note)) = not yet.
     async fn try_pair(&self, master: &Master, m: &mut Value) -> ApiResult<Option<String>> {
         let token = m.str_of("token").to_string();
-        let candidate = &m["migrationPair"];
-        if candidate["confirmed"] == true {
-            let client = pin::client(master, Some(candidate.str_of("agentFp"))).map_err(|e| ApiErr::new(500, e))?;
-            if let Ok(r) = call(&client, m, "GET", "/v1/info", None, secs(3)).await {
-                if r.status == 200 && r.body.is_some_and(|info| finish_migration_pair(m, &info)) { return Ok(None); }
-            }
-        }
         let client = pin::client(master, None).map_err(|e| ApiErr::new(500, e))?;
         let hint: String = token.chars().take(8).collect();
         let r = match call(&client, m, "POST", "/v1/pair", Some(&json!({ "tokenHint": hint })), secs(3)).await {
@@ -586,28 +568,10 @@ impl Machines {
             return Ok(Some("Pairing proof is wrong: this may not be your machine. Nothing was saved.".into()));
         }
         // the token proves the agent read the command, not that nobody else did: you check its key too
-        if let Some(nonce) = body["migration"].as_str().filter(|s| !s.is_empty()) {
-            if nonce.len() != 64 || !nonce.bytes().all(|b| b.is_ascii_hexdigit()) {
-                return Ok(Some("Invalid migration challenge".into()));
-            }
-            let candidate = &m["migrationPair"];
-            if candidate["agentFp"] == seen && candidate["nonce"] == nonce && candidate["confirmed"] == true {
-                let client = pin::client(master, Some(&seen)).map_err(|e| ApiErr::new(500, e))?;
-                let mut pinned = m.clone();
-                pinned["agentFp"] = json!(seen);
-                return Ok(Some(match Self::snapshot(master, &client, &pinned, Some(nonce)).await {
-                    Ok(_) => "Waiting for the agent to finish migration…".into(),
-                    Err(e) => e,
-                }));
-            }
-            m["migrationPair"] = json!({"agentFp":seen, "agentCert":pin::pem_of(&der), "nonce":nonce, "confirmed":false});
-            return Ok(None);
-        }
         let o = m.as_object_mut().unwrap();
         o.insert("agentFp".into(), json!(seen));
         o.insert("agentCert".into(), json!(pin::pem_of(&der)));
         o.insert("pairedAt".into(), json!(now_ms()));
-        o.remove("migrationPair");
         o.remove("token");
         o.insert("confirmed".into(), json!(false));
         Ok(None)
@@ -667,32 +631,20 @@ impl Machines {
         Ok(json!({ "masterFp": master.fp, "machines": out, "latestAgentVersion": latest }))
     }
 
-    async fn snapshot(master: &Master, client: &reqwest::Client, m: &Value, expected: Option<&str>) -> Result<Value, String> {
-        let path = expected.map(|nonce| format!("/v1/snapshot?migration={nonce}"));
-        let r = call(client, m, "GET", path.as_deref().unwrap_or("/v1/snapshot"), None, secs(4)).await?;
+    async fn snapshot(client: &reqwest::Client, m: &Value) -> Result<Value, String> {
+        let r = call(client, m, "GET", "/v1/snapshot", None, secs(4)).await?;
         if r.status != 200 {
             return Err(r.body.as_ref().and_then(|b| b["error"].as_str()).map(String::from).unwrap_or_else(|| format!("answered {}", r.status)));
         }
         let body = r.body.as_ref().ok_or("Missing snapshot")?;
-        let snap = clean(body).ok_or("Invalid snapshot")?;
-        if expected.is_some_and(|nonce| body["migration"] != nonce || snap["huntAgent"] != true) {
-            return Err("The migration challenge changed. Retry pairing.".into());
-        }
-        if let Some(probe) = body["migration"].as_str().filter(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit())) {
-            if snap["huntAgent"] == true {
-                let sig = pin::sign_migration(master, m.str_of("agentFp"), probe)?;
-                let ack = call(client, m, "POST", "/v1/migration", Some(&json!({"nonce":probe, "sig":sig})), secs(4)).await?;
-                if ack.status != 200 { return Err("Could not confirm agent migration".into()); }
-            }
-        }
-        Ok(snap)
+        clean(body).ok_or_else(|| "Invalid snapshot".into())
     }
 
     /// Read the machine's snapshot and keep its history
     async fn poll(&self, master: &Master, m: &Value, now: i64) {
         let id = m.str_of("id").to_string();
         let got = match self.client(master, m) {
-            Ok(cl) => Self::snapshot(master, &cl, m, None).await,
+            Ok(cl) => Self::snapshot(&cl, m).await,
             Err(e) => Err(e),
         };
         let mut live = self.live.lock().unwrap();
@@ -720,13 +672,6 @@ impl Machines {
         base.insert("picture".into(), or_null("picture"));
         base.insert("pairedAt".into(), or_null("pairedAt"));
         base.insert("ssh".into(), json!(m.str_of("ssh")));
-        let with = |mut extra: Value| { for (k, v) in &base { if extra.get(k).is_none() { extra[k] = v.clone(); } } extra };
-        if pending.is_none() && m["migrationPair"]["confirmed"] == false {
-            let mut v = Value::Object(base.clone());
-            v["status"] = json!("confirm");
-            v["keyCode"] = json!(key_code(m["migrationPair"].str_of("agentFp")));
-            return v;
-        }
         if !has(m, "agentFp") {
             let mut v = Value::Object(base.clone());
             v["status"] = json!("pending");
@@ -748,6 +693,10 @@ impl Machines {
         let untrusted = st.error.as_deref().is_some_and(|e| e.contains("key changed"));
         let online = !untrusted && st.at.is_some_and(|a| now - a < 15_000);
         let status = if untrusted { "untrusted" } else if online { "online" } else { "offline" };
+        if online && st.snap.as_ref().is_some_and(|s| s["legacyInstall"] == true) {
+            let args = format!("--reinstall {} --master {}", m.str_of("agentFp"), master.fp);
+            base.insert("reinstallCommand".into(), json!(Self::installer(c, &args, "", false)));
+        }
         let items = attention(m, st, status, now); // also refreshes st.agents
         let empty = vec![];
         let list = |k: &str| -> &Vec<Value> { if online { st.snap.as_ref().and_then(|s| s[k].as_array()).unwrap_or(&empty) } else { &empty } };
@@ -769,6 +718,7 @@ impl Machines {
             v
         }).collect();
         let h = |f: fn(&Hist) -> f64| json!(series(&st.hist.iter().map(f).collect::<Vec<_>>()));
+        let with = |mut extra: Value| { for (k, v) in &base { if extra.get(k).is_none() { extra[k] = v.clone(); } } extra };
         with(json!({
             "items": items, "agents": agents, "procSpark": proc_spark, "ctrSpark": ctr_spark,
             "status": status, "error": if online { Value::Null } else { json!(st.error) }, "lastSeen": st.at,
@@ -841,7 +791,7 @@ impl Machines {
                 if !re("^[0-9a-f]{64}$").is_match(token) { return Err(bad("Paste the 64-character code printed by the installed agent’s pair command")); }
                 let o = m.as_object_mut().unwrap();
                 o.insert("token".into(), json!(token));
-                for k in ["agentFp", "agentCert", "pairedAt", "migrationPair"] { o.remove(k); }
+                for k in ["agentFp", "agentCert", "pairedAt"] { o.remove(k); }
                 o.insert("addedAt".into(), json!(now_ms()));
                 self.live.lock().unwrap().remove(id);
                 save(c, &list)?;
@@ -854,19 +804,17 @@ impl Machines {
                 let mut list = load(&c.data);
                 let id = p.str_of("id");
                 let m = find(&mut list, id)?;
-                let provisional = m["migrationPair"].is_object();
-                let pairing = if provisional { &mut m["migrationPair"] } else { m };
-                if pairing["confirmed"] != false { return Ok(json!({"provisional":provisional})); }
+                if m["confirmed"] != false { return Ok(json!({})); }
                 if let Some(shown) = p["keyCode"].as_str() {
-                    if shown != key_code(pairing.str_of("agentFp")) { return Err(bad("The pairing key changed. Compare it again.")); }
+                    if shown != key_code(m.str_of("agentFp")) { return Err(bad("The pairing key changed. Compare it again.")); }
                 }
                 if p["matches"] != true {
                     drop(paired);
                     return self.forget(c, list, id);
                 }
-                pairing["confirmed"] = json!(true);
+                m["confirmed"] = json!(true);
                 save_locked(&c.data, &list, &mut paired)?;
-                Ok(json!({"provisional":provisional}))
+                Ok(json!({}))
             }
             "remove" => {
                 let mut list = load(&c.data);
@@ -1458,12 +1406,10 @@ mod tests {
     }
 
     #[test]
-    fn retry_binary_requires_a_recognized_agent_advertisement() {
-        for bin in [json!(crate::migration::OLD_AGENT), json!("hunt-agent"), Value::Null, json!("unrecognized")] {
-            let snap = clean(&json!({ "binary": bin })).unwrap();
-            if matches!(bin.as_str(), Some("hunt-agent" | crate::migration::OLD_AGENT)) {
-                assert_eq!(snap["migrationBinary"], bin);
-            } else { assert!(snap["migrationBinary"].is_null()); }
+    fn legacy_install_status_accepts_older_agent_snapshots() {
+        for (snapshot, expected) in [(json!({}), true), (json!({"binary":crate::migration::OLD_AGENT}), true),
+            (json!({"binary":"hunt-agent"}), false), (json!({"legacyInstall":true}), true)] {
+            assert_eq!(clean(&snapshot).unwrap()["legacyInstall"], expected);
         }
     }
 
@@ -1614,35 +1560,6 @@ mod tests {
         assert_eq!(list[0]["agentFp"], "fp");
         assert!(list[0].get("token").is_none());
         assert_eq!(list[1], json!({"id":"retry","token":"new"}));
-    }
-
-    #[test]
-    fn migration_pairing_survives_rollback_restart_and_stale_replies() {
-        let initial = json!({"id":"remote","token":"install token"});
-        let mut list = vec![initial.clone()];
-        let mut pending = initial.clone();
-        pending["migrationPair"] = json!({"nonce":"attempt one","agentFp":"fp","agentCert":"cert","confirmed":false});
-        merge_pairings(&mut list, vec![(initial, pending.clone())]);
-        assert!(history::paired(&list).is_empty());
-        let committed = json!({"paired":true,"agentFp":"fp","committedMigration":"attempt one"});
-        assert!(!finish_migration_pair(&mut list[0], &committed));
-        list[0]["migrationPair"]["confirmed"] = json!(true);
-        let mut retry = pending.clone();
-        retry["migrationPair"]["nonce"] = json!("attempt two");
-        merge_pairings(&mut list, vec![(pending, retry.clone())]);
-        assert_eq!(list[0]["migrationPair"]["confirmed"], true, "scan raced with confirmation");
-        assert!(!finish_migration_pair(&mut list[0], &json!({"paired":true,"agentFp":"fp"})));
-        let before = list[0].clone();
-        merge_pairings(&mut list, vec![(before, retry)]);
-        list[0]["migrationPair"]["confirmed"] = json!(true);
-        let mut restored: Value = serde_json::from_slice(&serde_json::to_vec(&list[0]).unwrap()).unwrap();
-        assert!(!finish_migration_pair(&mut restored, &committed));
-        assert_eq!(restored["token"], "install token");
-        assert!(restored.get("agentFp").is_none());
-        let info = json!({"paired":true,"agentFp":"fp","committedMigration":"attempt two"});
-        assert!(finish_migration_pair(&mut restored, &info));
-        assert_eq!(restored["agentCert"], "cert");
-        assert!(restored.get("token").is_none() && restored.get("migrationPair").is_none());
     }
 
     #[test]

@@ -119,10 +119,7 @@ func update(args []string) error {
 	}
 	if !newer(m.Version, version) {
 		if !*check && os.Geteuid() == 0 {
-			if err := migrateCommand(); err != nil {
-				return err
-			}
-			if err := installUpdater(false); err != nil {
+			if err := installUpdater(paths()); err != nil {
 				return err
 			}
 		}
@@ -150,11 +147,6 @@ func update(args []string) error {
 	}
 	p := paths()
 	systemInstall := agentEnv("AGENT_HOME") == ""
-	if !systemInstall {
-		if err := checkTrial(agentEnv("AGENT_HOME")); err != nil {
-			return err
-		}
-	}
 	file, err := os.CreateTemp(filepath.Dir(p.Bin), ".hunt-agent-*")
 	if err != nil {
 		return err
@@ -170,20 +162,6 @@ func update(args []string) error {
 	manager := initSystem()
 	managed := false
 	if systemInstall {
-		image, err := os.Open(tmp)
-		if err != nil {
-			return err
-		}
-		handled, err := migrateInstalled(nil, nil, image)
-		image.Close()
-		if err != nil {
-			return err
-		}
-		if handled && fileSHA(defaultPaths().Bin) == hex.EncodeToString(sum[:]) {
-			fmt.Printf("Updated %s → %s\n", version, m.Version)
-			return nil
-		}
-		p = paths()
 		managed, err = managedInstall(p)
 		if err != nil {
 			return err
@@ -195,11 +173,10 @@ func update(args []string) error {
 	}
 	fmt.Printf("Updated %s → %s\n", version, m.Version)
 	var restartErr error
-	preserved, _ := present(filepath.Join(filepath.Dir(p.Config), preservedService))
-	if managed && manager != "none" && (!preserved || serviceRunning(p)) {
+	if managed && manager != "none" {
 		restartErr = restartService(p)
 	}
-	if hasUpdater && (!preserved || updaterInstalled(p)) {
+	if hasUpdater && p.serviceName() != oldAgent {
 		return errors.Join(restartErr, sh(p.Bin, "install-updater"))
 	}
 	return restartErr

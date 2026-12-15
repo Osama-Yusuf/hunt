@@ -14,7 +14,6 @@ import (
 	"log"
 	"net"
 	"net/http"
-	"os"
 	"path/filepath"
 	"sync"
 	"time"
@@ -171,13 +170,14 @@ func (c *slotConn) Close() error {
 }
 
 type Agent struct {
-	cfg     *Config
-	p       Paths
-	cert    tls.Certificate
-	agentFP string
-	collect *Collector
-	pairMu  sync.Mutex
-	started time.Time
+	notifyInstaller sync.Once
+	cfg             *Config
+	p               Paths
+	cert            tls.Certificate
+	agentFP         string
+	collect         *Collector
+	pairMu          sync.Mutex
+	started         time.Time
 }
 
 func (a *Agent) routes() http.Handler {
@@ -185,92 +185,20 @@ func (a *Agent) routes() http.Handler {
 	mux.HandleFunc("GET /v1/info", func(w http.ResponseWriter, r *http.Request) {
 		p := loadPairing(a.p.State)
 		reply(w, 200, map[string]any{"version": version, "agentFp": a.agentFP, "scope": a.cfg.Scope, "paired": p.Paired, "networks": a.cfg.Networks,
-			"started": a.started.Unix(), "committedMigration": a.committedMigration(p)})
+			"started": a.started.Unix(), "legacyInstall": a.p.serviceName() == oldAgent})
 	})
 	mux.HandleFunc("GET /v1/snapshot", func(w http.ResponseWriter, r *http.Request) {
 		snap := a.collect.Snapshot(a.cfg.Scope)
 		snap.Updater = updaterInstalled(a.p)
 		snap.Binary = filepath.Base(a.p.Bin)
-		a.migrationStatus(snap, defaultPaths(), r.URL.Query().Get("migration"))
-		reply(w, 200, snap)
+		snap.LegacyInstall = a.p.serviceName() == oldAgent
+		if reply(w, 200, snap) {
+			a.notifyInstaller.Do(func() { notifyReinstall(a.p) })
+		}
 	})
-	mux.HandleFunc("POST /v1/migration", a.confirmMigration)
 	mux.HandleFunc("POST /v1/pair", a.pair)
 	mux.HandleFunc("POST /v1/action", a.action)
 	return mux
-}
-
-const probeFile = ".hunt-pairing-probe"
-const ackFile = ".hunt-pairing-confirmed"
-
-func (a *Agent) migrationStatus(snap *Snapshot, installed Paths, requested string) {
-	p := loadPairing(a.p.State)
-	// A background poll for an older entry may pin the same agent certificate.
-	// Only the new pairing flow knows which attempt the user has confirmed.
-	if p.Paired && (p.Migration == "" || p.Migration == requested) {
-		snap.Migration = a.handoffNonce()
-	}
-	if a.p.Config == installed.Config {
-		snap.PendingRename, _ = present(handoffJournal(a.p))
-	}
-}
-
-func (a *Agent) committedMigration(p *Pairing) string {
-	if p.Paired && p.Migration != "" {
-		// Retirement removes the probe and then the root-owned journal.
-		_, probeErr := os.Lstat(filepath.Join(filepath.Dir(a.p.Config), probeFile))
-		_, journalErr := os.Lstat(handoffJournal(a.p))
-		if os.IsNotExist(probeErr) && os.IsNotExist(journalErr) {
-			return p.Migration
-		}
-	}
-	return ""
-}
-
-func (a *Agent) migrationProbe() string {
-	if !loadPairing(a.p.State).Paired {
-		return ""
-	}
-	return a.handoffNonce()
-}
-
-func (a *Agent) handoffNonce() string {
-	if filepath.Base(a.p.Bin) != "hunt-agent" {
-		return ""
-	}
-	b, err := os.ReadFile(filepath.Join(filepath.Dir(a.p.Config), probeFile))
-	if err != nil || len(b) != 64 {
-		return ""
-	}
-	return string(b)
-}
-
-type migrationAck struct {
-	Nonce string `json:"nonce"`
-	Sig   []byte `json:"sig"`
-	Cert  []byte `json:"cert,omitempty"`
-}
-
-func (a *Agent) confirmMigration(w http.ResponseWriter, r *http.Request) {
-	var ack migrationAck
-	probe := a.migrationProbe()
-	if probe == "" || r.TLS == nil || len(r.TLS.PeerCertificates) == 0 || json.NewDecoder(http.MaxBytesReader(w, r.Body, 512)).Decode(&ack) != nil || ack.Nonce != probe || len(ack.Sig) == 0 {
-		reply(w, 409, map[string]string{"error": "No matching pairing probe"})
-		return
-	}
-	// The only listener accepts the pinned master. Hunt sends this after it
-	// authenticated the new daemon and validated a snapshot from that connection.
-	f, err := os.OpenFile(filepath.Join(a.p.State, ackFile), os.O_WRONLY|os.O_TRUNC, 0)
-	if err == nil {
-		ack.Cert = r.TLS.PeerCertificates[0].Raw
-		err = json.NewEncoder(f).Encode(ack)
-		err = errors.Join(err, f.Close())
-	}
-	if err != nil {
-		reply(w, 500, map[string]string{"error": "Cannot record pairing verification"})
-		return
-	}
-	reply(w, 200, map[string]bool{"confirmed": true})
 }
 
 // pair answers the master's first contact with proof that this agent holds the token from
@@ -283,11 +211,6 @@ func (a *Agent) pair(w http.ResponseWriter, r *http.Request) {
 		TokenHint string `json:"tokenHint"` // first 8 chars, so a stale command fails clearly
 	}
 	_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&body)
-	probe := a.handoffNonce()
-	if p.Paired && probe != "" && p.Migration == probe && p.Proof != "" && body.TokenHint == p.TokenHint {
-		reply(w, 200, map[string]any{"agentFp": a.agentFP, "proof": p.Proof, "migration": probe, "version": version})
-		return
-	}
 	if p.Paired {
 		reply(w, 409, map[string]any{"error": "already paired; run `" + a.p.commandHint("pair") + "` on this machine to pair again"})
 		return
@@ -302,22 +225,19 @@ func (a *Agent) pair(w http.ResponseWriter, r *http.Request) {
 	}
 	proof := pairProof(p.Token, a.agentFP, a.cfg.MasterFP)
 	paired := &Pairing{Paired: true, At: time.Now()}
-	if probe != "" {
-		paired.Migration, paired.Proof, paired.TokenHint = probe, proof, body.TokenHint
-	}
 	if err := savePairing(a.p.State, paired); err != nil {
 		reply(w, 500, map[string]any{"error": "could not save pairing: " + err.Error()})
 		return
 	}
 	log.Printf("paired with master %s…", a.cfg.MasterFP[:12])
-	reply(w, 200, map[string]any{"agentFp": a.agentFP, "proof": proof, "migration": probe, "version": version})
+	reply(w, 200, map[string]any{"agentFp": a.agentFP, "proof": proof, "version": version})
 }
 
-func reply(w http.ResponseWriter, code int, v any) {
+func reply(w http.ResponseWriter, code int, v any) bool {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(code)
-	_ = json.NewEncoder(w).Encode(v)
+	return json.NewEncoder(w).Encode(v) == nil
 }
 
 func (a *Agent) Serve() error {

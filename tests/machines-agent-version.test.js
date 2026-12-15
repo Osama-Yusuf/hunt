@@ -94,12 +94,13 @@ test('pairing instructions use the trusted snapshot or give both installed comma
   }
 });
 
-test('a pending handoff uses the surviving binary and older agents update first', () => {
-  for (const binary of ['hunt-agent', 'devdock-agent', undefined]) {
-    const snap = { version: '1.0', pendingRename: true, migrationBinary: binary, huntAgent: binary === 'hunt-agent', uptime: 60 };
-    const { view } = openMachineSettings({ id: 'test', status: 'online', snap }, '1.0');
-    const command = binary ? `sudo /usr/local/bin/${binary} migrate` : 'sudo /usr/local/bin/devdock-agent update';
-    assert.ok(view.html.includes(`${binary ? 'Run' : 'Update the agent first with'} <code>${command}</code>`));
-    if (!binary) assert.doesNotMatch(view.html, /-agent migrate/);
-  }
+test('a legacy install offers the paired reinstall command', () => {
+  const snap = { version: '1.0', legacyInstall: true, uptime: 60 };
+  const machine = { id: 'test', status: 'online', snap, reinstallCommand: 'install-agent.sh --reinstall abc' };
+  const { view, actions } = openMachineSettings(machine, '1.0');
+  assert.match(view.html, /Legacy install.*Reinstall agent/);
+  assert.equal(actions.reinstallCmd(machine.id), machine.reinstallCommand);
+  machine.snap.legacyInstall = false;
+  actions.open(machine.id);
+  assert.doesNotMatch(view.html, /Reinstall agent/);
 });

@@ -36,14 +36,10 @@ type Config struct {
 
 // Pairing state lives with the agent: the token is used once, then dropped.
 type Pairing struct {
-	// During a handoff the pinned master can recover a lost pairing reply.
-	Migration string    `json:"migration,omitempty"`
-	Proof     string    `json:"proof,omitempty"`
-	TokenHint string    `json:"token_hint,omitempty"`
-	Token     string    `json:"token,omitempty"`
-	Expires   time.Time `json:"expires,omitempty"`
-	Paired    bool      `json:"paired"`
-	At        time.Time `json:"at,omitempty"`
+	Token   string    `json:"token,omitempty"`
+	Expires time.Time `json:"expires,omitempty"`
+	Paired  bool      `json:"paired"`
+	At      time.Time `json:"at,omitempty"`
 }
 
 func RecommendedScope() Scope {

@@ -913,10 +913,9 @@
           : ` · <code>sudo /usr/local/bin/${agentBinary(m)} update</code> ` + copyItem(`sudo /usr/local/bin/${agentBinary(m)} update`, 'command');
       }
     }
-    if (s.pendingRename) {
-      const capable = ['hunt-agent', HuntMigration.previousAgentBinary].includes(s.migrationBinary);
-      const command = capable ? `sudo /usr/local/bin/${s.migrationBinary} migrate` : agentCommands(m, 'update')[0];
-      status += `${status ? ' · ' : ''}Service rename pending · ${capable ? 'Run' : 'Update the agent first with'} <code>${command}</code> ` + copyItem(command, 'command');
+    if (s.legacyInstall) {
+      status += (status ? ' · ' : '') + 'Legacy install';
+      if (m.reinstallCommand) status += ` · <button class="link-btn" title="Copy the install command to run on this machine" onclick="copyText(HuntViews.machines.reinstallCmd('${m.id}'), 'Reinstall command')">Reinstall agent</button>`;
     }
     return `<dt>Agent</dt><dd>v${esc(s.version)}${status ? ' · ' + status : ''}</dd>`;
   }
@@ -1126,6 +1125,7 @@
       if (m.picture) await HuntViews.machines.pic(id, null);
       if (await sourceAction('machines', 'customize', { id, icon: null, emoji: '' })) { Object.assign(m, { emoji: '', icon: null, picture: null }); close(); render(); }
     },
+    reinstallCmd: id => byId(id)?.reinstallCommand || '',
     cmd: id => byId(id)?.command || '',
     async create() {
       const f = adding, el = document.getElementById('maddSheet');
@@ -1144,7 +1144,6 @@
       const result = await sourceAction('machines', 'confirm', { id, matches, keyCode });
       if (!result) return;
       if (!matches) { close(); showToast('Forgot it. Add the machine again to start over.'); }
-      else if (result.provisional) { close(); showToast('Key confirmed. Waiting for the agent.'); }
       else { const m = byId(id); if (m) m.status = 'online'; renderAdd(); }
       render();
     },

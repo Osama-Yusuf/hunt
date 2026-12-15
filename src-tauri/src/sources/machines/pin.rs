@@ -54,14 +54,6 @@ fn master_signer(master: &Master, provider: &CryptoProvider) -> Result<Arc<dyn r
     provider.key_provider.load_private_key(key).map_err(|e| if short { "Hunt's key has a short EC scalar that couldn't be repaired".into() } else { format!("Hunt's key: {e}") })
 }
 
-pub fn sign_migration(master: &Master, agent_fp: &str, nonce: &str) -> Result<String, String> {
-    let key = master_signer(master, &rustls::crypto::ring::default_provider())?;
-    let signer = key.choose_scheme(&[SignatureScheme::ECDSA_NISTP256_SHA256]).ok_or("Expected a P-256 master key")?;
-    let message = format!("hunt-migration-v1\n{agent_fp}\n{nonce}");
-    let signature = signer.sign(message.as_bytes()).map_err(|e| e.to_string())?;
-    Ok(base64::engine::general_purpose::STANDARD.encode(signature))
-}
-
 /// Hunt's key as ring can load it: LibreSSL drops a leading zero byte from the P-256
 /// scalar (1 key in 256), and ring only takes the fixed 32 bytes. Same key, padded back in
 /// memory; the file is left alone. PKCS#8 or SEC1; anything else comes back unchanged.
@@ -194,29 +186,6 @@ mod tests {
         let ring = rustls::crypto::ring::default_provider().key_provider;
         assert!(ring.load_private_key(PrivateKeyDer::from_pem_slice(SHORT_KEY.as_bytes()).unwrap()).is_err());
         assert!(ring.load_private_key(PrivateKeyDer::from_pem_slice(fixed.as_bytes()).unwrap()).is_ok());
-    }
-
-    #[test]
-    fn master_certificate_verifies_the_migration_receipt() {
-        let dir = tempfile::tempdir().unwrap();
-        let cert = dir.path().join("master.pem");
-        let public = dir.path().join("public.pem");
-        let message = dir.path().join("challenge");
-        let signature = dir.path().join("signature");
-        std::fs::write(&cert, SHORT_CERT).unwrap();
-        let key = Command::new("/usr/bin/openssl").args(["x509", "-pubkey", "-noout", "-in"]).arg(&cert).output().unwrap();
-        assert!(key.status.success());
-        std::fs::write(&public, key.stdout).unwrap();
-        let fp = "a".repeat(64);
-        let nonce = "b".repeat(64);
-        std::fs::write(&message, format!("hunt-migration-v1\n{fp}\n{nonce}")).unwrap();
-        for pem in [SHORT_KEY, SHORT_SEC1] {
-            let master = Master { fp: pem_fingerprint(SHORT_CERT).unwrap(), key: pem.into(), cert: SHORT_CERT.into(), action_key: None };
-            let signed = sign_migration(&master, &fp, &nonce).unwrap();
-            std::fs::write(&signature, base64::engine::general_purpose::STANDARD.decode(signed).unwrap()).unwrap();
-            assert!(Command::new("/usr/bin/openssl").args(["dgst", "-sha256", "-verify"]).arg(&public)
-                .arg("-signature").arg(&signature).arg(&message).output().unwrap().status.success());
-        }
     }
 
     /// the padded key signs a real handshake for a server that demands a client certificate

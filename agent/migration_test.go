@@ -1,9 +1,13 @@
 package main
 
 import (
+	"bytes"
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"net/http/httptest"
 	"os"
 	"os/user"
 	"path/filepath"
@@ -110,12 +114,12 @@ func TestSupervisedTrialIsLeftIntact(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := checkTrial(home); err == nil {
-		t.Fatal("unsupervised handoff")
+		t.Fatal("accepted a supervised legacy trial")
 	}
 	if b, err := os.ReadFile(path); err != nil || string(b) != "previous executable" {
 		t.Fatal(err)
 	}
-	if err := absent(filepath.Join(home, "hunt-agent")); err != nil {
+	if _, err := os.Lstat(filepath.Join(home, "hunt-agent")); !os.IsNotExist(err) {
 		t.Fatal(err)
 	}
 }
@@ -278,63 +282,101 @@ func uninstallFixture(t *testing.T, root, name string) Paths {
 	return p
 }
 
-func TestMigratedServiceWithMissingUnitKeepsInstallation(t *testing.T) {
-	root := fixtureDir(t)
-	p := uninstallFixture(t, root, "hunt-agent")
-	fixtureFile(t, p.Config, `{"master_fp":"`+strings.Repeat("0", 64)+`"}`, 0600)
-	fixtureFile(t, filepath.Join(filepath.Dir(p.Config), preservedService), "", 0600)
-	if _, err := managedInstall(p); err == nil || !strings.Contains(err.Error(), "missing its service definition") {
-		t.Fatalf("expected missing service definition, got %v", err)
+func fixtureDir(t *testing.T) string {
+	t.Helper()
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
 	}
-	if err := uninstallSystem(p, "systemd", filepath.Join(root, "absent.service")); err == nil {
-		t.Fatal("uninstalled a migrated service with a missing definition")
-	}
-	for _, path := range []string{p.Config, p.State, p.Bin} {
-		if _, err := os.Stat(path); err != nil {
-			t.Fatal(err)
-		}
-	}
+	return root
 }
 
-func TestUninstallResumesAfterFailedDaemonReload(t *testing.T) {
-	root := fixtureDir(t)
-	exists := func(path string) bool {
-		found, err := present(path)
+func fixtureFile(t *testing.T, path, body string, mode os.FileMode) {
+	t.Helper()
+	if err := os.WriteFile(path, []byte(body), mode); err != nil {
+		t.Fatal(err)
+	}
+}
+func TestReinstallCopiesOnlyThePinnedLegacyIdentity(t *testing.T) {
+	root := t.TempDir()
+	old := filepath.Join(root, "old")
+	next := filepath.Join(root, "new")
+	cert, err := loadOrCreateIdentity(old)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pin := fingerprint(cert.Certificate[0])
+	if err := copyPairedIdentity(old, next, strings.Repeat("0", 64)); err == nil {
+		t.Fatal("accepted the wrong machine")
+	}
+	if _, err := os.Stat(next); !os.IsNotExist(err) {
+		t.Fatal("wrote destination before checking pin", err)
+	}
+	if err := copyPairedIdentity(old, next, pin); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"cert.pem", "key.pem"} {
+		from, err := os.ReadFile(filepath.Join(old, name))
 		if err != nil {
 			t.Fatal(err)
 		}
-		return found
+		to, err := os.ReadFile(filepath.Join(next, name))
+		if err != nil || !bytes.Equal(from, to) {
+			t.Fatalf("%s changed: %v", name, err)
+		}
 	}
+	if err := copyPairedIdentity(old, next, pin); err == nil {
+		t.Fatal("overwrote an existing identity")
+	}
+}
+
+func TestLegacyStatusUsesTheInstalledPairing(t *testing.T) {
+	root := t.TempDir()
+	p := Paths{filepath.Join(root, "config.json"), root, filepath.Join(root, oldAgent)}
+	if err := savePairing(p.State, &Pairing{Paired: true}); err != nil {
+		t.Fatal(err)
+	}
+	a := Agent{p: p, cfg: &Config{}, agentFP: "installed-pin"}
+	response := httptest.NewRecorder()
+	a.routes().ServeHTTP(response, httptest.NewRequest("GET", "/v1/info", nil))
+	var info struct {
+		Paired, LegacyInstall bool
+		AgentFP               string
+	}
+	if err := json.Unmarshal(response.Body.Bytes(), &info); err != nil {
+		t.Fatal(err)
+	}
+	if !info.Paired || !info.LegacyInstall || info.AgentFP != a.agentFP {
+		t.Fatal(info)
+	}
+}
+
+func TestFailedReinstallRestartsLegacyService(t *testing.T) {
+	root := t.TempDir()
 	t.Setenv("PATH", root)
-	t.Setenv("FIXTURE", root)
-	p := uninstallFixture(t, root, "hunt-agent")
-	unit := filepath.Join(root, "hunt-agent.service")
-	if err := uninstallSystem(p, "systemd", unit); err == nil {
-		t.Fatal("accepted missing managed unit without receipt")
-	}
-	fixtureFile(t, unit, "unit", 0644)
-	fixtureFile(t, filepath.Join(root, "systemctl"), `#!/bin/sh
-case "$1" in
-show) echo inactive ;;
-disable) exit 0 ;;
-daemon-reload) [ -f "$FIXTURE/retry" ] ;;
+	t.Setenv("RUNNING", filepath.Join(root, "running"))
+	fixtureFile(t, os.Getenv("RUNNING"), "yes", 0600)
+	fixtureFile(t, filepath.Join(root, "rc-service"), `#!/bin/sh
+[ "$1" = devdock-agent ] || exit 3
+case "$2" in
+status) [ -f "$RUNNING" ] || exit 3 ;;
+stop) /bin/rm "$RUNNING" ;;
+start) echo yes > "$RUNNING" ;;
 *) exit 1 ;;
 esac
 `, 0755)
-	if err := uninstallSystem(p, "systemd", unit); err == nil {
-		t.Fatal("ignored failed reload")
-	}
-	if exists(unit) || !exists(p.Config) || !exists(p.State) {
-		t.Fatal("incorrect checkpoint")
-	}
-	if _, err := managedInstall(p); err == nil {
-		t.Fatal("receipt bypassed missing-unit guard")
-	}
-	fixtureFile(t, filepath.Join(root, "retry"), "", 0600)
-	if err := uninstallSystem(p, "systemd", unit); err != nil {
+	next := Paths{Bin: filepath.Join(root, "hunt-agent")}
+	failure := errors.New("Hunt did not reconnect")
+	err := withLegacyStopped("openrc", next, func() error {
+		if _, err := os.Stat(os.Getenv("RUNNING")); !os.IsNotExist(err) {
+			t.Fatal("shared port was not released")
+		}
+		return failure
+	})
+	if !errors.Is(err, failure) {
 		t.Fatal(err)
 	}
-	if exists(p.Bin) || exists(p.State) || exists(filepath.Dir(p.Config)) {
-		t.Fatal("incomplete uninstall")
+	if _, err := os.Stat(os.Getenv("RUNNING")); err != nil {
+		t.Fatal("legacy service was not restored", err)
 	}
 }
