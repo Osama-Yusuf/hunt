@@ -278,6 +278,24 @@ func uninstallFixture(t *testing.T, root, name string) Paths {
 	return p
 }
 
+func TestMigratedServiceWithMissingUnitKeepsInstallation(t *testing.T) {
+	root := fixtureDir(t)
+	p := uninstallFixture(t, root, "hunt-agent")
+	fixtureFile(t, p.Config, `{"master_fp":"`+strings.Repeat("0", 64)+`"}`, 0600)
+	fixtureFile(t, filepath.Join(filepath.Dir(p.Config), preservedService), "", 0600)
+	if _, err := managedInstall(p); err == nil || !strings.Contains(err.Error(), "missing its service definition") {
+		t.Fatalf("expected missing service definition, got %v", err)
+	}
+	if err := uninstallSystem(p, "systemd", filepath.Join(root, "absent.service")); err == nil {
+		t.Fatal("uninstalled a migrated service with a missing definition")
+	}
+	for _, path := range []string{p.Config, p.State, p.Bin} {
+		if _, err := os.Stat(path); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 func TestUninstallResumesAfterFailedDaemonReload(t *testing.T) {
 	root := fixtureDir(t)
 	exists := func(path string) bool {

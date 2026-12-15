@@ -324,8 +324,12 @@ func managedInstall(p Paths) (bool, error) {
 			return found, err
 		}
 	}
+	migrated, err := present(filepath.Join(filepath.Dir(p.Config), preservedService))
+	if err != nil {
+		return false, err
+	}
 	cfg, err := loadConfig(p.Config)
-	if err == nil && cfg.ServiceMode == "managed" {
+	if migrated || (err == nil && cfg.ServiceMode == "managed") {
 		return false, fmt.Errorf("managed installation is missing its service definition")
 	}
 	if err != nil && !os.IsNotExist(err) {
