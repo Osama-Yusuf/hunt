@@ -603,7 +603,7 @@ func planHandoff(manager string, old, next Paths, requested *Config, pairing *Pa
 	}
 	u := legacy
 	if manager != "launchd" {
-		u, err = h.planAccount(legacy)
+		u, err = h.planAccount(legacy, requested)
 		if err != nil {
 			return nil, err
 		}

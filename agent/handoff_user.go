@@ -27,7 +27,7 @@ func freeServiceID() (int, error) {
 	return 0, fmt.Errorf("no free system UID and GID")
 }
 
-func (h *handoff) planAccount(old svcUser) (svcUser, error) {
+func (h *handoff) planAccount(old svcUser, requested *Config) (svcUser, error) {
 	next := old
 	if old.uid <= 0 || old.gid <= 0 {
 		return next, fmt.Errorf("legacy user must have a dedicated UID and GID")
@@ -70,13 +70,20 @@ func (h *handoff) planAccount(old svcUser) (svcUser, error) {
 		if err != nil {
 			return next, err
 		}
-		cmd := []string{"addgroup", next.name, g.Name}
-		if has("usermod") {
-			cmd = []string{"usermod", "-aG", g.Name, next.name}
-		}
-		h.Prepare = append(h.Prepare, handoffStep{Kind: "command", Args: cmd})
+		h.copyMembership(next.name, g.Name, requested)
 	}
 	return next, nil
+}
+
+func (h *handoff) copyMembership(account, group string, requested *Config) {
+	if group == "docker" && requested != nil && !requested.Scope.Containers {
+		return
+	}
+	cmd := []string{"addgroup", account, group}
+	if has("usermod") {
+		cmd = []string{"usermod", "-aG", group, account}
+	}
+	h.Prepare = append(h.Prepare, handoffStep{Kind: "command", Args: cmd})
 }
 
 func accountStep(s handoffStep, undo bool) error {

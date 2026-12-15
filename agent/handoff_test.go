@@ -525,3 +525,21 @@ func TestFailureDuringRetirementRestoresOriginalTrees(t *testing.T) {
 		}
 	}
 }
+
+func TestHandoffCopiesOnlyRequestedDockerMembership(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
+	for _, tc := range []struct {
+		requested *Config
+		docker    bool
+	}{{nil, true}, {&Config{}, false}, {&Config{Scope: Scope{Containers: true}}, true}} {
+		h := new(handoff)
+		h.copyMembership("hunt-agent", "operators", tc.requested)
+		h.copyMembership("hunt-agent", "docker", tc.requested)
+		if len(h.Prepare) == 0 || strings.Join(h.Prepare[0].Args, " ") != "addgroup hunt-agent operators" {
+			t.Fatal(h.Prepare)
+		}
+		if (len(h.Prepare) == 2) != tc.docker || tc.docker && strings.Join(h.Prepare[1].Args, " ") != "addgroup hunt-agent docker" {
+			t.Fatal(h.Prepare)
+		}
+	}
+}
