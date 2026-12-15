@@ -4,14 +4,23 @@ const HuntMigration = {
   isAgentSession: name => /^(hunt|devdock)-agent-/.test(name),
 };
 
+// TODO: Remove the previous-name bridges after the next release.
 // Move dashboard preferences before either the dashboard or History reads them.
 // Retain a conflicting legacy value, including when the destination write fails.
 function migrateStorage(storage) {
   const keys = Array.from({ length: storage.length }, (_, i) => storage.key(i));
   for (const key of keys) {
     if (!key?.startsWith('devdock:')) continue;
-    const dest = 'hunt:' + key.slice('devdock:'.length);
+    let dest = 'hunt:' + key.slice('devdock:'.length);
     const value = storage.getItem(key);
+    if (storage.getItem(dest) !== null && storage.getItem(dest) !== value) {
+      // Keep each conflicting value outside the migrated preference namespace.
+      const backup = 'hunt-migration:conflict:' + key.slice('devdock:'.length);
+      dest = backup;
+      for (let i = 2; storage.getItem(dest) !== null && storage.getItem(dest) !== value; i++) {
+        dest = backup + ':' + i;
+      }
+    }
     if (storage.getItem(dest) === null) storage.setItem(dest, value);
     if (storage.getItem(dest) === value) storage.removeItem(key);
   }

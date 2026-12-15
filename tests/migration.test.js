@@ -14,5 +14,9 @@ test('preference migration resumes a failed write and preserves conflicts', () =
   storage.setItem = (k, v) => entries.set(k, v);
   migrate(storage);
   migrate(storage);
-  assert.deepEqual([...entries], [['devdock:tab', 'jobs'], ['hunt:tab', 'home'], ['hunt:view', 'grid']]);
+  assert.deepEqual([...entries], [['hunt:tab', 'home'], ['hunt:view', 'grid'], ['hunt-migration:conflict:tab', 'jobs']]);
+  storage.removeItem('hunt:tab');
+  migrate(storage);
+  assert.equal(storage.getItem('hunt:tab'), null);
+  assert.equal(storage.getItem('hunt-migration:conflict:tab'), 'jobs');
 });
