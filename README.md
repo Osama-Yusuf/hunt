@@ -2,8 +2,6 @@
 
 <h1 align="center">Hunt</h1>
 
-<p align="center">Formerly DevDock</p>
-
 Find which project or coding agent started a dev server on your Mac, then jump to its session or stop the server.
 
 <picture>
@@ -19,7 +17,7 @@ Open **Ports** (⌘2), search for `3000` and group by agent session to see who s
 
 ## Install
 
-**Upgrading from DevDock?** Quit DevDock and install Hunt alongside it. On first launch, Hunt copies and verifies the previous data and WebKit store. Check your settings and schedules in Hunt before removing the previous app. Re-grant Full Disk Access and Automation when prompted and check Launch at Startup in the menu bar. For a pending agent rename, open Machines and run the command shown for the installed agent on the server.
+**Already installed?** Update from the app as usual. Your data, settings and schedules carry over. Re-grant Full Disk Access and Automation once when prompted. If a remote machine needs a step, Machines shows the one command to run.
 
 Download the `.dmg` from the [latest release](https://github.com/Osama-Yusuf/hunt/releases/latest) and drag Hunt to Applications. Official releases are signed and notarized.
 
