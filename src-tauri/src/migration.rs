@@ -1,5 +1,6 @@
 //! Names that shipped in earlier desktop releases.
 pub(crate) mod job_logs;
+mod usage;
 
 pub const UPGRADE_MARKER: &str = ".hunt-upgrade";
 
@@ -215,6 +216,7 @@ pub fn paths(
             file
         }
     };
+    usage::migrate(&data, &quiet)?;
     Ok((data, settings))
 }
 
