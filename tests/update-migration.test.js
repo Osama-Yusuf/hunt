@@ -23,3 +23,14 @@ test('a v1.9.27 process hashes the installer published for its cached URL', () =
   assert.equal(digest, '21139449b48df3109550ad81f5c486e2ee4e55fdb6a815e00a6074cfeb32527d');
   assert.ok(!Object.values(resources).includes('agent/install-agent.sh'));
 });
+
+test('the previous native menu reaches the command handler after dashboard reload', () => {
+  const window = {};
+  const script = fs.readFileSync(require.resolve('../public/js/migration.js'), 'utf8');
+  require('node:vm').runInNewContext(script, { window });
+  const calls = [];
+  window.huntCommand = command => calls.push(command);
+  window.devdockCommand('settings');
+  window.devdockCommand('tab-jobs');
+  assert.deepEqual(calls, ['settings', 'tab-jobs']);
+});
