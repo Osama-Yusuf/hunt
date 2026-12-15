@@ -187,6 +187,32 @@ fn default_data(home: &Path, data: Option<&Path>) -> bool {
     data.is_none_or(|p| p == support.join("DevDock") || p == support.join("Hunt"))
 }
 
+static WARNINGS: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+pub fn warn(message: String) {
+    eprintln!("Hunt migration: {message}");
+    WARNINGS.lock().unwrap().push(message);
+}
+
+pub fn warnings() -> Vec<String> {
+    WARNINGS.lock().unwrap().clone()
+}
+
+// Keep the unverified stores available for the next launch. The dashboard can
+// still open and retain changes made during recovery in a separate directory.
+pub fn startup_paths(home: &Path, data: Option<PathBuf>, settings: Option<PathBuf>,
+    quiet: impl Fn() -> io::Result<()>) -> (PathBuf, PathBuf, bool) {
+    match paths(home, data, settings, quiet) {
+        Ok((data, settings)) => (data, settings, true),
+        Err(e) => {
+            let recovery = home.join("Library/Application Support/Hunt Recovery");
+            warn(format!("{e}. Hunt is using {} until the upgrade can finish. Reopen Hunt to retry.", recovery.display()));
+            let settings = recovery.join("hunt-settings.json");
+            (recovery, settings, false)
+        }
+    }
+}
+
 pub fn paths(
     home: &Path,
     data: Option<PathBuf>,
@@ -489,6 +515,24 @@ mod tests {
         assert!(!old.exists());
         desktop_stores(home, None, || Ok(()), no_socket).unwrap();
         assert_eq!(fs::read(webkit_dir.join("com.hunt.desktop/preferences")).unwrap(), b"previous");
+    }
+
+    #[test]
+    fn conflicted_migration_starts_in_recovery_without_changing_either_store() {
+        let home = tempfile::tempdir().unwrap();
+        let support = home.path().join("Library/Application Support");
+        for name in ["Hunt", "DevDock"] {
+            fs::create_dir_all(support.join(name)).unwrap();
+            fs::write(support.join(name).join("key"), name).unwrap();
+        }
+        let (data, settings, complete) = startup_paths(home.path(), None, None, || Ok(()));
+        assert!(!complete);
+        assert_eq!(data, support.join("Hunt Recovery"));
+        assert!(settings.starts_with(&data));
+        assert!(warnings().iter().any(|msg| msg.contains(data.to_str().unwrap())));
+        for name in ["Hunt", "DevDock"] {
+            assert_eq!(fs::read_to_string(support.join(name).join("key")).unwrap(), name);
+        }
     }
 
     #[test]

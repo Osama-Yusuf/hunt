@@ -13,6 +13,7 @@ use tauri::tray::TrayIconBuilder;
 use tauri::{AppHandle, Manager, RunEvent, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 
 static LOCKED: AtomicBool = AtomicBool::new(true);
+static PRIVATE_WEBKIT: AtomicBool = AtomicBool::new(false);
 static ASKING: AtomicBool = AtomicBool::new(false);
 static QUITTING: AtomicBool = AtomicBool::new(false);
 
@@ -36,7 +37,7 @@ fn show(app: &AppHandle) {
     };
     let handle = app.clone();
     let built = WebviewWindowBuilder::new(app, "main", WebviewUrl::External(url(&start)))
-        .incognito(demo_mode())
+        .incognito(demo_mode() || PRIVATE_WEBKIT.load(Ordering::SeqCst))
         .title("Hunt")
         .inner_size(1400.0, 850.0)
         .min_inner_size(800.0, 500.0)
@@ -209,14 +210,20 @@ fn start(res: std::path::PathBuf, desktop: bool) -> &'static crate::state::Ctx {
     let home = crate::util::home();
     let data = crate::migration::var_os("HUNT_DATA").map(Into::into);
     let settings = crate::migration::var_os("HUNT_SETTINGS").map(Into::into);
-    let (data, settings) = if demo {
-        crate::migration::demo_paths(&home, data, settings)
+    let (data, settings, ready) = if demo {
+        let (data, settings) = crate::migration::demo_paths(&home, data, settings)
+            .unwrap_or_else(|e| { eprintln!("Invalid demo directory: {e}"); std::process::exit(1) });
+        (data, settings, true)
     } else {
-        crate::migration::paths(&home, data, settings, crate::migration::require_previous_quit)
-    }
-        .unwrap_or_else(|e| { eprintln!("Could not migrate Hunt data: {e}"); std::process::exit(1) });
-    if desktop && crate::migration::var_os("HUNT_STORAGE_ROOT").is_none() && !demo {
-        if let Err(e) = crate::migration::login_item(&res, &data) { eprintln!("Login item migration: {e}"); }
+        crate::migration::startup_paths(&home, data, settings, || {
+            if desktop && PRIVATE_WEBKIT.load(Ordering::SeqCst) {
+                return Err(std::io::Error::other("Desktop store handoff is pending"));
+            }
+            crate::migration::require_previous_quit()
+        })
+    };
+    if ready && desktop && crate::migration::var_os("HUNT_STORAGE_ROOT").is_none() && !demo {
+        if let Err(e) = crate::migration::login_item(&res, &data) { crate::migration::warn(format!("Login item migration: {e}")); }
         crate::sources::jobs::Jobs::default().migrate(&data);
     }
     let c = crate::state::init(res, data, settings, demo);
@@ -271,10 +278,14 @@ pub fn run() {
             let h = app.handle().clone();
             let home = crate::util::home();
             let previous = if demo_mode() { None } else {
-                if focus_previous() { std::process::exit(0); }
                 let custom = crate::migration::var_os("HUNT_DATA");
                 crate::migration::desktop_stores(&home, custom.as_deref().map(std::path::Path::new),
-                    crate::migration::require_previous_quit, crate::migration::reserve_previous_socket)?
+                    crate::migration::require_previous_quit, crate::migration::reserve_previous_socket)
+                    .unwrap_or_else(|e| {
+                        PRIVATE_WEBKIT.store(true, Ordering::SeqCst);
+                        crate::migration::warn(format!("Desktop store handoff: {e}. Using a private web view for this launch."));
+                        None
+                    })
             };
             start(resources(&h), true);
             if let Some(socket) = previous {

@@ -443,6 +443,9 @@
       setInitialTab(savedTab);
       loadPorts();
       connectWebSocket();
+      if (currentSettings.migrationWarnings?.length) {
+        await confirmDialog('Hunt upgrade needs attention', currentSettings.migrationWarnings.join('\n\n'), 'Continue');
+      }
       if (currentSettings.upgradeNeedsFda || currentSettings.reviewLogin) {
         if (currentSettings.upgradeNeedsFda && await confirmDialog('Grant Full Disk Access to Hunt?',
           'macOS requires a new grant after this update. Restart Hunt after adding it in Privacy & Security.', 'Open Privacy Settings')) {

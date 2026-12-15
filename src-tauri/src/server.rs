@@ -491,6 +491,7 @@ async fn get_settings() -> Json<Value> {
         s["upgradeNeedsFda"] = json!(!crate::sources::storage::full_disk_access());
         s["reviewLogin"] = json!(!crate::mac::launch_at_login());
     }
+    s["migrationWarnings"] = json!(crate::migration::warnings());
     s["home"] = json!(crate::util::home()); // for ~ paths, never persisted
     if ctx().demo { s["onboarded"] = json!(true); } // the demo tour starts on the dashboard
     Json(s)

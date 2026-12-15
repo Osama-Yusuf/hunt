@@ -661,29 +661,29 @@ impl Jobs {
         let mut complete = true;
         if let Err(e) = self.migrate_cron(data) {
             complete = false;
-            eprintln!("Could not migrate cron preferences: {}", e.msg);
+            crate::migration::warn(format!("Could not migrate cron preferences: {}", e.msg));
         }
         let dir = self.home.join("Library/LaunchAgents");
         let entries = match std::fs::read_dir(&dir) {
             Ok(entries) => Some(entries),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
-            Err(e) => { eprintln!("Could not read LaunchAgents: {e}"); return; }
+            Err(e) => { crate::migration::warn(format!("Could not read LaunchAgents: {e}")); return; }
         };
         for entry in entries.into_iter().flatten() {
-            let Ok(entry) = entry else { complete = false; continue };
+            let entry = match entry { Ok(entry) => entry, Err(e) => { complete = false; crate::migration::warn(format!("Could not read LaunchAgent: {e}")); continue } };
             let path = entry.path();
             if !entry.file_type().is_ok_and(|t| t.is_file()) || path.extension().is_none_or(|x| x != "plist" && x != "handoff") { continue; }
             let Some(label) = path.file_stem().and_then(|x| x.to_str()) else { continue };
             if let Some(suffix) = label.strip_prefix(OLD_PREFIX) {
                 match self.migrate_label(data, &path, label, &format!("dev.hunt.{suffix}")) {
                     Ok(finished) => complete &= finished,
-                    Err(e) => { complete = false; eprintln!("Keeping {label} for a later migration: {}", e.msg); }
+                    Err(e) => { complete = false; crate::migration::warn(format!("Keeping {label} for a later migration: {}", e.msg)); }
                 }
             }
         }
         if complete {
             if let Err(e) = std::fs::create_dir_all(data).and_then(|_| std::fs::write(done, [])) {
-                eprintln!("Could not record job migration: {e}");
+                crate::migration::warn(format!("Could not record job migration: {e}"));
             }
         }
     }
