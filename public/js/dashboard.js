@@ -444,7 +444,11 @@
       loadPorts();
       connectWebSocket();
       if (currentSettings.migrationWarnings?.length) {
-        await confirmDialog('Hunt upgrade needs attention', currentSettings.migrationWarnings.join('\n\n'), 'Continue');
+        console.warn('Hunt migration:', currentSettings.migrationWarnings);
+        if (currentSettings.migrationRecovery && await confirmDialog('Almost done moving to Hunt',
+          "Hunt couldn't finish bringing over your DevDock data. Nothing was lost. Reopen Hunt to finish.", 'Reopen Hunt', null, true)) {
+          fetch('/api/relaunch', { method: 'POST' }).catch(() => {});
+        }
       }
       if (currentSettings.upgradeNeedsFda || currentSettings.reviewLogin) {
         if (currentSettings.upgradeNeedsFda && await confirmDialog('Grant Full Disk Access to Hunt?',

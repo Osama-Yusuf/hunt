@@ -215,12 +215,8 @@ fn start(res: std::path::PathBuf, desktop: bool) -> &'static crate::state::Ctx {
             .unwrap_or_else(|e| { eprintln!("Invalid demo directory: {e}"); std::process::exit(1) });
         (data, settings, true)
     } else {
-        crate::migration::startup_paths(&home, data, settings, || {
-            if desktop && PRIVATE_WEBKIT.load(Ordering::SeqCst) {
-                return Err(std::io::Error::other("Desktop store handoff is pending"));
-            }
-            crate::migration::require_previous_quit()
-        })
+        // the web view's store is optional; it never holds back the user's data
+        crate::migration::startup_paths(&home, data, settings, crate::migration::wait_for_previous_quit)
     };
     if ready && desktop && crate::migration::var_os("HUNT_STORAGE_ROOT").is_none() && !demo {
         if let Err(e) = crate::migration::login_item(&res, &data) { crate::migration::warn(format!("Login item migration: {e}")); }
@@ -283,7 +279,7 @@ pub fn run() {
             let previous = if demo_mode() { None } else {
                 let custom = crate::migration::var_os("HUNT_DATA");
                 crate::migration::desktop_stores(&home, custom.as_deref().map(std::path::Path::new),
-                    crate::migration::require_previous_quit, crate::migration::reserve_previous_socket)
+                    crate::migration::wait_for_previous_quit, crate::migration::reserve_previous_socket)
                     .unwrap_or_else(|e| {
                         PRIVATE_WEBKIT.store(true, Ordering::SeqCst);
                         crate::migration::warn(format!("Desktop store handoff: {e}. Using a private web view for this launch."));

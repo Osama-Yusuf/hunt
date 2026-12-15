@@ -3,6 +3,8 @@ pub(crate) mod job_logs;
 mod usage;
 
 pub const UPGRADE_MARKER: &str = ".hunt-upgrade";
+// macOS stamps these per writing process, so no copy can ever match them.
+const KERNEL_ATTRS: [&str; 2] = ["com.apple.provenance", "com.apple.macl"];
 
 use std::os::unix::net::UnixListener;
 use std::{
@@ -49,7 +51,7 @@ fn uses_store(argv: Option<&[String]>) -> bool {
 }
 
 pub fn wait_for_previous_quit() -> io::Result<()> {
-    let until = std::time::Instant::now() + std::time::Duration::from_secs(3);
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(30);
     loop {
         match require_previous_quit() {
             Err(e) if e.kind() == io::ErrorKind::WouldBlock && std::time::Instant::now() < until =>
@@ -109,7 +111,9 @@ fn compare_tree(a: &Path, b: &Path, imported_data: Option<&Path>) -> io::Result<
     let right = fs::symlink_metadata(b)?;
     if left.mode() != right.mode() || left.uid() != right.uid() || left.gid() != right.gid() { return Ok(false); }
     if extended_security(a)? != extended_security(b)? { return Ok(false); }
-    let names = |path: &Path| -> io::Result<std::collections::BTreeSet<_>> { Ok(xattr::list(path)?.collect()) };
+    let names = |path: &Path| -> io::Result<std::collections::BTreeSet<_>> {
+        Ok(xattr::list(path)?.filter(|n| !KERNEL_ATTRS.iter().any(|k| n.as_encoded_bytes() == k.as_bytes())).collect())
+    };
     let attributes = names(a)?;
     if attributes != names(b)? { return Ok(false); }
     for name in attributes {
@@ -218,6 +222,8 @@ pub fn warn(message: String) {
     WARNINGS.lock().unwrap().push(message);
 }
 
+pub static RECOVERY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 pub fn warnings() -> Vec<String> {
     WARNINGS.lock().unwrap().clone()
 }
@@ -229,6 +235,7 @@ pub fn startup_paths(home: &Path, data: Option<PathBuf>, settings: Option<PathBu
     match paths(home, data, settings, quiet) {
         Ok((data, settings)) => (data, settings, true),
         Err(e) => {
+            RECOVERY.store(true, std::sync::atomic::Ordering::SeqCst);
             let recovery = home.join("Library/Application Support/Hunt Recovery");
             warn(format!("{e}. Hunt is using {} until the upgrade can finish. Reopen Hunt to retry.", recovery.display()));
             let settings = recovery.join("hunt-settings.json");
