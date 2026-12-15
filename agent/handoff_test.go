@@ -721,3 +721,79 @@ func TestMigrationPairRetryWaitsForRootCommit(t *testing.T) {
 		}
 	}
 }
+
+func TestMigratedScopeReinstallVerifiesUnitAndRollsBackConflict(t *testing.T) {
+	for _, manager := range []string{"systemd", "openrc"} {
+		for _, override := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s-override-%v", manager, override), func(t *testing.T) {
+				root := fixtureDir(t)
+				t.Setenv("PATH", root)
+				p := Paths{filepath.Join(root, "config.json"), root, filepath.Join(root, "hunt-agent")}
+				unit := filepath.Join(root, "init.d", "hunt-agent")
+				if err := os.Mkdir(filepath.Dir(unit), 0755); err != nil {
+					t.Fatal(err)
+				}
+				before := svcUser{name: "hunt-agent"}
+				old := serviceDefinition(manager, p, before)
+				fixtureFile(t, unit, old, 0755)
+				fixtureFile(t, filepath.Join(root, "identity"), "same", 0600)
+				t.Setenv("UNIT", unit)
+				t.Setenv("GROUPS_WANTED", "docker")
+				if override {
+					t.Setenv("GROUPS_WANTED", "other")
+					conf := filepath.Join(root, "conf.d")
+					if err := os.Mkdir(conf, 0755); err != nil {
+						t.Fatal(err)
+					}
+					fixtureFile(t, filepath.Join(conf, "hunt-agent.local"), "custom", 0644)
+				}
+				fixtureFile(t, filepath.Join(root, "systemctl"), `#!/bin/sh
+[ "$1" = daemon-reload ] && exit 0
+echo "LoadState=loaded"
+echo "FragmentPath=$UNIT"
+echo "DropInPaths="
+echo "NeedDaemonReload=no"
+echo "ActiveState=inactive"
+echo "User=hunt-agent"
+echo "Group=hunt-agent"
+echo "NoNewPrivileges=yes"
+echo "SupplementaryGroups=$GROUPS_WANTED"
+echo "AmbientCapabilities=cap_kill"
+echo "CapabilityBoundingSet=cap_kill"
+`, 0755)
+				h := new(handoff)
+				scope := Scope{Actions: true, Containers: true}
+				err := h.planScopeUnit(manager, p, unit, before, scope)
+				if err == nil {
+					err = h.perform(filepath.Join(root, "journal"), runStep)
+				}
+				if (err != nil) != override {
+					t.Fatal(err)
+				}
+				want := old
+				if !override {
+					want = serviceDefinition(manager, p, svcUser{name: "hunt-agent", kill: true, docker: true})
+				}
+				body, err := os.ReadFile(unit)
+				if err != nil || string(body) != want {
+					t.Fatal("wrong service definition", err)
+				}
+				identity, err := os.ReadFile(filepath.Join(root, "identity"))
+				if err != nil || string(identity) != "same" {
+					t.Fatal("identity changed")
+				}
+				// A custom service whose effective privileges conflict is never rewritten.
+				custom := want + "# administrator settings\n"
+				fixtureFile(t, unit, custom, 0755)
+				t.Setenv("GROUPS_WANTED", "other")
+				if err := new(handoff).planScopeUnit(manager, p, unit, before, scope); err == nil {
+					t.Fatal("custom unit accepted")
+				}
+				body, _ = os.ReadFile(unit)
+				if string(body) != custom {
+					t.Fatal("custom unit changed")
+				}
+			})
+		}
+	}
+}

@@ -243,13 +243,6 @@ func install(args []string) error {
 		if err != nil {
 			return err
 		}
-		before, err := loadConfig(p.Config)
-		if err != nil {
-			return err
-		}
-		if !isDarwin() && (before.Scope.Actions != scope.Actions || before.Scope.Containers != scope.Containers) {
-			return fmt.Errorf("review the migrated unit before changing its service privileges")
-		}
 	}
 	fmt.Println("Setting up hunt-agent", version)
 	step := func(what string, err error) error {

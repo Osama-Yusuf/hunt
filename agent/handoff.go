@@ -324,6 +324,8 @@ func runStep(s handoffStep, undo bool) error {
 		return nil
 	case "park", "purge":
 		return s.retirePath(undo)
+	case "docker-membership":
+		return setDockerMembership(s, undo)
 	case "group", "account":
 		return accountStep(s, undo)
 	case "effective":
@@ -446,6 +448,10 @@ func (s handoffStep) retirePath(undo bool) error {
 	return syncDir(filepath.Dir(to))
 }
 
+func parkStep(src string, st *syscall.Stat_t) handoffStep {
+	return handoffStep{Kind: "park", Path: src, Stage: filepath.Join(filepath.Dir(src), ".hunt-retired-"+newToken()), Device: uint64(st.Dev), Inode: uint64(st.Ino)}
+}
+
 func (h *handoff) quarantineOriginals(next Paths) error {
 	var rest []handoffStep
 	var originals []string
@@ -486,7 +492,7 @@ func (h *handoff) quarantineOriginals(next Paths) error {
 			return err
 		}
 		st := info.Sys().(*syscall.Stat_t)
-		s := handoffStep{Kind: "park", Path: src, Stage: filepath.Join(filepath.Dir(src), ".hunt-retired-"+newToken()), Device: uint64(st.Dev), Inode: uint64(st.Ino)}
+		s := parkStep(src, st)
 		h.Prepare = append(h.Prepare, s)
 		s.Kind = "purge"
 		rest = append(rest, s)
@@ -546,8 +552,8 @@ func migrateInstalled(cfg *Config, pairing *Pairing, image *os.File) (bool, erro
 		if err := prior.recover(journal, runStep); err != nil {
 			return true, err
 		}
-		if prior.Committed {
-			return cfg == nil, nil
+		if prior.Committed && cfg == nil {
+			return true, nil
 		}
 	} else if !os.IsNotExist(err) {
 		return false, err
@@ -564,7 +570,7 @@ func migrateInstalled(cfg *Config, pairing *Pairing, image *os.File) (bool, erro
 				return true, fmt.Errorf("legacy installation has no verified service; reinstall under its supervisor")
 			}
 		}
-		return false, nil
+		return reinstallMigratedScope(manager, next, cfg, pairing, image)
 	}
 	if err := checkUpdaterBinary(filepath.Dir(journal)); err != nil {
 		return true, err
