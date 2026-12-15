@@ -80,3 +80,16 @@ test('reaching the requested version leaves a newer release available', async ()
   actions.open(machine.id);
   assert.match(view.html, /v1\.1 · Update available/);
 });
+
+test('pairing instructions use the trusted snapshot or give both installed commands', () => {
+  for (const [snap, expected] of [
+    [null, 'sudo /usr/local/bin/hunt-agent pair or sudo /usr/local/bin/devdock-agent pair'],
+    [{ huntAgent: false }, 'sudo /usr/local/bin/devdock-agent pair'],
+    [{ huntAgent: true }, 'sudo /usr/local/bin/hunt-agent pair'],
+  ]) {
+    const machine = { id: 'test', status: snap ? 'online' : 'untrusted', snap };
+    const { view } = openMachineSettings(machine, '1.0');
+    assert.ok(view.html.includes(`placeholder="code from ${expected}"`));
+    if (!snap) assert.ok(view.html.includes('run <code>sudo /usr/local/bin/hunt-agent pair</code> or <code>sudo /usr/local/bin/devdock-agent pair</code>'));
+  }
+});

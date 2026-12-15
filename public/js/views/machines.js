@@ -888,6 +888,10 @@
 
   // Older agents did not advertise their installed binary name.
   const agentBinary = m => m.snap && !m.snap.huntAgent ? 'devdock-agent' : 'hunt-agent';
+  function agentCommands(m, action) {
+    const names = m.snap ? [agentBinary(m)] : ['hunt-agent', 'devdock-agent'];
+    return names.map(bin => `sudo /usr/local/bin/${bin} ${action}`);
+  }
   let updateTimer;
   function agentRow(m) {
     const s = m.snap;
@@ -934,7 +938,7 @@
         <div class="mlistrow"><span>Address</span><span class="dim mono">${esc(m.host)}:${m.port}</span></div>
         <div class="mlistrow"><span>Paired</span><span class="dim">${m.pairedAt ? new Date(m.pairedAt).toLocaleDateString() : '–'}</span></div>
         <label class="mlistrow"><span>SSH target</span><input class="minline right mono" value="${esc(m.ssh || '')}" placeholder="Automatic" onchange="HuntViews.machines.customize('${m.id}', {ssh: this.value.trim()}, this)"></label>
-        <label class="mlistrow"><span>Pair again</span><input name="repair" class="minline right mono" placeholder="code from sudo /usr/local/bin/hunt-agent pair" spellcheck="false"><button class="link-btn" onclick="HuntViews.machines.repair('${m.id}')">Pair</button></label>
+        <label class="mlistrow"><span>Pair again</span><input name="repair" class="minline right mono" placeholder="code from ${agentCommands(m, 'pair').join(' or ')}" spellcheck="false"><button class="link-btn" onclick="HuntViews.machines.repair('${m.id}')">Pair</button></label>
       </div></section>
       <section class="mgroup"><div class="mlist"><button class="mrowbtn danger" onclick="HuntViews.machines.remove('${m.id}')">${ICON.trash}<b>Remove from Hunt</b></button></div></section>
     </div><div>${securityHTML(m)}</div></div>`;
@@ -961,7 +965,7 @@
         <div class="mpid">${avatar(m, 44)}<div class="mtitle"><b>${esc(m.name)}</b><span>${esc(h?.hostname || m.host)}${h?.distro ? ` · ${esc(h.distro)}` : ''}${s ? ` · up ${dur(s.uptime)}` : ''}</span></div>${statusPill(m)}</div>
         ${shellBtn(m)}
       </header>
-      ${m.status === 'untrusted' ? `<div class="malert">${ICON.warn}<div><b>This machine's key changed.</b> Hunt stopped talking to it. If you reinstalled the agent, run <code>sudo /usr/local/bin/${agentBinary(m)} pair</code> there and paste the code in Settings. If you didn't, someone may be posing as it.</div></div>` : ''}
+      ${m.status === 'untrusted' ? `<div class="malert">${ICON.warn}<div><b>This machine's key changed.</b> Hunt stopped talking to it. If you reinstalled the agent, run ${agentCommands(m, 'pair').map(cmd => `<code>${cmd}</code>`).join(' or ')} there and paste the code in Settings. If you didn't, someone may be posing as it.</div></div>` : ''}
       <nav class="subtabs mtabs" role="tablist">${tabs.map(([k, l], i) => `<button role="tab" aria-selected="${k === mtab}" aria-label="${l}" title="${l}${count[k] ? ` · ${count[k]}` : ''}" onclick="HuntViews.machines.tab('${k}')">${TAB_ICON[k]()}<span class="tab-label">${l}</span>${count[k] ? `<span class="${k === 'overview' ? 'malertn' : 'mcount'}">${count[k]}</span>` : ''}</button>`).join('')}</nav>
       <div class="mpbody">${tabBody(m, q, regions)}</div>
     </div>`;
@@ -1185,7 +1189,7 @@
     },
     async remove(id) {
       const m = byId(id);
-      if (!m || !await confirmDialog(`Remove ${m.name}?`, `Hunt forgets it and its key. The agent keeps running there until you run sudo /usr/local/bin/${agentBinary(m)} uninstall on it.`, 'Remove')) return;
+      if (!m || !await confirmDialog(`Remove ${m.name}?`, `Hunt forgets it and its key. The agent keeps running there until you run ${agentCommands(m, 'uninstall').join(' or ')} on it.`, 'Remove')) return;
       if (await sourceAction('machines', 'remove', { id })) { close(); openId = null; render(); showToast(`Removed ${m.name}`); }
     },
   };
