@@ -198,3 +198,26 @@ func TestUnmanagedPairAndUninstallWithoutManager(t *testing.T) {
 		}
 	}
 }
+
+func TestUnmanagedInstallRefusesEverySurvivingLegacyPath(t *testing.T) {
+	for _, part := range []string{"config", "state", "binary"} {
+		t.Run(part, func(t *testing.T) {
+			root := t.TempDir()
+			old := Paths{filepath.Join(root, "config"), filepath.Join(root, "state"), filepath.Join(root, "binary")}
+			if err := requireNoLegacyInstall(old); err != nil {
+				t.Fatal(err)
+			}
+			if part == "state" {
+				if err := os.Mkdir(old.State, 0700); err != nil {
+					t.Fatal(err)
+				}
+				fixtureFile(t, filepath.Join(old.State, "pairing.json"), "paired", 0600)
+			} else {
+				fixtureFile(t, filepath.Join(root, part), "legacy", 0600)
+			}
+			if err := requireNoLegacyInstall(old); err == nil {
+				t.Fatal("accepted legacy " + part)
+			}
+		})
+	}
+}

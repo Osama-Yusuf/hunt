@@ -211,10 +211,12 @@ func install(args []string) error {
 		cfg.ServiceMode = "unmanaged"
 	}
 	pair := &Pairing{Token: strings.ToLower(*token), Expires: time.Now().Add(time.Hour)}
+	p := defaultPaths()
 	if agentEnv("AGENT_HOME") != "" {
 		if err := checkTrial(agentEnv("AGENT_HOME")); err != nil {
 			return err
 		}
+		p = paths()
 	} else if *noService {
 		for _, p := range []Paths{legacyPaths(), defaultPaths()} {
 			managed, err := managedInstall(p)
@@ -225,13 +227,12 @@ func install(args []string) error {
 				return fmt.Errorf("--no-service cannot replace a managed installation")
 			}
 		}
-		if found, err := present(legacyPaths().Config); err != nil || found {
-			return fmt.Errorf("reinstall the legacy unmanaged agent under its supervisor")
+		if err := requireNoLegacyInstall(legacyPaths()); err != nil {
+			return err
 		}
 	} else if handled, err := migrateInstalled(cfg, pair, image); err != nil || handled {
 		return err
 	}
-	p := paths()
 	svcUser := serviceUser(scope)
 	preserved, err := present(filepath.Join(filepath.Dir(p.Config), preservedService))
 	if err != nil {
@@ -306,6 +307,19 @@ func install(args []string) error {
 		}
 	}
 	fmt.Printf("\nDone. Hunt will find this machine on port %d.\n\n  Agent key: %s\n\nHunt will show a key too: pair only if the two match.\n", *port, keyCode(fingerprint(cert.Certificate[0])))
+	return nil
+}
+
+func requireNoLegacyInstall(old Paths) error {
+	for _, path := range []string{old.Config, old.State, old.Bin} {
+		found, err := present(path)
+		if err != nil {
+			return err
+		}
+		if found {
+			return fmt.Errorf("legacy installation at %s; reinstall under its supervisor", path)
+		}
+	}
 	return nil
 }
 
