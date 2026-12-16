@@ -314,8 +314,13 @@ window.huntCommand = (cmd) => {
     case 'find': $('searchInput').focus(); $('searchInput').select(); break;
     case 'back': window.location.href = '/'; break;
     case 'settings': window.location.href = '/#settings'; break;
-    case 'tab-servers': case 'tab-sessions': case 'tab-containers': window.location.href = `/?tab=${cmd.slice(4)}`; break;
-    default: if (/^tab-\d$/.test(cmd)) window.location.href = `/?tab=${cmd.slice(4)}`; // the dashboard picks the nth tab shown
+    default: {
+      // tab-<id> from the menu bar, tab-<n> from ⌘n (the dashboard picks the nth tab shown; 9 tabs, Home always on)
+      const t = /^tab-(\w+)$/.exec(cmd)?.[1];
+      const shown = 9 - new Set((settings.hiddenTabs || []).filter(x => x !== 'home')).size;
+      if (t && !(/^\d$/.test(t) && +t > shown)) window.location.href = `/?tab=${t}`;
+      break;
+    }
     case 'group-menu': groupBy = groupBy === 'none' ? 'project' : 'none'; syncSegs(); saveView(); renderTable(); break;
   }
 };

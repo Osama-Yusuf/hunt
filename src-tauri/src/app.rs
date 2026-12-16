@@ -136,7 +136,7 @@ fn app_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     let hidden = crate::state::ctx().settings.get()["hiddenTabs"].clone();
     let shown: Vec<_> = TABS.iter().filter(|(id, _)| *id == "home" || !hidden.as_array().is_some_and(|a| a.iter().any(|t| t == id))).collect();
     let view = Submenu::with_items(app, "View", true, &[&item("find", "Find", Some("Cmd+F"))?, &sep()?])?;
-    for (i, (_, label)) in shown.iter().enumerate() { view.append(&item(&format!("tab-{}", i + 1), label, Some(&format!("Cmd+{}", i + 1)))?)?; }
+    for (i, (id, label)) in shown.iter().enumerate() { view.append(&item(&format!("tab-{id}"), label, Some(&format!("Cmd+{}", i + 1)))?)?; }
     view.append_items(&[&sep()?,
         &item("group-menu", "Next Grouping", Some("Shift+Cmd+G"))?, &sep()?,
         &item("theme", "Toggle Appearance", Some("Shift+Cmd+L"))?, &sep()?,

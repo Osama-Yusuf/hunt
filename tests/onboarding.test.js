@@ -46,6 +46,6 @@ test('tab order: nav and the View menu follow TabPrefs.TABS', () => {
   assert.deepEqual(nav.map(m => m[2]), ids);
   assert.deepEqual(nav.map(m => +m[1]), ids.map((_, i) => i + 1));
   // ⌘n is positional (TabPrefs.tabAt); the menu's tab list must match the nav order and names
-  const menu = [...read('src-tauri/src/app.rs').matchAll(/\("(\w+)", "([^"]+)"\)/g)].map(m => [m[1], m[2]]);
+  const menu = [...read('src-tauri/src/app.rs').match(/const TABS[^=]*=([^;]+);/)[1].matchAll(/\("(\w+)", "([^"]+)"\)/g)].map(m => [m[1], m[2]]);
   assert.deepEqual(menu, TabPrefs.TABS.map(t => [t.id, t.name]));
 });
