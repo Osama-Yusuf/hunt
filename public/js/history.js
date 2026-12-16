@@ -315,6 +315,7 @@ window.huntCommand = (cmd) => {
     case 'back': window.location.href = '/'; break;
     case 'settings': window.location.href = '/#settings'; break;
     case 'tab-servers': case 'tab-sessions': case 'tab-containers': window.location.href = `/?tab=${cmd.slice(4)}`; break;
+    default: if (/^tab-\d$/.test(cmd)) window.location.href = `/?tab=${cmd.slice(4)}`; // the dashboard picks the nth tab shown
     case 'group-menu': groupBy = groupBy === 'none' ? 'project' : 'none'; syncSegs(); saveView(); renderTable(); break;
   }
 };

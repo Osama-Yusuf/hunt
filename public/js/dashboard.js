@@ -408,11 +408,12 @@
     // Menu bar and ⌘ shortcuts (see shortcuts.js)
     window.huntCommand = (cmd) => {
       if (window.Onboarding?.isOpen()) return; // the menu bar waits until onboarding is done
+      // ⌘n (tab-1…9) is the nth tab shown, matching the View menu; tab-<id> names one
+      if (cmd.startsWith('tab-')) return setTab(/^tab-\d$/.test(cmd) ? TabPrefs.tabAt(+cmd.slice(4), Hunt.hiddenTabs()) : cmd.slice(4));
       switch (cmd) {
         case 'settings': openSettings(); break;
         case 'find': searchInput.focus(); searchInput.select(); break;
         // ⌘n: the nth tab shown, matching the View menu
-        case 'tab-1': case 'tab-2': case 'tab-3': case 'tab-4': case 'tab-5': case 'tab-6': case 'tab-7': case 'tab-8': case 'tab-9': { const t = TabPrefs.tabAt(+cmd.slice(4), Hunt.hiddenTabs()); if (t) setTab(t); break; }
         case 'group-menu': if (!tabShown('servers')) break; setTab('servers'); setGroupBy(GROUP_MODES[(GROUP_MODES.indexOf(groupBy) + 1) % GROUP_MODES.length]); break;
         case 'history': window.location.href = '/history'; break;
         case 'export': if ($('exportBtn').offsetParent) $('exportBtn').click(); else showToast('Turn on the export button in Settings', 'info'); break;

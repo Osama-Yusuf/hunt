@@ -100,7 +100,8 @@ Hunt.applyTabs = hidden => {
   for (const b of tabButtons) b.hidden = hiddenTabs.includes(b.dataset.tab);
   shownButtons().forEach((b, i) => { // ⌘n follows the nav as shown
     b.dataset.kbd = '⌘' + (i + 1);
-    b.title = b.title.replace(/  ⌘\d$/, '') + '  ⌘' + (i + 1);
+    const attr = b.hasAttribute('title') ? 'title' : 'data-tip'; // tooltip.js moves title to data-tip on hover
+    b.setAttribute(attr, (b.getAttribute(attr) || '').replace(/  ⌘\d$/, '') + '  ⌘' + (i + 1));
   });
   if (hiddenTabs.includes(Hunt.tab)) setTab('home'); // leave it first, then let it go
   // cached views may link into a tab that just went: let them go (never the one on screen),
@@ -260,6 +261,7 @@ function setInitialTab(savedTab) {
   const params = new URLSearchParams(location.search);
   const q = params.get('q'); // ?q= deep-links a search, ?tab= a tab
   const ok = t => TabPrefs.shortcutTab(t, hiddenTabs);
+  if (/^\d$/.test(params.get('tab'))) params.set('tab', TabPrefs.tabAt(+params.get('tab'), hiddenTabs) || ''); // ⌘n from History
   const initialTab = ok(params.get('tab')) ? params.get('tab') : ok(savedTab) ? savedTab : ok('servers') ? 'servers' : 'home';
   if (q) {
     tabState[initialTab].search = q;
