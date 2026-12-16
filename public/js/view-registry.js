@@ -98,6 +98,10 @@ Hunt.applyTabs = hidden => {
   hiddenTabs = TabPrefs.clean(hidden);
   currentSettings.hiddenTabs = hiddenTabs;
   for (const b of tabButtons) b.hidden = hiddenTabs.includes(b.dataset.tab);
+  shownButtons().forEach((b, i) => { // ⌘n follows the nav as shown
+    b.dataset.kbd = '⌘' + (i + 1);
+    b.title = b.title.replace(/  ⌘\d$/, '') + '  ⌘' + (i + 1);
+  });
   if (hiddenTabs.includes(Hunt.tab)) setTab('home'); // leave it first, then let it go
   // cached views may link into a tab that just went: let them go (never the one on screen),
   // and redraw the one on screen, whose links check tabShown()

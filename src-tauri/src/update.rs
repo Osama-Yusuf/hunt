@@ -13,7 +13,7 @@ use tauri_plugin_updater::UpdaterExt;
 const RELEASES: &str = "https://github.com/Osama-Yusuf/hunt/releases";
 const EVERY: Duration = Duration::from_secs(6 * 3600);
 
-static APP: OnceLock<AppHandle> = OnceLock::new();
+pub(crate) static APP: OnceLock<AppHandle> = OnceLock::new();
 
 /// idle | checking | downloading | ready | error, and what the page shows with it
 #[derive(Default)]

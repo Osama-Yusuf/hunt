@@ -113,7 +113,7 @@
     return `
     <h1 id="obTitle">You're set</h1>
     <p class="ob-lead">${list.length} ${list.length === 1 ? 'tab' : 'tabs'} in your dock, each one key away.</p>
-    <div class="ob-dock">${list.map(t => `<span class="ob-chip" data-fly="${t.id}">${icon(t.id, 18)}<em>${esc(t.name)}</em><kbd>⌘${TabPrefs.TABS.indexOf(t) + 1}</kbd></span>`).join('')}</div>
+    <div class="ob-dock">${list.map((t, i) => `<span class="ob-chip" data-fly="${t.id}">${icon(t.id, 18)}<em>${esc(t.name)}</em><kbd>⌘${i + 1}</kbd></span>`).join('')}</div>
     ${picked.has('storage') ? `<div class="ob-note">
       <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
       <div><b>Optional: Full Disk Access</b><span>Storage works without it. With it, it can also size Mail, Safari and other protected folders. </span><button type="button" class="ob-link" data-fda>Open Privacy Settings</button></div>

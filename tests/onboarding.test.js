@@ -25,25 +25,27 @@ test('tab visibility: Home always shows, unknown ids drop, defaults hide the nic
   assert.deepEqual(TabPrefs.visible(saved.hiddenTabs), ['home', 'servers', 'sessions', 'containers', 'apps', 'coding', 'jobs']);
 });
 
-test('shortcuts: ⌘n keeps its number, a hidden tab is skipped', () => {
+test('shortcuts: ⌘n follows the shown tabs, a hidden tab is skipped', () => {
   const hidden = ['sessions', 'jobs'];
   assert.equal(TabPrefs.shortcutTab('servers', hidden), 'servers');
   assert.equal(TabPrefs.shortcutTab('sessions', hidden), null);
   assert.equal(TabPrefs.shortcutTab('jobs', hidden), null);
   assert.equal(TabPrefs.shortcutTab('home', ['home']), 'home');
   assert.equal(TabPrefs.shortcutTab('bogus', []), null);
+  assert.equal(TabPrefs.tabAt(2, hidden), 'servers'); // numbers close up over hidden tabs
+  assert.equal(TabPrefs.tabAt(3, hidden), 'containers');
+  assert.equal(TabPrefs.tabAt(8, hidden), null);
 });
 
-// One tab order everywhere: TabPrefs (dashboard TABS), the nav, ⌘1–9 in shortcuts.js and the View menu.
-test('tab order: nav, shortcuts and the View menu follow TabPrefs.TABS', () => {
+// One tab order everywhere: TabPrefs (dashboard TABS), the nav and the View menu.
+test('tab order: nav and the View menu follow TabPrefs.TABS', () => {
   const fs = require('node:fs'), path = require('node:path');
   const read = f => fs.readFileSync(path.join(__dirname, '..', f), 'utf8');
   const ids = TabPrefs.TABS.map(t => t.id);
   const nav = [...read('public/index.html').matchAll(/role="tab" data-kbd="⌘(\d)" data-tab="(\w+)"/g)];
   assert.deepEqual(nav.map(m => m[2]), ids);
   assert.deepEqual(nav.map(m => +m[1]), ids.map((_, i) => i + 1));
-  const keys = Object.fromEntries([...read('public/js/shortcuts.js').matchAll(/key: '(\d)', cmd: 'tab-(\w+)'/g)].map(m => [m[2], +m[1]]));
-  assert.deepEqual(ids.map(t => keys[t]), ids.map((_, i) => i + 1));
-  const menu = Object.fromEntries([...read('src-tauri/src/app.rs').matchAll(/item\("tab-(\w+)", "[^"]+", Some\("Cmd\+(\d)"\)\)/g)].map(m => [m[1], +m[2]]));
-  assert.deepEqual(ids.map(t => menu[t]), ids.map((_, i) => i + 1));
+  // ⌘n is positional (TabPrefs.tabAt); the menu's tab list must match the nav order and names
+  const menu = [...read('src-tauri/src/app.rs').matchAll(/\("(\w+)", "([^"]+)"\)/g)].map(m => [m[1], m[2]]);
+  assert.deepEqual(menu, TabPrefs.TABS.map(t => [t.id, t.name]));
 });

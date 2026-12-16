@@ -411,8 +411,8 @@
       switch (cmd) {
         case 'settings': openSettings(); break;
         case 'find': searchInput.focus(); searchInput.select(); break;
-        // a hidden tab's ⌘n does nothing (setTab skips it); the numbers stay as the View menu shows them
-        case 'tab-servers': case 'tab-sessions': case 'tab-containers': case 'tab-apps': case 'tab-coding': case 'tab-home': case 'tab-machines': case 'tab-storage': case 'tab-jobs': setTab(cmd.slice(4)); break;
+        // ⌘n: the nth tab shown, matching the View menu
+        case 'tab-1': case 'tab-2': case 'tab-3': case 'tab-4': case 'tab-5': case 'tab-6': case 'tab-7': case 'tab-8': case 'tab-9': { const t = TabPrefs.tabAt(+cmd.slice(4), Hunt.hiddenTabs()); if (t) setTab(t); break; }
         case 'group-menu': if (!tabShown('servers')) break; setTab('servers'); setGroupBy(GROUP_MODES[(GROUP_MODES.indexOf(groupBy) + 1) % GROUP_MODES.length]); break;
         case 'history': window.location.href = '/history'; break;
         case 'export': if ($('exportBtn').offsetParent) $('exportBtn').click(); else showToast('Turn on the export button in Settings', 'info'); break;

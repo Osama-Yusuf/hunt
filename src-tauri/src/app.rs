@@ -117,10 +117,31 @@ fn command(app: &AppHandle, cmd: &str) {
 
 fn quit(app: &AppHandle) { QUITTING.store(true, Ordering::SeqCst); app.exit(0); }
 
+/// Nav order, as in public/js/tabprefs.js
+const TABS: [(&str, &str); 9] = [("home", "Home"), ("servers", "Ports"), ("sessions", "Sessions"), ("containers", "Containers"),
+    ("apps", "Apps"), ("coding", "Agents"), ("machines", "Machines"), ("storage", "Storage"), ("jobs", "Jobs")];
+
+/// Rebuild the menu bar after the shown tabs change
+pub fn refresh_menu() {
+    let Some(app) = crate::update::APP.get().cloned() else { return };
+    let h = app.clone();
+    let _ = app.run_on_main_thread(move || { if let Ok(m) = app_menu(&h) { let _ = h.set_menu(m); } });
+}
+
 fn app_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     let item = |id: &str, label: &str, accel: Option<&str>| MenuItem::with_id(app, id, label, true, accel);
     let sep = || PredefinedMenuItem::separator(app);
     let about = PredefinedMenuItem::about(app, Some("About Hunt"), None)?;
+    // ⌘1–9 follow the tabs shown, in nav order
+    let hidden = crate::state::ctx().settings.get()["hiddenTabs"].clone();
+    let shown: Vec<_> = TABS.iter().filter(|(id, _)| *id == "home" || !hidden.as_array().is_some_and(|a| a.iter().any(|t| t == id))).collect();
+    let view = Submenu::with_items(app, "View", true, &[&item("find", "Find", Some("Cmd+F"))?, &sep()?])?;
+    for (i, (_, label)) in shown.iter().enumerate() { view.append(&item(&format!("tab-{}", i + 1), label, Some(&format!("Cmd+{}", i + 1)))?)?; }
+    view.append_items(&[&sep()?,
+        &item("group-menu", "Next Grouping", Some("Shift+Cmd+G"))?, &sep()?,
+        &item("theme", "Toggle Appearance", Some("Shift+Cmd+L"))?, &sep()?,
+        &item("reload", "Reload", Some("Cmd+R"))?, &sep()?,
+        &PredefinedMenuItem::fullscreen(app, None)?])?;
     Menu::with_items(app, &[
         &Submenu::with_items(app, "Hunt", true, &[
             &about, &item("update", "Check for Updates…", None)?, &sep()?, &item("settings", "Settings…", Some("Cmd+,"))?, &sep()?,
@@ -134,18 +155,7 @@ fn app_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
             &PredefinedMenuItem::cut(app, None)?, &PredefinedMenuItem::copy(app, None)?, &PredefinedMenuItem::paste(app, None)?,
             &PredefinedMenuItem::select_all(app, None)?,
         ])?,
-        &Submenu::with_items(app, "View", true, &[
-            &item("find", "Find", Some("Cmd+F"))?, &sep()?,
-            &item("tab-home", "Home", Some("Cmd+1"))?, &item("tab-servers", "Ports", Some("Cmd+2"))?,
-            &item("tab-sessions", "Sessions", Some("Cmd+3"))?, &item("tab-containers", "Containers", Some("Cmd+4"))?,
-            &item("tab-apps", "Apps", Some("Cmd+5"))?, &item("tab-coding", "Agents", Some("Cmd+6"))?,
-            &item("tab-machines", "Machines", Some("Cmd+7"))?, &item("tab-storage", "Storage", Some("Cmd+8"))?,
-            &item("tab-jobs", "Jobs", Some("Cmd+9"))?, &sep()?,
-            &item("group-menu", "Next Grouping", Some("Shift+Cmd+G"))?, &sep()?,
-            &item("theme", "Toggle Appearance", Some("Shift+Cmd+L"))?, &sep()?,
-            &item("reload", "Reload", Some("Cmd+R"))?, &sep()?,
-            &PredefinedMenuItem::fullscreen(app, None)?,
-        ])?,
+        &view,
         &Submenu::with_items(app, "Go", true, &[&item("back", "Dashboard", Some("Cmd+["))?, &item("history", "History", Some("Cmd+Y"))?])?,
         &Submenu::with_items(app, "Window", true, &[&PredefinedMenuItem::minimize(app, None)?, &PredefinedMenuItem::maximize(app, None)?])?,
         &Submenu::with_items(app, "Help", true, &[&item("help", "Keyboard Shortcuts   ?", None)?])?,
