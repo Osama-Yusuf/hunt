@@ -366,7 +366,7 @@ impl Agents {
     pub fn terminal(&self, c: &Ctx, p: &Value) -> Option<TermSpec> {
         Self::enabled(c).ok()?;
         // no tmux yet: the composer offers to install it in Terminal, with Homebrew
-        let (cmd, cwd) = if p["install"] == "tmux" { (install_tmux(find_bin("brew"))?, home().to_string_lossy().into_owned()) } else {
+        let (cmd, cwd) = if p["install"] == "tmux" { if find_bin("tmux").is_some() { return None; } (install_tmux(find_bin("brew"))?, home().to_string_lossy().into_owned()) } else {
             let (id, cmd) = (p["id"].as_str()?, p["cmd"].as_str()?);
             if !is_id(id) { return None; }
             let events = self.read_events(id);

@@ -66,7 +66,9 @@
     }
   });
   document.addEventListener('hunt:source', () => {
-    if (agentsData()?.tmux) dock.querySelector('.cmp-tmux')?.remove(); // installed while the composer was open
+    const tm = dock.querySelector('.cmp-tmux'), d = agentsData();
+    if (tm && d?.tmux) tm.remove(); // installed while the composer was open
+    else if (tm) { tm.querySelector('.cmp-nobrew').hidden = !!d?.brew; tm.querySelector('[data-tmux="run"]').hidden = !d?.brew; }
     if (sel.size) paint(); else renderBar();
   });
 
@@ -275,7 +277,7 @@
         </div>
       </div>
       ${agentsData().tmux === false ? `<div class="cmp-tmux">
-        <span>Agents run inside tmux, which isn't on this Mac yet. Install it once, then send.${agentsData().brew ? '' : ' It needs Homebrew first, from brew.sh.'}</span>
+        <span>Agents run inside tmux, which isn't on this Mac yet. Install it once, then send.<span class="cmp-nobrew" ${agentsData().brew ? 'hidden' : ''}> It needs Homebrew first, from brew.sh.</span></span>
         <div class="ans-cmd"><code>brew install tmux</code><div class="ans-cmd-acts">
           <button class="aw-copy" data-tmux="copy" title="Copy">${viewIcon('<rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>', 12)}</button>
           <button class="aw-copy" data-tmux="run" title="Run in Terminal" ${agentsData().brew ? '' : 'hidden'}>${viewIcon('<polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/>', 12)}</button>
