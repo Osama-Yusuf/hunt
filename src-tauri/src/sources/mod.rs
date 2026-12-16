@@ -138,7 +138,7 @@ impl Sources {
         match id {
             "sessions" => self.sessions.terminal(c, p).await,
             "containers" => self.containers.terminal(c, p).await,
-            "agents" => Ok(self.agents.terminal(c, p)),
+            "agents" => Ok(self.agents.terminal(p)),
             "machines" => self.machines.terminal(c, p),
             "k8s" => self.k8s.terminal(c, p),
             _ => Ok(None),

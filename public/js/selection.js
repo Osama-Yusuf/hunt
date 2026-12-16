@@ -271,6 +271,13 @@
           </button>
         </div>
       </div>
+      ${agentsData().tmux === false ? `<div class="cmp-tmux">
+        <span>Agents run inside tmux, which isn't on this Mac yet. Install it once, then send.</span>
+        <div class="ans-cmd"><code>brew install tmux</code><div class="ans-cmd-acts">
+          <button class="aw-copy" data-tmux="copy" title="Copy">${viewIcon('<rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>', 12)}</button>
+          <button class="aw-copy" data-tmux="run" title="Run in Terminal">${viewIcon('<polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/>', 12)}</button>
+        </div></div>
+      </div>` : ''}
       <div class="cmp-input">
         <textarea rows="1" spellcheck="false" placeholder="${esc(sugs[0] ? sugs[0].text : `Ask about ${its.length === 1 ? its[0].name : 'these'}…`)}">${esc(text)}</textarea>
         ${sugs[0] ? '<kbd class="cmp-tab" title="Use the suggestion">tab</kbd>' : ''}
@@ -305,6 +312,10 @@
     ta.setSelectionRange(ta.value.length, ta.value.length);
   }
   dock.addEventListener('click', e => {
+    const t = e.target.closest('[data-tmux]');
+    if (t) return t.dataset.tmux === 'copy' ? copyText('brew install tmux', 'command')
+      : fetch('/api/sources/agents/open-in-terminal', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"install":"tmux"}' })
+        .then(r => showToast(r.ok ? 'Installing tmux in Terminal' : 'Could not open Terminal', r.ok ? 'success' : 'warn'), () => showToast('Could not open Terminal', 'warn'));
     const s = e.target.closest('[data-sug]');
     if (s) return useSuggestion(+s.dataset.sug);
     const a = e.target.closest('[data-agent]');

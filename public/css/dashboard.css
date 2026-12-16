@@ -3286,3 +3286,6 @@ body.bin-dragging, body.bin-dragging * { cursor: grabbing !important; user-selec
 .about-app { display: flex; align-items: center; gap: 14px; }
 .about-app img { border-radius: 13px; flex: none; }
 .about-app label { font-size: 1.05em; }
+
+.cmp-tmux { padding: 8px 12px 4px; font-size: .74rem; color: var(--text-muted); }
+.cmp-tmux .ans-cmd { margin: 6px 0 0; align-items: center; }
