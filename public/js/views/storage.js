@@ -1001,7 +1001,7 @@
   // ── Review: the whole plan, then each item one at a time with the disk filling back up ──
   async function review() {
     // one clean at a time: a minimized one comes back instead of a second sheet over the same items
-    if (document.querySelector('.st-review-ov')) return document.querySelector('.st-pill')?.click();
+    if (sheetOpen()) return;
     const sel = items.filter(i => picked.has(i.id));
     if (!sel.length) return;
     reviewing = true;

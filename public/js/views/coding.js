@@ -156,7 +156,7 @@
   }
   // every removal reviewed first, as in Storage: what goes, what stays, the command
   function reviewWt(plan) {
-    if (!plan.length || document.querySelector('.st-review-ov')) return;
+    if (!plan.length || sheetOpen()) return;
     const ov = document.createElement('div');
     ov.className = 'st-review-ov';
     ov.innerHTML = `<div class="st-review un-review" role="dialog" aria-modal="true" aria-label="Remove worktrees">
