@@ -9,7 +9,7 @@
 use crate::detect::{agent_of, app_from_path, git_branch};
 use crate::state::Ctx;
 use crate::table::Table;
-use crate::util::{basename, now_ms, pid_of, round1, ApiErr, ApiResult};
+use crate::util::{basename, now_ms, pid_of, round1, run, secs, ApiErr, ApiResult};
 use super::worktrees;
 use regex_lite::Regex;
 use serde_json::{json, Value};
@@ -166,9 +166,9 @@ impl Coding {
                     return super::focus::session(c, &s.raw, w["target"].as_str(), super::focus::Action::Jump).await;
                 }
                 let app = w["app"].as_str().ok_or_else(|| bad("Could not identify the terminal app"))?;
-                // its tty picks the exact Terminal/iTerm tab
-                let tty = pid_of(&a["pid"]).and_then(|pid| crate::fds::describe(pid as i32, &[0, 1, 2]).into_iter()
-                    .filter_map(|fd| fd.path).find(|path| path.starts_with("/dev/tty")));
+                // its controlling tty picks the exact Terminal/iTerm tab
+                let ps = run("/bin/ps", &["-o", "tty=", "-p", a["pid"].as_str().unwrap_or("")], secs(5)).await;
+                let tty = Some(ps.stdout.trim()).filter(|t| t.starts_with("ttys")).map(|t| format!("/dev/{t}"));
                 super::focus::app(app, a["cwd"].as_str(), a["name"].as_str().unwrap_or(""), tty.as_deref()).await?;
                 Ok(json!({}))
             }
