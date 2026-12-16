@@ -166,7 +166,10 @@ impl Coding {
                     return super::focus::session(c, &s.raw, w["target"].as_str(), super::focus::Action::Jump).await;
                 }
                 let app = w["app"].as_str().ok_or_else(|| bad("Could not identify the terminal app"))?;
-                super::focus::app(app, a["cwd"].as_str(), a["name"].as_str().unwrap_or(""), None).await?;
+                // its tty picks the exact Terminal/iTerm tab
+                let tty = pid_of(&a["pid"]).and_then(|pid| crate::fds::describe(pid as i32, &[0, 1, 2]).into_iter()
+                    .filter_map(|fd| fd.path).find(|path| path.starts_with("/dev/tty")));
+                super::focus::app(app, a["cwd"].as_str(), a["name"].as_str().unwrap_or(""), tty.as_deref()).await?;
                 Ok(json!({}))
             }
             "worktrees" => {
