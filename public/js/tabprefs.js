@@ -22,7 +22,8 @@
     // the server sets onboarded false only when there was no settings file (first run)
     needsOnboarding: s => s?.onboarded === false,
     visible: hidden => IDS.filter(t => !clean(hidden).includes(t)),
-    // ⌘1–9 and the View menu keep their numbers; a hidden tab's shortcut does nothing
+    // ⌘n opens the nth tab shown, so the numbers close up when a tab goes
+    tabAt: (n, hidden) => TabPrefs.visible(hidden)[n - 1] || null,
     shortcutTab: (tab, hidden) => IDS.includes(tab) && !clean(hidden).includes(tab) ? tab : null,
   };
   if (typeof module === 'object') module.exports = TabPrefs; else root.TabPrefs = TabPrefs;
