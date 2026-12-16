@@ -7,7 +7,7 @@
 use crate::runner::adapters::{agent, jstr, take16, last16, truthy, AGENTS};
 use crate::sources::TermSpec;
 use crate::state::Ctx;
-use crate::util::{bin_dirs, dirname, find_bin, home, now_ms, run, secs, ApiErr, ApiResult, Get};
+use crate::util::{bin_dirs, dirname, find_bin, home, now_ms, run, secs, shq, ApiErr, ApiResult, Get};
 use serde_json::{json, Map, Value};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -41,6 +41,9 @@ fn run_dir(id: &str) -> PathBuf {
     let old = old_runs().join(id);
     if !current.exists() && old.is_dir() { old } else { current }
 }
+
+fn install_tmux(brew: Option<String>) -> Option<String> { brew.map(|b| format!("{} install tmux", shq(&b))) }
+const NO_TMUX: &str = "Agents run in tmux, and tmux isn't installed. Install it with brew install tmux, then send again.";
 
 async fn live_session(tmux: &str, id: &str) -> Option<String> {
     for prefix in [PREFIX, crate::migration::OLD_SESSION] {
@@ -169,6 +172,7 @@ impl Agents {
         let agents = self.installed().await;
         if !truthy(&c.settings.get()["agentsEnabled"]) { self.any.store(false, Ordering::SeqCst); return Ok(json!({ "enabled": false, "agents": agents, "runs": [] })); }
         let mut live = HashMap::new();
+        let live_tmux = find_bin("tmux").is_some();
         if let Some(tmux) = find_bin("tmux") {
             let r = run(&tmux, &["list-sessions", "-F", "#{session_name}"], secs(10)).await;
             for n in r.stdout.split('\n') { if let Some(id) = n.strip_prefix(PREFIX).or_else(|| n.strip_prefix(crate::migration::OLD_SESSION)) { live.insert(id.to_string(), n.to_string()); } }
@@ -191,7 +195,7 @@ impl Agents {
             Some(Value::Object(r))
         }).collect();
         self.any.store(runs.iter().any(|r| r["state"] == "running"), Ordering::SeqCst);
-        Ok(json!({ "enabled": true, "agents": agents, "runs": runs }))
+        Ok(json!({ "enabled": true, "agents": agents, "runs": runs, "tmux": live_tmux, "brew": find_bin("brew").is_some() }))
     }
 
     /// What Hunt already knows about each item, so the agent starts with facts instead of
@@ -248,7 +252,7 @@ impl Agents {
     /// The run's tmux session runs this app as the runner; PATH lets the agent find node, git,
     /// docker... even when Hunt was opened from Finder.
     async fn launch(&self, id: &str, bin: &str, cwd: &str) -> ApiResult<()> {
-        let tmux = find_bin("tmux").ok_or_else(|| bad("Agents run in tmux, and tmux isn't installed"))?;
+        let tmux = find_bin("tmux").ok_or_else(|| bad(NO_TMUX))?;
         let mut path: Vec<String> = vec![];
         let env_path = std::env::var("PATH").unwrap_or_default();
         for d in std::iter::once(dirname(bin).to_string()).chain(bin_dirs().iter().map(|d| d.to_string_lossy().into_owned())).chain(env_path.split(':').map(String::from)) {
@@ -273,7 +277,7 @@ impl Agents {
         let a = agent(p.str_of("agent"));
         let bin = a.and_then(|a| find_bin(a.bin)).ok_or_else(|| bad(format!("{} isn't installed", a.map_or("That agent", |a| a.label))))?;
         let a = a.unwrap();
-        if find_bin("tmux").is_none() { return Err(bad("Agents run in tmux, and tmux isn't installed")); }
+        if find_bin("tmux").is_none() { return Err(bad(NO_TMUX)); }
         let request = str_(&p["request"], 4000).trim().to_string();
         if request.is_empty() { return Err(bad("Write what you want to know")); }
         let items: Vec<Value> = p["items"].as_array().map(|a| a.iter().take(40).map(|it| {
@@ -317,7 +321,7 @@ impl Agents {
         let spec = read_json(&dir.join("spec.json")).ok_or_else(|| ApiErr::new(500, "This run's spec.json is unreadable"))?;
         let events = self.read_events(&id);
         if !events.iter().any(|e| e["t"] == "session") { return Err(bad("This run never started a conversation")); }
-        let tmux = find_bin("tmux").ok_or_else(|| bad("Agents run in tmux, and tmux isn't installed"))?;
+        let tmux = find_bin("tmux").ok_or_else(|| bad(NO_TMUX))?;
         let alive = live_session(&tmux, &id).await.is_some();
         if alive && events.iter().any(|e| e["t"] == "resumed") { return Err(ApiErr::new(409, "You're talking to it in the terminal now")); }
         // busy: a turn in flight, or a reply the runner hasn't picked up yet
@@ -359,14 +363,18 @@ impl Agents {
 
     /// A next step's command, run in Hunt's terminal from the run's folder. Only commands
     /// the agent actually suggested in this run; the terminal stays open until a key.
-    pub fn terminal(&self, _c: &Ctx, p: &Value) -> Option<TermSpec> {
-        let (id, cmd) = (p["id"].as_str()?, p["cmd"].as_str()?);
-        if !is_id(id) { return None; }
-        let events = self.read_events(id);
-        let suggested = events.iter().any(|e| e["t"] == "answer" && e["data"]["actions"].as_array().is_some_and(|a| a.iter().any(|x| x["command"] == cmd)));
-        if !suggested { return None; }
-        let cwd = read_json(&run_dir(id).join("meta.json")).and_then(|m| m["cwd"].as_str().filter(|s| !s.is_empty()).map(String::from))
-            .unwrap_or_else(|| home().to_string_lossy().into_owned());
+    pub fn terminal(&self, c: &Ctx, p: &Value) -> Option<TermSpec> {
+        Self::enabled(c).ok()?;
+        // no tmux yet: the composer offers to install it in Terminal, with Homebrew
+        let (cmd, cwd) = if p["install"] == "tmux" { if find_bin("tmux").is_some() { return None; } (install_tmux(find_bin("brew"))?, home().to_string_lossy().into_owned()) } else {
+            let (id, cmd) = (p["id"].as_str()?, p["cmd"].as_str()?);
+            if !is_id(id) { return None; }
+            let events = self.read_events(id);
+            let suggested = events.iter().any(|e| e["t"] == "answer" && e["data"]["actions"].as_array().is_some_and(|a| a.iter().any(|x| x["command"] == cmd)));
+            if !suggested { return None; }
+            (cmd.to_string(), read_json(&run_dir(id).join("meta.json")).and_then(|m| m["cwd"].as_str().filter(|s| !s.is_empty()).map(String::from))
+                .unwrap_or_else(|| home().to_string_lossy().into_owned()))
+        };
         let script = r#"printf '\033[2m$ %s\033[0m\n' "$1"; eval "$1"; s=$?; printf '\n\033[2m[exit %s] press any key to close\033[0m' $s; read -rsk1"#;
         Some(TermSpec { file: "/bin/zsh".into(), args: vec!["-lc".into(), script.into(), "hunt".into(), cmd.into()], cwd: Some(cwd), ..Default::default() })
     }
@@ -375,6 +383,12 @@ impl Agents {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tmux_install_needs_homebrew() {
+        assert_eq!(install_tmux(None), None, "no Homebrew: nothing to run");
+        assert_eq!(install_tmux(Some("/opt/my brew/bin/brew".into())).unwrap(), "'/opt/my brew/bin/brew' install tmux");
+    }
 
     #[test]
     fn claude_models_come_from_its_catalog() {
