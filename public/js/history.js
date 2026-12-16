@@ -317,8 +317,10 @@ window.huntCommand = (cmd) => {
     default: {
       // tab-<id> from the menu bar, tab-<n> from ⌘n (the dashboard picks the nth tab shown; 9 tabs, Home always on)
       const t = /^tab-(\w+)$/.exec(cmd)?.[1];
-      const shown = 9 - new Set((settings.hiddenTabs || []).filter(x => x !== 'home')).size;
-      if (t && !(/^\d$/.test(t) && +t > shown)) window.location.href = `/?tab=${t}`;
+      const hidden = settings.hiddenTabs;
+      const numeric = /^\d$/.test(t);
+      if (numeric && !Array.isArray(hidden)) break; // settings still loading: don't guess the order
+      if (t && !(numeric && +t > 9 - new Set(hidden.filter(x => x !== 'home')).size)) window.location.href = `/?tab=${t}`;
       break;
     }
     case 'group-menu': groupBy = groupBy === 'none' ? 'project' : 'none'; syncSegs(); saveView(); renderTable(); break;
