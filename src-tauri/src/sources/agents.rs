@@ -42,7 +42,7 @@ fn run_dir(id: &str) -> PathBuf {
     if !current.exists() && old.is_dir() { old } else { current }
 }
 
-pub const INSTALL_TMUX: &str = "brew install tmux";
+fn install_tmux(brew: Option<String>) -> Option<String> { brew.map(|b| format!("{} install tmux", shq(&b))) }
 const NO_TMUX: &str = "Agents run in tmux, and tmux isn't installed. Install it with brew install tmux, then send again.";
 
 async fn live_session(tmux: &str, id: &str) -> Option<String> {
@@ -195,7 +195,7 @@ impl Agents {
             Some(Value::Object(r))
         }).collect();
         self.any.store(runs.iter().any(|r| r["state"] == "running"), Ordering::SeqCst);
-        Ok(json!({ "enabled": true, "agents": agents, "runs": runs, "tmux": live_tmux }))
+        Ok(json!({ "enabled": true, "agents": agents, "runs": runs, "tmux": live_tmux, "brew": find_bin("brew").is_some() }))
     }
 
     /// What Hunt already knows about each item, so the agent starts with facts instead of
@@ -363,9 +363,10 @@ impl Agents {
 
     /// A next step's command, run in Hunt's terminal from the run's folder. Only commands
     /// the agent actually suggested in this run; the terminal stays open until a key.
-    pub fn terminal(&self, p: &Value) -> Option<TermSpec> {
-        // no tmux yet: the composer offers to install it in Terminal
-        let (cmd, cwd) = if p["install"] == "tmux" { (find_bin("brew").map_or(INSTALL_TMUX.into(), |b| format!("{} install tmux", shq(&b))), home().to_string_lossy().into_owned()) } else {
+    pub fn terminal(&self, c: &Ctx, p: &Value) -> Option<TermSpec> {
+        Self::enabled(c).ok()?;
+        // no tmux yet: the composer offers to install it in Terminal, with Homebrew
+        let (cmd, cwd) = if p["install"] == "tmux" { (install_tmux(find_bin("brew"))?, home().to_string_lossy().into_owned()) } else {
             let (id, cmd) = (p["id"].as_str()?, p["cmd"].as_str()?);
             if !is_id(id) { return None; }
             let events = self.read_events(id);
@@ -384,11 +385,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn terminal_installs_tmux_only_when_asked() {
-        let a = Agents::default();
-        let spec = a.terminal(&json!({ "install": "tmux" })).expect("install spec");
-        assert!(spec.args.last().unwrap().ends_with("install tmux"));
-        assert!(a.terminal(&json!({ "install": "rm -rf /" })).is_none(), "only tmux, nothing else");
+    fn tmux_install_needs_homebrew() {
+        assert_eq!(install_tmux(None), None, "no Homebrew: nothing to run");
+        assert_eq!(install_tmux(Some("/opt/my brew/bin/brew".into())).unwrap(), "'/opt/my brew/bin/brew' install tmux");
     }
 
     #[test]
