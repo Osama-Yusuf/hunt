@@ -90,7 +90,7 @@
 
   function review() {
     // a drop still being checked would land after the sheet is drawn: wait for it
-    if (!items.length || el.classList.contains('checking') || document.querySelector('.st-review-ov')) return;
+    if (!items.length || el.classList.contains('checking') || sheetOpen()) return;
     const plan = [...items]; // only what the sheet shows can move
     const r0 = reviewer();
     const ov = document.createElement('div');

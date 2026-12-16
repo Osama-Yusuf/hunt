@@ -210,6 +210,14 @@ function usageColor(val, max) {
 }
 
 // Returns the result or null. A view can handle the error inline instead of showing a toast.
+// One sheet at a time. A minimized clean hides in a pill but keeps its sheet, so bring it
+// back instead of doing nothing: a silent no-op looked like a broken button.
+function sheetOpen() {
+  if (!document.querySelector('.st-review-ov')) return false;
+  document.querySelector('.st-pill')?.click();
+  return true;
+}
+
 async function sourceAction(source, action, params, onError) {
   const res = await fetch(`/api/sources/${source}/${action}`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(params || {}),

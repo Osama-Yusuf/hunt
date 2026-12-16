@@ -2295,3 +2295,23 @@ test('header cycles all saved preferences and keeps the Settings select in sync'
   assert.deepEqual(writes, [{ theme: 'dark' }, { theme: 'light' }, { theme: 'system' }]);
   assert.equal(document.documentElement.dataset.palette, 'clay');
 });
+
+test('Uninstall brings back a minimized clean instead of doing nothing', async () => {
+  const { context, document } = dashboard();
+  const host = document.createElement('div');
+  document.body.appendChild(host);
+  context.sourceAction = async (_, action) => action === 'apps'
+    ? { apps: [{ id: 'demo', name: 'Demo', bid: 'com.demo', size: 1, left: [] }], sandbox: true } : { fda: true };
+  context.HuntUninstall.show(host);
+  await settle();
+  const sheet = document.createElement('div');
+  sheet.className = 'st-review-ov min';
+  const pill = document.createElement('button');
+  pill.className = 'st-pill';
+  let restored = 0;
+  pill.click = () => restored++;
+  document.body.appendChild(sheet);
+  document.body.appendChild(pill);
+  host.dispatchEvent({ type: 'click', target: host.querySelector('.un-go[data-un="review"]') });
+  assert.equal(restored, 1);
+});

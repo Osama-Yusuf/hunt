@@ -96,7 +96,7 @@
   }
 
   function review() {
-    if (!st?.groups || document.querySelector('.st-review-ov')) return;
+    if (!st?.groups || sheetOpen()) return;
     const rows = st.groups.flatMap(g => g.files.filter(f => picks.has(f.path)).map(f => ({ g, f, keep: g.files.find(x => !picks.has(x.path)) }))).filter(r => r.keep);
     if (!rows.length) return;
     const total = rows.reduce((s, r) => s + r.g.size, 0), r0 = reviewer();

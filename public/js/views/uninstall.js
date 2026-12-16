@@ -112,7 +112,7 @@
   // only: just what it left, the app stays
   function review(id, only) {
     const a = list?.find(x => x.id === id);
-    if (!a || document.querySelector('.st-review-ov')) return;
+    if (!a || sheetOpen()) return;
     // data is never picked for you: an app's own files may be the only copy (an uninstall takes its settings too)
     const picks = new Set(a.left.filter(l => only ? cache(l) : l.sure && ['cache', 'settings'].includes(l.kind)).map(l => l.path));
     const ov = document.createElement('div');
@@ -220,7 +220,7 @@
 
   // Every app's caches and logs at once (nothing else: settings and data stay); open apps wait
   function cleanAll() {
-    if (!list || document.querySelector('.st-review-ov')) return;
+    if (!list || sheetOpen()) return;
     const apps = list.filter(a => !a.protected && a.left.some(cache)).sort((x, y) => cacheSize(y) - cacheSize(x));
     const ready = apps.filter(a => a.pid == null), open = apps.filter(a => a.pid != null);
     if (!ready.length) return showToast(open.length ? `Quit ${open.map(a => a.name).join(', ')} first` : 'No app caches to clean', 'warn');
