@@ -50,13 +50,14 @@ fn children(t: &Table) -> HashMap<i32, Vec<i32>> {
     k
 }
 
-/// The process right under the terminal app on the way up from `pid`: it holds the tab's own tty
+/// The process right under the terminal app on the way up from `pid`: it holds the tab's own tty.
+/// A broken chain (a parent gone mid-scan) falls back to `pid` itself
 fn tab_root(t: &Table, pid: i32, app: i32) -> i32 {
     let mut cur = pid;
     for _ in 0..40 {
-        match t.get(&cur) { Some(p) if p.ppid != app && p.ppid > 1 => cur = p.ppid, _ => break }
+        match t.get(&cur) { Some(p) if p.ppid == app => return cur, Some(p) if p.ppid > 1 => cur = p.ppid, _ => break }
     }
-    cur
+    pid
 }
 
 /// Where it lives: the multiplexer pane above it, else the terminal app, else how it was left
@@ -240,6 +241,7 @@ mod tests {
             .into_iter().map(|(pid, ppid)| (pid, Proc { pid, ppid, ..Default::default() })).collect();
         assert_eq!(super::tab_root(&t, 87717, 86586), 86589);
         assert_eq!(super::tab_root(&t, 86589, 86586), 86589);
+        assert_eq!(super::tab_root(&t, 87717, 999), 87717); // never reaches the app: the agent's own tty
     }
 
     use super::*;
