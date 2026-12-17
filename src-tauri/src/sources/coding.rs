@@ -178,8 +178,12 @@ impl Coding {
                 let app = w["app"].as_str().ok_or_else(|| bad("Could not identify the terminal app"))?;
                 // the tab's tty is the one under the terminal app; wrappers like atuin pty-proxy give the agent an inner one
                 let tab = pid_of(&a["pid"]).zip(pid_of(&w["pid"])).map(|(pid, app)| tab_root(&c.table(), pid, app).to_string()).unwrap_or_default();
-                let ps = run("/bin/ps", &["-o", "tty=", "-p", &tab], secs(5)).await;
-                let tty = Some(ps.stdout.trim()).filter(|t| t.starts_with("ttys")).map(|t| format!("/dev/{t}"));
+                let mut tty = None;
+                for pid in [tab.as_str(), a["pid"].as_str().unwrap_or("")] { // no tty up there: the agent's own
+                    let ps = run("/bin/ps", &["-o", "tty=", "-p", pid], secs(5)).await;
+                    tty = Some(ps.stdout.trim()).filter(|t| t.starts_with("ttys")).map(|t| format!("/dev/{t}"));
+                    if tty.is_some() { break; }
+                }
                 super::focus::app(app, a["cwd"].as_str(), a["name"].as_str().unwrap_or(""), tty.as_deref()).await?;
                 Ok(json!({}))
             }
