@@ -50,6 +50,16 @@ fn children(t: &Table) -> HashMap<i32, Vec<i32>> {
     k
 }
 
+/// The process right under the terminal app on the way up from `pid`: it holds the tab's own tty.
+/// A broken chain (a parent gone mid-scan) falls back to `pid` itself
+fn tab_root(t: &Table, pid: i32, app: i32) -> i32 {
+    let mut cur = pid;
+    for _ in 0..40 {
+        match t.get(&cur) { Some(p) if p.ppid == app => return cur, Some(p) if p.ppid > 1 => cur = p.ppid, _ => break }
+    }
+    pid
+}
+
 /// Where it lives: the multiplexer pane above it, else the terminal app, else how it was left
 pub fn where_of(t: &Table, pid: i32, panes: &HashMap<i32, Value>) -> Value {
     // Claude Code's background sessions run under its own helper app; keep climbing past it
@@ -166,9 +176,14 @@ impl Coding {
                     return super::focus::session(c, &s.raw, w["target"].as_str(), super::focus::Action::Jump).await;
                 }
                 let app = w["app"].as_str().ok_or_else(|| bad("Could not identify the terminal app"))?;
-                // its controlling tty picks the exact Terminal/iTerm tab
-                let ps = run("/bin/ps", &["-o", "tty=", "-p", a["pid"].as_str().unwrap_or("")], secs(5)).await;
-                let tty = Some(ps.stdout.trim()).filter(|t| t.starts_with("ttys")).map(|t| format!("/dev/{t}"));
+                // the tab's tty is the one under the terminal app; wrappers like atuin pty-proxy give the agent an inner one
+                let tab = pid_of(&a["pid"]).zip(pid_of(&w["pid"])).map(|(pid, app)| tab_root(&c.table(), pid, app).to_string()).unwrap_or_default();
+                let mut tty = None;
+                for pid in [tab.as_str(), a["pid"].as_str().unwrap_or("")] { // no tty up there: the agent's own
+                    let ps = run("/bin/ps", &["-o", "tty=", "-p", pid], secs(5)).await;
+                    tty = Some(ps.stdout.trim()).filter(|t| t.starts_with("ttys")).map(|t| format!("/dev/{t}"));
+                    if tty.is_some() { break; }
+                }
                 super::focus::app(app, a["cwd"].as_str(), a["name"].as_str().unwrap_or(""), tty.as_deref()).await?;
                 Ok(json!({}))
             }
@@ -223,6 +238,16 @@ fn stop_agent(a: &Value, p: &Value) -> ApiResult<()> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn tab_root_climbs_past_a_pty_wrapper() {
+        use crate::table::Proc;
+        let t: Table = [(87717, 86975), (86975, 86590), (86590, 86589), (86589, 86586)]
+            .into_iter().map(|(pid, ppid)| (pid, Proc { pid, ppid, ..Default::default() })).collect();
+        assert_eq!(super::tab_root(&t, 87717, 86586), 86589);
+        assert_eq!(super::tab_root(&t, 86589, 86586), 86589);
+        assert_eq!(super::tab_root(&t, 87717, 999), 87717); // never reaches the app: the agent's own tty
+    }
+
     use super::*;
     use crate::table::Proc;
     #[test]
