@@ -35,14 +35,16 @@ jobs:
           persist-credentials: false
       - name: Scope
         id: scope
-        # a release PR only bumps "version" in package.json and package-lock.json: nothing to measure
+        # a release PR only bumps the app's own "version": nothing to measure. Manual runs always measure.
+        if: github.event_name == 'pull_request'
         run: |
-          changed=$(diff -rq -x .git -x base . base || true)
+          changed=$( (git ls-tree -r HEAD; git -C base ls-tree -r HEAD) | sort | uniq -u | cut -f2- | sort -u)
           printf '%s\n' "$changed"
-          if [ -n "$changed" ] && ! printf '%s\n' "$changed" | grep -vqE '^Files \./package(-lock)?\.json and ' \
-             && ! { diff package.json base/package.json; diff package-lock.json base/package-lock.json; } | grep '^[<>]' | grep -vq '"version":'; then
-            echo skip=true >> "$GITHUB_OUTPUT"
-          fi
+          [ -n "$changed" ] && [ -z "$(printf '%s\n' "$changed" | grep -vxE 'package(-lock)?\.json')" ] || exit 0
+          node -e '
+            const fs = require("fs"), read = f => { const j = JSON.parse(fs.readFileSync(f)); delete j.version; if (j.packages?.[""]) delete j.packages[""].version; return JSON.stringify(j); };
+            const same = ["package.json", "package-lock.json"].every(f => read(f) === read("base/" + f));
+            if (same) fs.appendFileSync(process.env.GITHUB_OUTPUT, "skip=true\n");'
       - id: rust
         if: steps.scope.outputs.skip != 'true'
         run: echo "v=$(rustc -V | cut -d' ' -f2)" >> "$GITHUB_OUTPUT"
