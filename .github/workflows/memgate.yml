@@ -36,15 +36,22 @@ jobs:
       - name: Scope
         id: scope
         # a release PR only bumps the app's own "version": nothing to measure. Manual runs always measure.
+        # Paths stay out of the log: Actions reads workflow commands from stdout.
         if: github.event_name == 'pull_request'
         run: |
           changed=$( (git ls-tree -r HEAD; git -C base ls-tree -r HEAD) | sort | uniq -u | cut -f2- | sort -u)
-          printf '%s\n' "$changed"
+          echo "$(printf '%s' "$changed" | grep -c .) paths differ from base"
           [ -n "$changed" ] && [ -z "$(printf '%s\n' "$changed" | grep -vxE 'package(-lock)?\.json')" ] || exit 0
           node -e '
-            const fs = require("fs"), read = f => { const j = JSON.parse(fs.readFileSync(f)); delete j.version; if (j.packages?.[""]) delete j.packages[""].version; return JSON.stringify(j); };
-            const same = ["package.json", "package-lock.json"].every(f => read(f) === read("base/" + f));
-            if (same) fs.appendFileSync(process.env.GITHUB_OUTPUT, "skip=true\n");'
+            const fs = require("fs"), load = f => JSON.parse(fs.readFileSync(f));
+            const strip = j => { delete j.version; if (j.packages?.[""]) delete j.packages[""].version; return JSON.stringify(j); };
+            let skip = false;
+            try {
+              const v = load("package.json").version, lock = load("package-lock.json");
+              skip = /^\d+\.\d+\.\d+$/.test(v) && lock.version === v && lock.packages?.[""]?.version === v
+                && ["package.json", "package-lock.json"].every(f => strip(load(f)) === strip(load("base/" + f)));
+            } catch {}
+            if (skip) fs.appendFileSync(process.env.GITHUB_OUTPUT, "skip=true\n");'
       - id: rust
         if: steps.scope.outputs.skip != 'true'
         run: echo "v=$(rustc -V | cut -d' ' -f2)" >> "$GITHUB_OUTPUT"
