@@ -1,5 +1,6 @@
 /* The shared gallery (js/gallery.js): a sidebar, a front page and a page per item */
-.gal-ov { padding: max(20px, var(--titlebar-height)) 20px 20px; animation: galFade .18s ease both; }
+/* one under the other dialogs: Settings, Shortcuts and forms opened from here show on top */
+.gal-ov { z-index: 99; padding: max(20px, var(--titlebar-height)) 20px 20px; animation: galFade .18s ease both; }
 html[data-theme="light"] .gal-ov { background: rgba(15,23,42,.32); }
 .gal-ov.leave { animation: galFade .16s ease reverse both; }
 .gal { --t: var(--accent); width: min(1080px, 100%); height: min(760px, 100%); display: flex; overflow: hidden; outline: none; color: var(--text);

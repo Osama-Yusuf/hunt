@@ -3,8 +3,9 @@
 // The feature owns the items, the form and the work.
 //
 //   HuntGallery.open({ title, items, categories, onPick, featured, verb, pick })
-//     items       [{ id, name, blurb, category, icon, tags, badge, tint, installed }]
-//                 icon: inline SVG markup or an image URL. tint: a CSS colour for the icon tile.
+//     items       [{ id, name, blurb, category, icon, image, tags, badge, tint, installed }]
+//                 icon: SVG markup written in Hunt's own code, never fetched. image: an image URL, from anywhere.
+//                 tint: a CSS colour for the icon tile.
 //                 badge: short text on the row ("New"). installed: true ticks the row and lists it under Installed
 //     categories  [{ id, name, blurb, icon }], in the order to show them
 //     featured    up to 3 item ids for the front page. verb: the row's button, "Set up" unless given
@@ -80,11 +81,11 @@
     search: '<circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/>', close: '<path d="M6 6l12 12M18 6L6 18"/>',
     back: '<path d="M15 5l-7 7 7 7"/>', tick: '<path d="M5 12.5l4.5 4.5L19 7.5"/>', warn: '<path d="M12 7v6M12 17v.01"/>',
   };
-  const iconHTML = i => {
-    const s = String(i || '');
-    return s.startsWith('<svg') ? s : s ? `<img src="${esc(s)}" alt="">` : svg(P.item, 24, 1.8);
+  const iconHTML = ({ icon, image }) => {
+    const s = String(image || icon || '');
+    return !image && s.startsWith('<svg') ? s : s ? `<img src="${esc(s)}" alt="">` : svg(P.item, 24, 1.8);
   };
-  const tile = (item, cls = '') => `<span class="gal-tile ${cls}" aria-hidden="true">${iconHTML(item.icon)}</span>`;
+  const tile = (item, cls = '') => `<span class="gal-tile ${cls}" aria-hidden="true">${iconHTML(item)}</span>`;
   // near-black and near-white brand colours vanish on one of the themes: those take the text's grey
   function tintOf(item) {
     const c = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(item.tint || '')?.slice(1).map(x => parseInt(x, 16));
@@ -96,7 +97,7 @@
   const rowHTML = (item, verb) => `<button type="button" class="gal-row" data-item="${esc(item.id)}"${tint(item)}>
     ${tile(item)}<span class="gal-row-t"><b>${esc(item.name)}</b><span>${esc(item.blurb)}</span></span>${state(item, verb)}</button>`;
   const heroHTML = (item, verb, big) => `<button type="button" class="gal-hero${big ? ' big' : ''}" data-item="${esc(item.id)}"${tint(item)}>
-    <span class="gal-hero-art" aria-hidden="true">${iconHTML(item.icon)}</span>${tile(item)}
+    <span class="gal-hero-art" aria-hidden="true">${iconHTML(item)}</span>${tile(item)}
     <span class="gal-hero-t"><b>${esc(item.name)}</b><span>${esc(item.blurb)}</span></span>${big || item.installed ? state(item, verb) : ''}</button>`;
   const listHTML = (items, verb) => `<div class="gal-rows">${items.map(i => rowHTML(i, verb)).join('')}</div>`;
 
@@ -122,7 +123,7 @@
   function navHTML(s) {
     const b = (id, name, icon, n) => `<button type="button" data-view-to="${esc(id)}"${s.view === id && !s.q.trim() ? ' aria-current="true"' : ''}>${icon}<span>${esc(name)}</span>${n ? `<em>${n}</em>` : ''}</button>`;
     const on = s.items.filter(i => i.installed).length;
-    return b(DISCOVER, 'Discover', svg(P[DISCOVER])) + sections(s.items, s.categories).map(c => b(c.id, c.name, c.icon ? iconHTML(c.icon) : svg(P.item), c.items.length)).join('')
+    return b(DISCOVER, 'Discover', svg(P[DISCOVER])) + sections(s.items, s.categories).map(c => b(c.id, c.name, c.icon ? iconHTML(c) : svg(P.item), c.items.length)).join('')
       + (on ? `<hr>${b(INSTALLED, 'Installed', svg(P[INSTALLED]), on)}` : '');
   }
   const shellHTML = title => `<div class="gal" role="dialog" aria-modal="true" aria-label="${esc(title)}" tabindex="-1">
@@ -159,7 +160,7 @@
     cur = s;
     paint(s);
     ov.addEventListener('click', e => click(s, e));
-    ov.addEventListener('keydown', e => { key(s, e); e.stopPropagation(); });
+    ov.addEventListener('keydown', e => { if (above(s)) return; key(s, e); e.stopPropagation(); });
     $1('.gal-search input').addEventListener('input', e => { s.q = e.target.value; paint(s); $1('.gal-browse').scrollTop = 0; });
     // a removed control drops focus on the page behind: the next key brings it back
     s.stray = e => { if (document.activeElement === document.body && !above(s)) { $1('.gal').focus(); key(s, e); } };
@@ -188,7 +189,7 @@
   }
   function update(s, o) {
     Object.assign(s, o);
-    if (s.view === INSTALLED && !s.items.some(i => i.installed)) s.view = DISCOVER;
+    if (s.view !== DISCOVER && !s.items.some(i => s.view === INSTALLED ? i.installed : i.category === s.view)) s.view = DISCOVER;
     paint(s);
   }
   function paint(s) {
@@ -203,9 +204,10 @@
     const j = s.job;
     if (!j || j.signal.aborted) return true;
     if (s.asking) return false;
-    s.asking = true;
+    s.asking = s.ov.inert = true; // Tab stays in the question
     const yes = await confirmDialog(`Stop setting up ${j.name}?`, 'It is still working.', 'Stop', null, true);
     s.asking = false;
+    s.ov.inert = cur !== s;
     if (cur !== s) return false;
     // it finished while you decided: show how it ended instead
     if (yes && s.job === j) { j.stop(); return true; }
@@ -214,7 +216,7 @@
   }
   // ✕, Escape on the front page and a tab switch ask before dropping work that is still going;
   // work that can't be stopped finishes behind the closed gallery and says so
-  async function leave(s) { if (s.job && !s.job.cancel || await maySwitch(s)) close(); }
+  async function leave(s) { if ((s.job && !s.job.cancel || await maySwitch(s)) && cur === s) close(); }
 
   function click(s, e) {
     const t = sel => e.target.closest(sel);
@@ -322,17 +324,22 @@
       label(t) { if (btn) btn.textContent = t; },
       note(t) { base = t || ''; if (!btn?.disabled) note.textContent = base; },
     };
+    const id = `${s.title}/${s.item.id}`, name = s.item.name;
+    // one thing at a time per item: Save and Remove never overlap
+    const busy = () => working.has(id) && (showToast(`${name} is still finishing. Try again in a moment`, 'info'), true);
     const go = () => {
-      if (!btn || btn.disabled || s.job) return;
-      if (working.has(`${s.title}/${s.item.id}`)) return showToast(`${s.item.name} is still finishing. Try again in a moment`, 'info');
+      if (!btn || btn.disabled || s.job || busy()) return;
       if (f.reportValidity()) run(s, d, f, p);
     };
     f.onsubmit = e => { e.preventDefault(); go(); };
     if (btn) btn.onclick = go;
     foot.querySelectorAll('[data-act]').forEach(b => { b.onclick = async () => {
+      if (busy()) return;
       const n = s.n;
       b.disabled = true;
+      working.add(id);
       try { await r.actions[+b.dataset.act].run(f, ui); } catch (e) { if (n === s.n && cur === s) { note.textContent = message(e); note.classList.add('why'); } else showToast(message(e), 'warn'); }
+      working.delete(id);
       b.disabled = false;
     }; });
     drop(s);
