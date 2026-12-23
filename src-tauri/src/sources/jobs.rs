@@ -25,6 +25,8 @@ pub type Tryer = std::sync::Arc<dyn Fn(&str, u64) -> Out + Send + Sync>;
 
 /// The process group of the running Run once now, for Stop
 static TRY_PG: Mutex<Option<i32>> = Mutex::new(None);
+/// One at a time, so Stop can only ever mean this one
+static TRY_ONE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 /// `/bin/sh -c script` in its own process group. At the timeout the whole group is killed; after a normal
 /// exit too, so a backgrounded child holding the pipes can't keep us waiting
@@ -438,8 +440,8 @@ impl Jobs {
             "complete" => return Ok(if c.demo { json!({ "items": [] }) } else { self.complete(p) }),
             "name" => return Ok(json!({ "name": label_name(p["label"].as_str().unwrap_or("")) })),
             "dryrun" => return tokio::task::block_in_place(|| self.dryrun(p, c.demo)),
-            "recipes" => return Ok(json!({ "missing": self.recipe_missing(c.demo) })),
-            "recipeCheck" => return self.recipe_check(p, c.demo),
+            "recipes" => return Ok(json!({ "missing": tokio::task::block_in_place(|| self.recipe_missing(c.demo)) })),
+            "recipeCheck" => return tokio::task::block_in_place(|| self.recipe_check(p, c.demo)),
             "recipeTry" if c.demo => return Ok(recipes::demo_dry(p)),
             "pick" | "try" | "tryStop" | "log" if c.demo => return Err(ApiErr::new(403, "Disabled in demo mode")),
             "pick" => return self.pick(p).await,
@@ -447,8 +449,10 @@ impl Jobs {
             "try" | "recipeTry" => {
                 // off the async workers: a run can take minutes
                 let (s, secs) = if name == "try" { self.try_script(p) } else { self.recipe_dry(p) }?;
+                // a run just stopped needs a moment to end
+                let Ok(one) = tokio::time::timeout(Duration::from_secs(3), TRY_ONE.lock()).await else { return Err(ApiErr::new(409, "Another test run is still going. Stop it or let it finish")) };
                 let t = self.tryer.clone();
-                let o = tokio::task::spawn_blocking(move || t(&s, secs)).await.unwrap_or_default();
+                let o = tokio::task::spawn_blocking(move || { let _one = one; t(&s, secs) }).await.unwrap_or_default();
                 return Ok(json!({ "code": o.code, "stdout": o.stdout, "stderr": o.stderr }));
             }
             "tryStop" => { if let Some(pg) = *TRY_PG.lock().unwrap() { unsafe { libc::killpg(pg, libc::SIGKILL); } } return Ok(json!({})); }

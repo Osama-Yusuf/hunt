@@ -104,6 +104,8 @@
   // the form for one recipe; job: the one being changed, or null for a new one
   function formHTML(r, job, schedulers = ['launchd']) {
     const v = job?.recipe.params || {}, sch = job ? job.kind : schedulers[0], p = { ...J().defaults, ...(job ? J().fromSchedule(job) : r.sched) };
+    // a schedule set by hand that no button here stands for
+    if (job && !kindsFor(sch).includes(p.kind)) p.kind = 'keep';
     const seg = (p.kind === 'keep' ? [['keep', 'Current']] : []).concat(J().PRESETS.filter(x => x[0] !== 'keepalive'));
     return `${r.about ? `<p class="rc-about">${esc(r.about)}</p>` : ''}
       ${r.fields ? `<div class="gal-fields">${r.fields.map(f => fieldHTML(f, v)).join('')}</div>` : ''}
@@ -153,7 +155,11 @@
     sourceAction('jobs', 'recipes', {}, () => {}).then(r => { if (r) { missing = r.missing; gal.update({ items: items() }); } });
   }
   // Jobs calls this whenever its list changed
-  function refresh() { gal?.update({ items: items() }); page?.refresh(); }
+  function refresh() {
+    if (!gal) return;
+    if (!document.querySelector('.gal-ov')) { gal = null; return; } // closed: let go of it
+    gal.update({ items: items() }); page?.refresh();
+  }
 
   function onPick(item) {
     const r = byId(item.id);

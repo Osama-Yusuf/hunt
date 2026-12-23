@@ -13,6 +13,25 @@ fn all() -> Vec<(&'static str, Value)> {
     ]
 }
 
+/// home() is read once per process, so each test runs again in a child whose HOME and HUNT_STORAGE_ROOT are a
+/// fixture. true: this is that child
+fn isolated(test: &str) -> bool {
+    if std::env::var("HUNT_RECIPE_TEST").as_deref() == Ok(test) {
+        assert_eq!(crate::util::home(), PathBuf::from(std::env::var("HUNT_STORAGE_ROOT").unwrap()).join("home"));
+        return true;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    for d in ["home", "tmp"] { std::fs::create_dir(root.join(d)).unwrap(); }
+    let o = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", &format!("sources::jobs::tests::recipe_tests::{test}"), "--nocapture"])
+        .env_clear().env("HOME", root.join("home")).env("TMPDIR", root.join("tmp")).env("PATH", "/usr/bin:/bin:/usr/sbin:/sbin")
+        .env("HUNT_STORAGE_ROOT", &root).env("HUNT_RECIPE_TEST", test).current_dir(&root).output().unwrap();
+    let out = format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
+    assert!(o.status.success() && out.contains("1 passed"), "{out}");
+    false
+}
+
 /// A temp home with stub tools that log their arguments; `trash` moves into <home>/.Trash. Nothing real is reachable
 fn setup(tag: &str) -> (Jobs, PathBuf, Calls, Arc<Mutex<String>>, PathBuf) {
     let (j, data, calls, cron) = fake(tag, "", "");
@@ -40,6 +59,7 @@ fn go(j: &Jobs, cmd: &str) -> Out {
 
 #[test]
 fn every_recipe_builds_a_line_both_schedulers_can_carry() {
+    if !isolated("every_recipe_builds_a_line_both_schedulers_can_carry") { return; }
     let (j, data, _, _, _) = setup("rcall");
     for (id, p) in all() {
         let b = j.recipe(id, &p, false).unwrap_or_else(|e| panic!("{id}: {e}"));
@@ -66,6 +86,7 @@ fn every_recipe_builds_a_line_both_schedulers_can_carry() {
 
 #[test]
 fn bad_parameters_and_folders_are_refused() {
+    if !isolated("bad_parameters_and_folders_are_refused") { return; }
     let (j, data, _, _, _) = setup("rcbad");
     let h = &j.home;
     std::os::unix::fs::symlink("/etc", h.join("Projects/etc")).unwrap();
@@ -87,6 +108,8 @@ fn bad_parameters_and_folders_are_refused() {
     bad("backup", json!({ "from": "~/Documents", "to": "/Volumes/not connected/x" }));
     bad("zip", json!({ "from": "~/Documents", "to": "~/Documents", "keep": 3 }));
     for u in ["example.com", "file:///etc/passwd", "https://", "javascript:alert(1)", "https://a.com\nx", "-o/tmp/x"] { bad("site", json!({ "url": u })); }
+    let site = j.recipe("site", &json!({ "url": "https://me:secret@example.com/x?token=t" }), false).unwrap().command;
+    assert_eq!(site.matches("secret").count(), 1, "only curl gets the whole address: {site}");
     for d in ["localhost", "a.com;id", "-x.com", "a.com:99999", "a.com:0", "a b.com", "$(id).com", "https://a.com/path"] { bad("cert", json!({ "host": d, "days": 7 })); }
     bad("npm", json!({ "what": "clean --force; id" }));
     bad("nope", json!({}));
@@ -96,6 +119,7 @@ fn bad_parameters_and_folders_are_refused() {
 /// Names a shell or cron could trip on go through unharmed, for real, with stub tools
 #[test]
 fn hostile_names_are_only_ever_names() {
+    if !isolated("hostile_names_are_only_ever_names") { return; }
     let (j, data, _, _, log) = setup("rchost");
     let h = j.home.clone();
     for name in ["a b", "it's", "say \"hi\"", "$HOME", "$(touch pwned)", "`touch pwned`", "100% done", "a;touch pwned", "-rf", "*", "[ab]?", "~", "\u{e9}\u{4e2d} \u{1f600}"] {
@@ -131,6 +155,7 @@ fn hostile_names_are_only_ever_names() {
 /// The clean itself, run for real in the temp home against a stub trash
 #[test]
 fn a_clean_moves_only_old_things_to_the_trash() {
+    if !isolated("a_clean_moves_only_old_things_to_the_trash") { return; }
     let (j, data, _, _, _) = setup("rctrash");
     let h = j.home.clone();
     for f in ["old.dmg", "it's 100%.zip", "folder/deep/x", "repo/.git/HEAD", "nested/repo/.git/HEAD", ".hidden"] { touch(&h.join("Downloads").join(f)); }
@@ -157,6 +182,13 @@ fn a_clean_moves_only_old_things_to_the_trash() {
     let o = go(&j, &age(&b.command));
     assert!(o.code == 1 && o.stdout.contains("git repository") && h.join("Downloads/late").exists(), "{}", o.stdout);
     std::fs::remove_dir(h.join("Downloads/.git")).unwrap();
+    // a parent swapped for a link leads somewhere nobody approved
+    touch(&h.join("Projects/build/out/late"));
+    let moved = j.recipe("folder", &json!({ "dir": "~/Projects/build/out", "days": 30 }), false).unwrap();
+    std::fs::rename(h.join("Projects/build"), h.join("Documents/build")).unwrap();
+    std::os::unix::fs::symlink(h.join("Documents/build"), h.join("Projects/build")).unwrap();
+    let o = go(&j, &age(&moved.command));
+    assert!(o.code == 1 && o.stdout.contains("moved") && h.join("Documents/build/out/late").exists(), "{}", o.stdout);
     // one new file inside keeps its folder
     touch(&h.join("Downloads/mixed/new"));
     let mixed = b.dry.replace("-ctime +30", "-ctime -1");
@@ -173,6 +205,7 @@ fn a_clean_moves_only_old_things_to_the_trash() {
 
 #[test]
 fn zip_keeps_the_newest_and_cargo_only_cleans_idle_targets() {
+    if !isolated("zip_keeps_the_newest_and_cargo_only_cleans_idle_targets") { return; }
     let (j, data, _, _, log) = setup("rczip");
     let h = j.home.clone();
     touch(&h.join("Documents/a"));
@@ -185,6 +218,9 @@ fn zip_keeps_the_newest_and_cargo_only_cleans_idle_targets() {
     let mut left: Vec<_> = std::fs::read_dir(h.join("Backups")).unwrap().flatten().map(|e| e.file_name().into_string().unwrap()).collect();
     left.sort();
     let today = left.iter().filter(|f| f.starts_with(&own) && !f.contains("2025-01")).count();
+    // a failed run leaves no half archive
+    let z = j.recipe("zip", &json!({ "from": "~/Documents", "to": "~/Backups", "keep": 2 }), false).unwrap().command.replace("'./Documents'", "'./nope'");
+    assert!(go(&j, &z).code != 0 && std::fs::read_dir(h.join("Backups")).unwrap().count() == left.len());
     assert!(left.len() == 4 && today == 1 && [format!("{own}-2025-01-03.tar.gz").as_str(), "Documents-000000-2025-01-01.tar.gz", "Documents-notes.tar.gz"].iter().all(|f| left.iter().any(|l| l == f)), "{left:?}");
 
     for f in ["idle/Cargo.toml", "idle/target/CACHEDIR.TAG", "idle/target/debug/build/x/out/deep", "notours/Cargo.toml", "notours/target/x"] { touch(&h.join("Projects").join(f)); }
@@ -200,6 +236,7 @@ fn zip_keeps_the_newest_and_cargo_only_cleans_idle_targets() {
 
 #[test]
 fn a_recipe_job_is_remembered_changed_and_forgotten() {
+    if !isolated("a_recipe_job_is_remembered_changed_and_forgotten") { return; }
     let (j, data, _, cron, _) = setup("rcmade");
     let body = |s: &str, days: u64| json!({ "scheduler": s, "label": "dev.hunt.clean-downloads", "schedule": if s == "cron" { json!("0 10 * * 0") } else { json!({ "StartCalendarInterval": { "Hour": 10, "Minute": 0 } }) },
         "command": "touch /tmp/ignored", "recipe": { "id": "folder", "params": { "dir": "~/Downloads", "days": days } } });
@@ -218,6 +255,11 @@ fn a_recipe_job_is_remembered_changed_and_forgotten() {
     let mut other = vec![launchd_job(&d, "/Library/LaunchAgents/dev.hunt.clean-downloads.plist", "system-agent", &HashMap::new())];
     Jobs::mark_recipes(&data, &mut other);
     assert!(other[0]["recipe"].is_null());
+
+    let mut swapped = vec![row(&d)];
+    swapped[0]["hasProgram"] = json!(true);
+    Jobs::mark_recipes(&data, &mut swapped);
+    assert_eq!(swapped[0]["recipe"]["edited"], true, "Program runs instead of the recipe's command");
 
     // save: the same recipe with other parameters. The runner's plutil answers with the plist as it is
     let now = d.to_string();
@@ -269,6 +311,7 @@ fn a_recipe_job_is_remembered_changed_and_forgotten() {
 
 #[test]
 fn nvm_and_the_tools_folder_end_up_on_the_path() {
+    if !isolated("nvm_and_the_tools_folder_end_up_on_the_path") { return; }
     let (j, data, _, _, _) = setup("rcnvm");
     for v in ["v9.1.0", "v22.3.0", "v20.10.0"] { touch(&j.home.join(format!(".nvm/versions/node/{v}/bin/npm"))); }
     let npm = nvm_tool(&j.home, "npm").unwrap();

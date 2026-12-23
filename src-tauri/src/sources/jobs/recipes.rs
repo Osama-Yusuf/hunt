@@ -93,18 +93,22 @@ fn notify(words: &str) -> String {
 }
 
 /// Things directly in `dir` that match `like` and were left alone for `days`, to the Trash (or only listed). A folder
-/// goes whole, and only when nothing inside is newer and it holds no git repository. `ls` first: when macOS
-/// blocks the folder, find would report nothing and the job would look fine
-fn trash_old(trash: &str, dir: &str, like: &str, days: u64) -> (String, String) {
-    let d = shq(dir);
-    let list = format!(r#"/bin/ls {d} >/dev/null || exit 1; {FIND} {d} -mindepth 1 -maxdepth 1 {like} -ctime +{days} -exec /bin/sh -c 'x=$({FIND} "$1" \( -ctime -{} ! -name .DS_Store -o -name .git \)) && [ -z "$x" ]' _ {{}} \; -print"#, days + 1);
+/// goes whole, and only when nothing inside is newer and it holds no git repository. `guard`: more shell to pass first
+fn trash_old(trash: &str, dir: &str, guard: &str, like: &str, days: u64) -> (String, String) {
+    let list = format!(r#"{}{guard}{FIND} "$d" -mindepth 1 -maxdepth 1 {like} -ctime +{days} -exec /bin/sh -c 'x=$({FIND} "$1" \( -ctime -{} ! -name .DS_Store -o -name .git \)) && [ -z "$x" ]' _ {{}} \; -print"#, same_folder(dir), days + 1);
     (format!("{list}0 | /usr/bin/xargs -0 {trash} -s"), list)
 }
 
-/// Shell that ends the job when `dir`, or a folder above it below home, holds a .git
-fn not_a_repo(home: &Path, dir: &Path) -> ApiResult<String> {
+/// Shell that sets $d and ends the job when that folder can't be listed, or now leads somewhere else than the folder that was
+/// checked. `ls`: when macOS blocks a folder, find would report nothing and the job would look fine
+fn same_folder(dir: &str) -> String {
+    format!(r#"d={}; /bin/ls "$d" >/dev/null || exit 1; cd "$d" && [ "$(/bin/pwd -P)" = "$d" ] || {{ echo "The folder moved: skipped"; exit 1; }}; "#, shq(dir))
+}
+
+/// Shell that ends the job when $d, or a folder above it below home, holds a .git
+fn not_a_repo(home: &Path) -> ApiResult<String> {
     let home = home.canonicalize().unwrap_or_else(|_| home.to_path_buf());
-    Ok(format!(r#"d={}; while [ "$d" != / ] && [ "$d" != {} ]; do [ ! -e "$d/.git" ] || {{ echo "$d is a git repository: skipped"; exit 1; }}; d=$(/usr/bin/dirname "$d"); done; "#, shq(&text(dir)?), shq(&text(&home)?)))
+    Ok(format!(r#"r=$d; while [ "$r" != / ] && [ "$r" != {} ]; do [ ! -e "$r/.git" ] || {{ echo "$r is a git repository: skipped"; exit 1; }}; r=$(/usr/bin/dirname "$r"); done; "#, shq(&text(&home)?)))
 }
 
 fn private_note(home: &Path, dirs: &[&Path]) -> String {
@@ -176,10 +180,9 @@ impl Jobs {
                     }
                 };
                 note = private_note(home, &[&dir]);
-                let (run, dry) = trash_old(&trash, &text(&dir)?, like, days);
                 // clean_dir's rule again at run time: the folder may have become a repository since
-                let guard = if id == "screenshots" { String::new() } else { not_a_repo(home, &dir)? };
-                (format!("{guard}{run}"), format!("{guard}{dry}"))
+                let guard = if id == "screenshots" { String::new() } else { not_a_repo(home)? };
+                trash_old(&trash, &text(&dir)?, &guard, like, days)
             }
             "pnpm" => { let t = tool("pnpm"); (format!("{t} store prune"), format!(r#"/usr/bin/du -sh "$({t} store path)""#)) }
             "npm" => {
@@ -201,9 +204,9 @@ impl Jobs {
             "cargo" => {
                 let (t, days, d) = (tool("cargo"), num(p, "days", "Days", 3650)?, own(&raw_dir("dir")?)?);
                 note = private_note(home, &[&d]);
-                let d = shq(&text(&d)?);
+                let d = text(&d)?;
                 // each Cargo.toml with a target folder of its own that no build touched since
-                let each = |run: &str| format!(r#"/bin/ls {d} >/dev/null || exit 1; {FIND} {d} -maxdepth 5 \( -name node_modules -o -name .git -o -name target \) -prune -o -type f -name Cargo.toml -print0 | /usr/bin/xargs -0 -n 1 /bin/sh -c 't=$(/usr/bin/dirname "$1")/target; [ -f "$t/CACHEDIR.TAG" ] && [ ! -L "$t" ] || exit 0; x=$({FIND} "$t" -mtime -{days} -print -quit) || exit 1; [ -n "$x" ] || {run}' {t}"#);
+                let each = |run: &str| format!(r#"{}{FIND} "$d" -maxdepth 5 \( -name node_modules -o -name .git -o -name target \) -prune -o -type f -name Cargo.toml -print0 | /usr/bin/xargs -0 -n 1 /bin/sh -c 't=$(/usr/bin/dirname "$1")/target; [ -f "$t/CACHEDIR.TAG" ] && [ ! -L "$t" ] || exit 0; x=$({FIND} "$t" -mtime -{days} -print -quit) || exit 1; [ -n "$x" ] || {run}' {t}"#, same_folder(&d));
                 (each(r#""$0" clean --manifest-path "$1" --target-dir "$t""#), each(r#"/usr/bin/du -sh "$t""#))
             }
             "docker" => {
@@ -248,7 +251,7 @@ impl Jobs {
                 let (t, up) = (shq(&text(&to)?), shq(&text(from.parent().unwrap_or(Path::new("/")))?));
                 // two folders with one name saved to one place keep their own copies
                 let (own, own_glob) = { let h = &short_hash(&text(&from)?)[..6]; (format!("{name}-{h}"), format!("{glob}-{h}")) };
-                (format!(r#"{}/bin/mkdir -p {t} && f={t}/{}-$(/bin/date +%Y-%m-%d).tar.gz && /usr/bin/tar -czf "$f.part" -C {up} {} && /bin/mv -f "$f.part" "$f" && echo "$f" && {FIND} {t} -maxdepth 1 -type f -name {} | /usr/bin/sort -r | /usr/bin/tail -n +{} | /usr/bin/tr '\n' '\0' | /usr/bin/xargs -0 {trash} -s"#,
+                (format!(r#"{}/bin/mkdir -p {t} && f={t}/{}-$(/bin/date +%Y-%m-%d).tar.gz && p=$(/usr/bin/mktemp "$f.XXXXXX") && {{ {{ /usr/bin/tar -czf "$p" -C {up} {} && /bin/mv -f "$p" "$f"; }} || {{ /bin/unlink "$p"; exit 1; }}; }} && echo "$f" && {FIND} {t} -maxdepth 1 -type f -name {} | /usr/bin/sort -r | /usr/bin/tail -n +{} | /usr/bin/tr '\n' '\0' | /usr/bin/xargs -0 {trash} -s"#,
                     drive(&to)?, shq(&own), shq(&format!("./{name}")), shq(&format!("{own_glob}-????-??-??.tar.gz")), keep + 1), format!("/usr/bin/du -sh {up}/{}", shq(&name)))
             }
             "brewfile" => {
@@ -260,13 +263,14 @@ impl Jobs {
             }
             "site" => {
                 let url = one_line(p, "url", "the address")?;
-                let ok = tauri::Url::parse(&url).is_ok_and(|u| matches!(u.scheme(), "http" | "https") && u.host_str().is_some_and(|h| !h.is_empty()));
-                if !ok && !demo { return Err(ApiErr::bad("Start with https:// or http://")); }
+                // notifications name the host alone: the rest of the address can hold a password or a token
+                let host = tauri::Url::parse(&url).ok().filter(|u| matches!(u.scheme(), "http" | "https")).and_then(|u| u.host_str().map(String::from)).unwrap_or_default();
+                if host.is_empty() && !demo { return Err(ApiErr::bad("Start with https:// or http://")); }
                 let curl = format!("/usr/bin/curl -gfsSL --retry 2 -m 20 -o /dev/null --url {}", shq(&url));
                 let f = format!(r#""$HOME/Library/Caches/Hunt/site-{}""#, short_hash(&url));
                 // one notification when it goes down and one when it is back, none while this Mac is offline
                 (format!(r#"/bin/mkdir -p "$HOME/Library/Caches/Hunt"; w=$(/bin/cat {f} 2>/dev/null); if {curl}; then s=up; elif /usr/bin/curl -s -m 10 -o /dev/null http://captive.apple.com; then s=down; else echo "This Mac is offline: skipped"; exit 0; fi; if [ "$s" != "$w" ]; then echo "$(/bin/date) $s"; echo $s > {f}; if [ $s = down ]; then {}; elif [ -n "$w" ]; then {}; fi; fi; [ $s = up ]"#,
-                    notify(&shq(&format!("{url} is down"))), notify(&shq(&format!("{url} is back up")))), format!("{curl} -w '%{{http_code}} in %{{time_total}}s\\n'"))
+                    notify(&shq(&format!("{host} is down"))), notify(&shq(&format!("{host} is back up")))), format!("{curl} -w '%{{http_code}} in %{{time_total}}s\\n'"))
             }
             "cert" => {
                 let (raw, days) = (one_line(p, "host", "the site")?, num(p, "days", "Days", 365)?);
@@ -379,7 +383,7 @@ impl Jobs {
         for j in jobs {
             let Some(e) = made.iter().rev().find(|e| Self::made_by(e, j)) else { continue };
             let now = if j["kind"] == "cron" { e["command"].as_str().map(String::from) } else { j["args"].as_array().and_then(|a| sh_cmd(a)).map(|c| c.0) };
-            j["recipe"] = json!({ "id": e["id"], "params": e["params"], "label": e["label"], "command": e["command"], "edited": now.as_deref() != e["command"].as_str() });
+            j["recipe"] = json!({ "id": e["id"], "params": e["params"], "label": e["label"], "command": e["command"], "edited": j["hasProgram"] == true || now.as_deref() != e["command"].as_str() });
         }
     }
 }

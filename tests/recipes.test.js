@@ -36,6 +36,8 @@ test('a job’s own values fill its form, escaped, with its schedule', () => {
   const job = { id: '1', kind: 'launchd', scope: 'user', loaded: true, label: 'dev.hunt.x', name: '<b>X</b>', schedule: { calendar: { Hour: 7, Minute: 5 } }, recipe: { id: 'folder', params: { dir: '~/a"><img src=x>', days: 9 } } };
   const html = R.formHTML(byId('folder'), job, ['launchd', 'cron']);
   assert.ok(!html.includes('<img') && html.includes('value="9"') && html.includes('value="07:05"') && !html.includes('name="scheduler"'));
+  const kept = R.formHTML(byId('folder'), { ...job, schedule: { keepAlive: true, runAtLoad: true } }, ['launchd']);
+  assert.ok(kept.includes('name="kind" value="keep"') && kept.includes('data-k="keep"'), 'never shown as something it is not');
   const made = R.madeHTML([job], job);
   assert.ok(!made.includes('<b>X') && made.includes('Daily at 07:05') && made.includes('data-do="delete"') && !made.includes('data-do="edit"') && made.includes('data-do="new"'));
 });
