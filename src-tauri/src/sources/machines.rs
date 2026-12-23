@@ -34,9 +34,10 @@ const READY: &str = "hunt-install";
 /// {key} is the paired agent's key: a login that reaches another machine must not update that one instead.
 const UPDATE_COMMAND: &str = concat!(r#"sh -c 'if [ "$(id -u)" = 0 ]; then set --; elif command -v sudo >/dev/null; then set -- sudo; elif command -v doas >/dev/null; then set -- doas; "#,
     r#"else echo "Updating needs root: connect as root, or install sudo or doas, then try again" >&2; exit 1; fi; "#,
-    // The installer leaves the binary owned by root, so one put there by someone else is refused.
-    // Its folders aren't checked: Homebrew owns /usr/local/bin on Intel Macs, and whoever can write there already has sudo.
-    r#"b=/usr/local/bin/hunt-agent; if [ -z "$(find "$b" -prune -type f -user root ! -perm -020 ! -perm -002 2>/dev/null)" ]; then "#,
+    // Root must not run a binary that another account could swap. Like the agent's checkUpdaterBinary, except that
+    // the folders may also belong to the login itself (Homebrew on Intel Macs): it is the one typing the sudo password.
+    r#"b=/usr/local/bin/hunt-agent; if [ "$(uname)" = Darwin ]; then g=80; else g=50; fi; if [ -z "$(find "$b" -prune -type f -user root ! -perm -020 ! -perm -002 2>/dev/null)" ] || "#,
+    r#"[ -n "$(find / /usr /usr/local /usr/local/bin -prune \( -type l -o ! -user root ! -user "$(id -u)" -o -perm -002 -o -perm -020 ! -group 0 ! -group "$g" \) 2>&1)" ]; then "#,
     r#"echo "$b is missing or can be changed by someone other than root, so Hunt did not run it as root. Check it on this machine first." >&2; exit 1; fi; "#,
     r#"echo "$ $* $b update"; exec "$@" sh -c "s=\$(\$0 status) || exit 1; case \$s in *\"\$1\"*) exec \$0 update;; esac; "#,
     r#"echo This login reaches a different machine than the one paired with Hunt. Check who to connect as. >&2; exit 1" "$b" "{key}"'"#);

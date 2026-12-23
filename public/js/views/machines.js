@@ -1260,7 +1260,7 @@
       updateOverSsh(now);
     },
     copyUpdate(id) {
-      const cmd = byId(id) && updateCommand(byId(id));
+      const m = byId(id), cmd = m?.status === 'online' && updateCommand(m);
       if (cmd) copyText(cmd, 'Command'); else showToast('Bring the machine online first, the command is made for it', 'warn');
     },
     async customize(id, patch, input) {
