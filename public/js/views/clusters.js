@@ -140,6 +140,7 @@
       : t.minikube ? ['minikube', 'It is installed.'] : ['kind', 'It is small, and what most projects test with.'];
   }
   async function create(pick) {
+    closeAllMenus();
     if (job?.state === 'running') return showToast(`Still ${DOING[job.op].toLowerCase()} ${job.name}`, 'info');
     const d = await load();
     if (!d) return showToast(failed, 'warn');
@@ -286,8 +287,9 @@
   });
   view.addEventListener('toggle', e => { if (e.target.matches?.('[data-kclog]')) logOpen = e.target.open; }, true);
   document.addEventListener('keydown', e => {
-    if (e.key !== 'Escape' || !page || Hunt.tab !== 'containers' || window.HuntSelection?.blocked?.() || document.querySelector('.actions-menu.open, #floatingMenu.open')) return;
-    e.preventDefault(); e.stopImmediatePropagation(); close();
+    if (e.key !== 'Escape' || !page || Hunt.tab !== 'containers' || window.HuntSelection?.blocked?.()) return;
+    e.preventDefault(); e.stopImmediatePropagation();
+    if (document.querySelector('#floatingMenu.open')) closeAllMenus(); else close();
   });
 
   window.HuntClusters = {
