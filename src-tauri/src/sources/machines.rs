@@ -33,7 +33,10 @@ const INSTALLER_RESOURCE: &str = "agent/migration/v2/install-agent.sh";
 const READY: &str = "hunt-install";
 const UPDATE_COMMAND: &str = concat!(r#"sh -c 'if [ "$(id -u)" = 0 ]; then set --; elif command -v sudo >/dev/null; then set -- sudo; elif command -v doas >/dev/null; then set -- doas; "#,
     r#"else echo "Updating needs root: connect as root, or install sudo or doas, then try again" >&2; exit 1; fi; "#,
-    r#"set -- "$@" /usr/local/bin/hunt-agent update; echo "$ $*"; exec "$@"'"#);
+    // root must not run a binary someone else could have put there; the installer leaves it owned by root
+    r#"b=/usr/local/bin/hunt-agent; if [ -z "$(find "$b" -prune -type f -user root ! -perm -020 ! -perm -002 2>/dev/null)" ]; then "#,
+    r#"echo "$b is missing or can be changed by someone other than root, so Hunt did not run it as root. Check it on this machine first." >&2; exit 1; fi; "#,
+    r#"set -- "$@" "$b" update; echo "$ $*"; exec "$@"'"#);
 static PORT_CHECKS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(8);
 const SCOPES: [&str; 5] = ["system", "processes", "ports", "containers", "actions"];
 const COLORS: [&str; 6] = ["#60a5fa", "#a78bfa", "#34d399", "#f472b6", "#fbbf24", "#22d3ee"];
@@ -243,6 +246,14 @@ struct Live {
     procs: HashMap<String, Vec<Sample>>,
     agents: HashMap<i64, AgentSt>,
     client: Option<reqwest::Client>,
+}
+
+impl Live {
+    /// (untrusted, online): a different key on that address is never "online", however recent the last good answer
+    fn trust(&self, now: i64) -> (bool, bool) {
+        let untrusted = self.error.as_deref().is_some_and(|e| e.contains("key changed"));
+        (untrusted, !untrusted && self.at.is_some_and(|a| now - a < 15_000))
+    }
 }
 
 // Public half of the agent release key (agent/install-agent.sh RELEASE_KEY, raw Ed25519).
@@ -552,7 +563,8 @@ impl Machines {
             r#"else echo "Installer does not match the copy bundled with Hunt. Installation stopped." >&2; false; fi; "#,
             r#"rc=$?; rm -rf "$d"; exit "$rc""#), url=url, sha=sha, args=args);
         // Keep exits and positional parameters local, including when pasted interactively.
-        if via_ssh { format!("sh -c 'stty -echo; printf \"\\033]0;{READY}\\007\"; IFS= read -r t; stty echo; {run}'") } else { format!("(t={token}; {run})") }
+        if via_ssh && token.is_empty() { format!("sh -c 't=; {run}'") } // nothing secret to type in
+        else if via_ssh { format!("sh -c 'stty -echo; printf \"\\033]0;{READY}\\007\"; IFS= read -r t; stty echo; {run}'") } else { format!("(t={token}; {run})") }
     }
 
     /// A pending machine: try to pair. Succeeds once the agent is installed and reachable.
@@ -697,9 +709,7 @@ impl Machines {
         }
         let mut live = self.live.lock().unwrap();
         let st = live.entry(m.str_of("id").to_string()).or_default();
-        // a different key on that address is never "online", however recent the last good answer
-        let untrusted = st.error.as_deref().is_some_and(|e| e.contains("key changed"));
-        let online = !untrusted && st.at.is_some_and(|a| now - a < 15_000);
+        let (untrusted, online) = st.trust(now);
         let status = if untrusted { "untrusted" } else if online { "online" } else { "offline" };
         if online && st.snap.as_ref().is_some_and(|s| s["legacyInstall"] == true) {
             base.insert("reinstallCommand".into(), json!(Self::reinstall_command(c, master, m, false)));
@@ -956,13 +966,12 @@ impl Machines {
         let ssh = |args: Vec<String>| TermSpec { file: "/usr/bin/ssh".into(), args, ..Default::default() };
         let mut base = vec!["-t".to_string(), "--".into(), ssh_target(m, ssh_config)];
         if p.str_of("kind") == "agent-update" {
-            let legacy = self.live.lock().unwrap().get(m.str_of("id")).and_then(|l| l.snap.as_ref()).map(|s| s["legacyInstall"] == true);
+            let legacy = self.live.lock().unwrap().get(m.str_of("id")).filter(|l| l.trust(now_ms()).1)
+                .and_then(|l| l.snap.as_ref()).map(|s| s["legacyInstall"] == true);
             let master = self.master.lock().unwrap().clone();
-            let (true, Some(legacy), Some(master)) = (has(m, "agentFp"), legacy, master) else { return Err(bad("Hunt hasn't heard from this machine yet. Try again once it's online.")) };
-            // the reinstall reads a pairing token first; it has none, so it gets an empty line
-            let input = legacy.then(|| "\n".to_string());
+            let (true, Some(legacy), Some(master)) = (has(m, "agentFp"), legacy, master) else { return Err(bad("This machine isn't online in Hunt right now. Try again once it is.")) };
             base.push(if legacy { Self::reinstall_command(c, &master, m, true) } else { UPDATE_COMMAND.into() });
-            return Ok(Some(TermSpec { input_when: input.is_some().then(|| READY.into()), input, keep: true, ..ssh(base) }));
+            return Ok(Some(TermSpec { keep: true, ..ssh(base) }));
         }
         if has(p, "kind") {
             let live = self.live.lock().unwrap();
@@ -1440,16 +1449,26 @@ mod tests {
         let ms = Machines::default();
         *ms.master.lock().unwrap() = Some(Arc::new(Master { key: String::new(), cert: String::new(), fp: "b".repeat(64), action_key: None }));
         let ask = json!({"id":"abcdefabcdef","kind":"agent-update","target":"; reboot"});
-        assert!(ms.terminal(&c, &ask).unwrap_err().msg.contains("hasn't heard"));
-        let report = |snap| ms.live.lock().unwrap().entry("abcdefabcdef".into()).or_default().snap = clean(&snap);
+        assert!(ms.terminal(&c, &ask).unwrap_err().msg.contains("isn't online"));
+        let report = |snap| {
+            let mut live = ms.live.lock().unwrap();
+            let l = live.entry("abcdefabcdef".into()).or_default();
+            (l.snap, l.at, l.error) = (clean(&snap), Some(now_ms()), None);
+        };
         report(json!({"binary":"hunt-agent"}));
         let spec = ms.terminal(&c, &ask).unwrap().unwrap();
         assert_eq!(spec.args, ["-t", "--", "me@box", UPDATE_COMMAND]);
+        assert_eq!(UPDATE_COMMAND.matches('\'').count(), 2);
         assert!(spec.keep && spec.input.is_none());
         report(json!({"binary":crate::migration::OLD_AGENT}));
         let spec = ms.terminal(&c, &ask).unwrap().unwrap();
         assert!(spec.args[3].contains(&format!("--reinstall {} --master {}", "a".repeat(64), "b".repeat(64))));
-        assert_eq!((spec.input.as_deref(), spec.input_when.as_deref()), (Some("\n"), Some(READY)));
+        assert!(spec.input.is_none() && !spec.args[3].contains("read -r t"));
+        ms.live.lock().unwrap().get_mut("abcdefabcdef").unwrap().error = Some("This machine's key changed".into());
+        assert!(ms.terminal(&c, &ask).is_err());
+        report(json!({"binary":"hunt-agent"}));
+        ms.live.lock().unwrap().get_mut("abcdefabcdef").unwrap().at = Some(now_ms() - 15_000);
+        assert!(ms.terminal(&c, &ask).is_err());
     }
 
     #[test]

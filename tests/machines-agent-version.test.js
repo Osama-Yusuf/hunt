@@ -77,7 +77,11 @@ function rig(machine, { latest = '1.1', replies = {} } = {}) {
       createElement: () => { const el = { dataset: {}, style: {}, addEventListener() {}, contains: () => false, querySelector: () => ({ focus() {} }), querySelectorAll: () => [] }; sheets.push(el); return el; },
       body: { appendChild() {} },
     },
-    sourceAction: async (s, name, p) => { if (name !== 'sshCheck') calls.push([name, p]); return name in replies ? replies[name] : {}; },
+    sourceAction: async (s, name, p, onError) => {
+      if (name !== 'sshCheck') calls.push([name, p]);
+      if (typeof replies[name] === 'string') { onError(replies[name]); return null; }
+      return replies[name] ?? {};
+    },
     openSession: (params, title, src, onEnd) => { calls.push(['term', params]); term = onEnd; },
   });
   return { view, actions, source, machine: source.machines[0], calls, toasts, sheets, clock, end: code => term(code), state: () => text(view) };
@@ -109,10 +113,15 @@ test('a signed update waits for the version and ignores repeated clicks', async 
   assert.match(t.state(), /Up to date/);
 });
 
-test('a refused Touch ID puts the button back', async () => {
-  const t = rig(signable(), { replies: { act: null } });
+test('a cancelled Touch ID puts the button back, any other refusal moves on to SSH', async () => {
+  const t = rig(signable(), { replies: { act: 'Cancelled' } });
   await t.actions.updateAgent('test');
   assert.match(t.state(), /v1\.1 is available/);
+  const refused = rig(signable(), { replies: { act: 'wait 5 minutes between update requests' } });
+  await refused.actions.updateAgent('test');
+  assert.match(refused.state(), /didn't finish/);
+  await refused.actions.updateAgent('test');
+  assert.match(refused.sheets[0].innerHTML, /Run it over SSH/);
 });
 
 test('a signed update that times out moves on to SSH', async () => {
@@ -147,6 +156,10 @@ test('without the updater it opens the SSH terminal and follows how it ends', as
   await t.actions.updateAgent('test');
   t.end(1);
   assert.match(t.state(), /didn't finish/);
+  t.machine.snap.version = '1.1'; // it restarted, then failed: no claim of success
+  t.actions.render();
+  assert.deepEqual(t.toasts, []);
+  t.machine.snap.version = '1.0';
   await t.actions.updateAgent('test');
   await t.actions.updateAs('test', { elements: { ssh: { value: ' me@box ' } }, querySelector: () => ({}) });
   t.end(0);
@@ -173,7 +186,7 @@ test('a machine with no SSH asks first, unless ~/.ssh/config names it', async ()
 });
 
 test('an agent under the old name is done only once it is reinstalled', async () => {
-  const t = rig({ ssh: 'me@box', reinstallCommand: 'install-agent.sh --reinstall abc', snap: { version: '1.1', legacyInstall: true, uptime: 60 } });
+  const t = rig({ ssh: 'me@box', reinstallCommand: 'install-agent.sh --reinstall abc', scope: { actions: true }, snap: { version: '1.1', updater: true, legacyInstall: true, uptime: 60 } });
   assert.match(t.state(), /old name, needs a one-time update/);
   t.actions.copyUpdate('test');
   assert.deepEqual(t.calls, [['copy', 'install-agent.sh --reinstall abc']]);

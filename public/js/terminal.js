@@ -73,6 +73,14 @@ function handleTermMessage(m) {
   }
 }
 
+// The server ends a terminal with its connection, so say so instead of leaving it frozen
+function handleTermLost() {
+  if (!term || term.options.disableStdin) return;
+  term.options.disableStdin = true;
+  term.write('\r\n\x1b[31m● Hunt lost this terminal.\x1b[0m Close it and try again.\r\n');
+  endTerm(1);
+}
+
 $('termClose').addEventListener('click', closeTerm);
 // Fill the whole window (remembered); the terminal refits to the new size
 function growTerm(on = !document.querySelector('.term-modal').classList.contains('max')) {

@@ -12,9 +12,9 @@ use std::sync::{Arc, OnceLock};
 const T0: f64 = 4e12;
 const SPAN: f64 = 1e11; // ~3 years either side of T0 is a time; nothing else in the data comes close
 
-const DEMO_UPDATE: &str = r#"printf '%s\n' "$ $1"; printf '[sudo] password for demo: '; stty -echo; IFS= read -r p; stty echo; echo
+const DEMO_UPDATE: &str = r#"echo 'Demo: nothing runs here. Type any word, not a real password.'; printf '%s\n' "$ $1"; printf '[sudo] password for demo: '; stty -echo; IFS= read -r p; stty echo; echo
 [ -n "$p" ] || { echo 'sudo: a password is required'; exit 1; }
-echo 'Demo: nothing was installed.'"#;
+echo 'Updated.'"#;
 
 fn data() -> &'static Value {
     static D: OnceLock<Value> = OnceLock::new();

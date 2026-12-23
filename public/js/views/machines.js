@@ -895,7 +895,7 @@
   // A legacy install has to be reinstalled under Hunt's name, which also brings it up to date.
   const updateCommand = m => m.snap?.legacyInstall && m.reinstallCommand || agentCommands(m, 'update')[0];
   // Hunt can ask the agent itself, once; if that didn't work, SSH shows why.
-  const canSignUpdate = m => m.snap?.updater && canAct(m) && updateRequests.get(m.id)?.phase !== 'failed'
+  const canSignUpdate = m => m.snap?.updater && !m.snap.legacyInstall && canAct(m) && updateRequests.get(m.id)?.phase !== 'failed'
     && compareAgentVersions(m.snap.version, data().latestAgentVersion) === -1;
 
   // Update requests by machine. phase: sign (Touch ID is up), terminal (SSH is open),
@@ -912,7 +912,7 @@
       const order = compareAgentVersions(s?.version, r.targetVersion), reached = order === null ? r.move : order >= 0;
       if (s && m.status === 'online' && reached && !(r.move && s.legacyInstall)) {
         updateRequests.delete(id);
-        showToast(`${m.name}: agent updated to v${s.version}`, 'success');
+        if (!r.exit) showToast(`${m.name}: agent updated to v${s.version}`, 'success');
       } else if (r.phase === 'wait') {
         const left = r.startedAt + UPDATE_WAIT - Date.now();
         if (left <= 0) r.phase = 'failed'; else next = Math.min(next, left);
@@ -963,7 +963,7 @@
     openSession({ id: m.id, kind: 'agent-update' }, `Update agent on ${m.name}`, 'machines', code => {
       if (updateRequests.get(m.id) !== request) return;
       if (code === null) updateRequests.delete(m.id);
-      else if (code) request.phase = 'failed';
+      else if (code) Object.assign(request, { phase: 'failed', exit: code }); // a new version doesn't make this a success
       else Object.assign(request, { phase: 'wait', startedAt: Date.now() });
       render();
     });
@@ -1227,8 +1227,10 @@
         const request = { phase: 'sign', targetVersion: data().latestAgentVersion };
         updateRequests.set(id, request);
         render();
-        if (await sourceAction('machines', 'act', { id, action: 'agent-update', target: '', label: '' })) Object.assign(request, { phase: 'wait', startedAt: Date.now() });
-        else updateRequests.delete(id);
+        let error;
+        if (await sourceAction('machines', 'act', { id, action: 'agent-update', target: '', label: '' }, e => { error = e; showToast(e, 'warn'); })) Object.assign(request, { phase: 'wait', startedAt: Date.now() });
+        else if (/^(Cancelled|Touch ID wasn't confirmed)/.test(error)) updateRequests.delete(id);
+        else request.phase = 'failed'; // next click goes over SSH
         return render();
       }
       if (last || reach[id]?.reason) return updateSheet(m);
