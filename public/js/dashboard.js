@@ -412,7 +412,7 @@
       if (cmd.startsWith('tab-')) return setTab(/^tab-\d$/.test(cmd) ? TabPrefs.tabAt(+cmd.slice(4), Hunt.hiddenTabs()) : cmd.slice(4));
       switch (cmd) {
         case 'settings': openSettings(); break;
-        case 'find': searchInput.focus(); searchInput.select(); break;
+        case 'find': if (HuntGallery.find()) break; searchInput.focus(); searchInput.select(); break;
         // ⌘n: the nth tab shown, matching the View menu
         case 'group-menu': if (!tabShown('servers')) break; setTab('servers'); setGroupBy(GROUP_MODES[(GROUP_MODES.indexOf(groupBy) + 1) % GROUP_MODES.length]); break;
         case 'history': window.location.href = '/history'; break;
