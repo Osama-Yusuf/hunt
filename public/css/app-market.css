@@ -1,0 +1,54 @@
+/* Browse apps (js/views/app-market.js): what its pages add to the shared gallery's form styles */
+.am-about { font-size: .88rem; line-height: 1.55; color: var(--text-muted); max-width: 62ch; }
+.am-kept { background: color-mix(in srgb, var(--green) 9%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--green) 30%, transparent); }
+.am-pick { display: flex; gap: 8px; align-items: center; }
+.am-pick .hbtn { flex: none; height: 36px; }
+.gal-field small.bad { color: var(--red); }
+.gal-field small:empty { display: none; }
+.gal-field small .linkish { font-size: inherit; padding: 0; }
+.am-net { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 14px; margin: 0; padding: 0; border: 0; min-width: 0; }
+.am-net legend { margin-bottom: 6px; padding: 0; font-size: .78rem; font-weight: 550; color: var(--text-muted); }
+.am-net label { display: flex; gap: 10px; padding: 10px 12px; border-radius: 11px; cursor: pointer; box-shadow: inset 0 0 0 1px var(--border); transition: box-shadow .15s, background .15s; }
+.am-net label:hover { background: var(--bg-hover); }
+.am-net label:has(:checked) { background: color-mix(in srgb, var(--accent) 8%, transparent); box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--accent) 65%, transparent); }
+.am-net label:has(:focus-visible) { outline: 2px solid var(--brand); outline-offset: 2px; }
+.am-net input { flex: none; margin: 2px 0 0; accent-color: var(--accent); outline: none !important; }
+.am-net b { display: block; font-size: .82rem; font-weight: 600; color: var(--text); }
+.am-net small { display: block; margin-top: 2px; font-size: .74rem; line-height: 1.35; color: var(--text-dim); }
+.am-sum { font-size: .78rem; line-height: 1.5; color: var(--text-dim); overflow-wrap: anywhere; }
+.gal-sec > .am-sum { margin-bottom: 10px; }
+.am-more { margin-top: 10px; }
+.am-more summary { width: fit-content; font-size: .78rem; color: var(--accent); cursor: pointer; }
+.am-more[open] summary { margin-bottom: 10px; }
+.am-more .gal-fields { margin-top: 12px; }
+
+/* One that's installed */
+.am-app { border-radius: 14px; box-shadow: inset 0 0 0 1px var(--border); overflow: hidden; }
+.am-app header { display: flex; align-items: center; gap: 9px; padding: 12px 14px; font-size: .84rem; color: var(--text-muted); }
+.am-app header b { font-weight: 620; color: var(--text); overflow-wrap: anywhere; }
+.am-app header .btn-primary { margin-left: auto; padding: 7px 18px; font-size: .84rem; text-decoration: none; white-space: nowrap; }
+.am-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--text-dim); }
+.am-dot.on { background: var(--green); box-shadow: 0 0 0 3px color-mix(in srgb, var(--green) 22%, transparent); }
+.am-list { list-style: none; margin: 0; padding: 0; }
+.am-list li { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 6px 14px; border-top: 1px solid var(--border-row); font-size: .8rem; }
+.gal-form > .am-list { border-radius: 14px; box-shadow: inset 0 0 0 1px var(--border); }
+.gal-form > .am-list li:first-child { border-top: 0; }
+.am-list li > span { flex: 0 0 132px; color: var(--text-muted); }
+.am-list code { flex: 1; min-width: 0; font: .78rem/1.5 var(--mono); color: var(--text); overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
+.am-remove { display: block; margin: 4px 14px 12px; color: var(--red); }
+.am-notes { margin: 0; padding-left: 18px; font-size: .82rem; line-height: 1.6; color: var(--text-muted); }
+
+/* Uninstall: the data is its own question */
+.am-un p { margin: 8px 0 14px; font-size: .82rem; line-height: 1.5; color: var(--text-muted); }
+.am-wipe { display: flex; gap: 10px; margin-bottom: 18px; padding: 11px 12px; border-radius: 11px; cursor: pointer; box-shadow: inset 0 0 0 1px var(--border); }
+.am-wipe:has(:checked) { background: color-mix(in srgb, var(--red) 8%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--red) 45%, transparent); }
+.am-wipe input { flex: none; margin: 2px 0 0; accent-color: var(--red); }
+.am-wipe b { display: block; font-size: .82rem; font-weight: 600; color: var(--text); }
+.am-wipe small { display: block; margin-top: 2px; font-size: .74rem; line-height: 1.4; color: var(--text-muted); }
+
+/* Containers: an install still going after its page went away */
+.am-going { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; padding: 9px 14px; border-radius: 11px; font-size: .8rem; color: var(--text-muted); box-shadow: inset 0 0 0 1px var(--border); }
+.am-going i { flex: none; width: 14px; height: 14px; border-radius: 50%; border: 2px solid color-mix(in srgb, var(--accent) 25%, transparent); border-top-color: var(--accent); animation: galSpin .8s linear infinite; }
+.am-going .hbtn { margin-left: auto; }
+@media (prefers-reduced-motion: reduce) { .am-going i { animation: none; } }
+@container gal (max-width: 480px) { .am-net { grid-template-columns: 1fr; } .am-list li { flex-wrap: wrap; } .am-list li > span { flex-basis: 100%; } }

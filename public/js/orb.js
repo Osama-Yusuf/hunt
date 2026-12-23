@@ -1,0 +1,363 @@
+// Ask Hunt: the moon in the header, and the panel under it. A question goes to /api/orb/ask,
+// which streams back what Hunt already knows, exactly what it sent, then the answer.
+// The answer is untrusted text: it's escaped, never linked, and can only point at facts by id.
+// Buttons are drawn here from the facts themselves and go through Hunt's own confirmations.
+const HuntOrb = (() => {
+  const svg = (d, s = 14) => viewIcon(d, s);
+  const ICON = {
+    close: svg('<path d="M6 6l12 12M18 6 6 18"/>'), fresh: svg('<path d="M12 5v14M5 12h14"/>'), go: svg('<path d="M9 6l6 6-6 6"/>', 13),
+    send: svg('<path d="M12 19V5M6 11l6-6 6 6"/>', 15), stop: '<svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor"><rect x="4" y="4" width="16" height="16" rx="3"/></svg>',
+    check: svg('<path d="m5 12.5 4.5 4.5L19 7.5"/>', 12),
+  };
+  const AREAS = { mac: 'This Mac', ports: 'Dev servers', agents: 'Coding agents', containers: 'Containers', machines: 'Machines', jobs: 'Jobs', storage: 'Storage' };
+  const INSTALL = [['Claude Code', 'npm install -g @anthropic-ai/claude-code'], ['Codex', 'npm install -g @openai/codex'], ['OpenCode', 'brew install opencode']];
+  const moon = '<span class="moon" aria-hidden="true"><i></i></span>';
+
+  // ── pure: tested on their own ──────────────────────────────────────
+  /** Questions worth asking right now, from what Home, Machines and Jobs flagged */
+  function suggest({ home, machines, jobs } = {}) {
+    const out = [], add = (q, why, sev = '') => { if (out.length < (sev ? 3 : 4) && !out.some(x => x.q === q)) out.push({ q, why, sev }); };
+    const items = home?.items || [], of = t => items.filter(i => i.type === t);
+    const name = s => `${s.name}${s.ports?.length ? ` :${s.ports[0]}` : ''}`;
+    for (const i of of('cpu').slice(0, 1)) add(`Why is ${name(i.subject)} so busy?`, `${(i.value / 100).toFixed(1)} cores`, 'critical');
+    for (const i of of('mem').slice(0, 1)) add(`Is ${name(i.subject)} leaking memory?`, `${(i.value / 1024).toFixed(1)} GB`, 'critical');
+    for (const m of (machines?.machines || [])) {
+      if (m.status === 'offline') add(`What was ${m.name} doing before it went offline?`, 'offline', 'warning');
+      else if (m.items?.some(i => i.severity === 'critical')) add(`What's wrong with ${m.name}?`, 'needs a look', 'critical');
+    }
+    for (const i of of('crash').slice(0, 1)) add(`What's wrong with ${i.subject.name}?`, `${i.value} restarts`, 'critical');
+    if (of('needs-you').length) add('Which agents are waiting for me?', `${of('needs-you').length} waiting`, 'warning');
+    const failed = (jobs?.jobs || []).filter(j => j.lastExit > 0 && !j.pid).length;
+    if (failed) add('Which scheduled jobs failed?', `${failed} failed`, 'warning');
+    if (of('forgotten').length) add('What can I safely stop?', 'left behind');
+    add('Why is my Mac slow?', ''); add("What's using the most memory?", ''); add('What is filling my disk?', ''); add('How are my agents doing?', '');
+    return out;
+  }
+
+  // [f1, f2] and [f1][f2] mean the same
+  const apart = text => (text || '').replace(/\[((?:f\d+[,;\s]*)+)\]/g, (_, l) => l.match(/f\d+/g).map(x => `[${x}]`).join(''));
+
+  /** The facts an answer rests on: cited ones in order, then any it wants opened or acted on */
+  function evidence(t) {
+    const ids = [...apart(t.text).matchAll(/\[(f\d+)\]/g)].map(m => m[1]).concat((t.acts || []).map(a => a.fact));
+    const facts = [...new Set(ids)].map(id => t.facts?.find(f => f.id === id)).filter(Boolean);
+    return facts.map(f => ({ ...f, acts: (f.acts || []).filter(a => t.acts?.some(x => x.fact === f.id && x.do === a.do)) }));
+  }
+
+  /** Bold, code, bullets and [f3] as a small number. Everything else stays text */
+  function answerHTML(text, order) {
+    const inline = s => esc(s).replace(/`([^`]+)`/g, '<code>$1</code>').replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>')
+      // the number stays on the line of the word it backs
+      .replace(/([^\s<>&;]{0,24})((?:\s*\[f\d+\])+)([.,;:!?]?)/g, (_, word, cites, end) => `<span class="orb-nb">${word}${cites.match(/f\d+/g).map(id => { const n = order.indexOf(id) + 1; return n ? `<button class="orb-cite" data-fact="${id}" aria-label="Evidence ${n}">${n}</button>` : ''; }).join('')}${end}</span>`);
+    let html = '', list = false;
+    for (const line of apart(text).split('\n')) {
+      const li = line.match(/^\s*[-*•]\s+(.*)/);
+      if (!!li !== list) { html += list ? '</ul>' : '<ul>'; list = !!li; }
+      if (li) html += `<li>${inline(li[1])}</li>`; else if (line.trim()) html += `<p>${inline(line)}</p>`;
+    }
+    return html + (list ? '</ul>' : '');
+  }
+
+  // ── state ──────────────────────────────────────────────────────────
+  let panel, thread, input, turns = [], agent, checked = false, review = null, ready = false, returnTo;
+  const btn = () => $('orbBtn');
+  const asking = () => turns.find(t => t.status === 'asking');
+  const isOpen = () => !!panel && !panel.hidden;
+
+  /** The moon shows the real state: thinking, an answer waiting, something flagged, or calm */
+  function paintMoon() {
+    const alerts = [...document.querySelectorAll('#tabs [data-alert]')].filter(b => !b.hidden).map(b => b.dataset.alert);
+    const alert = alerts.includes('critical') ? 'critical' : alerts.includes('needs-you') ? 'needs-you' : '';
+    const state = asking() ? 'thinking' : ready ? 'ready' : alert || 'calm';
+    const said = { thinking: 'thinking', ready: 'answer ready', critical: 'something is wrong', 'needs-you': 'something needs you' }[state];
+    for (const el of [btn(), panel]) if (el) el.dataset.moon = state;
+    btn().setAttribute('aria-label', `Ask Hunt${said ? `, ${said}` : ''}`);
+  }
+
+  function build() {
+    panel = document.createElement('section');
+    panel.id = 'orbPanel';
+    panel.className = 'orb-panel';
+    panel.hidden = true;
+    panel.setAttribute('role', 'dialog');
+    panel.setAttribute('aria-label', 'Ask Hunt');
+    panel.innerHTML = `
+      <header class="orb-head">${moon}<div><b>Ask Hunt</b><span id="orbWho"></span></div>
+        <button class="btn-icon" data-do="fresh" title="New question">${ICON.fresh}</button><button class="btn-icon" data-do="close" title="Close (Esc)">${ICON.close}</button></header>
+      <div class="orb-thread" tabindex="-1"></div><div class="orb-gate" hidden></div>
+      <div class="orb-foot">
+        <div class="orb-review" hidden></div>
+        <form class="aw-bar"><textarea rows="1" maxlength="1000" placeholder="Ask about this Mac, an agent or a machine…" aria-label="Your question"></textarea><button class="aw-send" aria-label="Ask">${ICON.send}</button></form>
+        <div class="orb-note"><span></span><button type="button" class="link-btn" data-do="review">Review first</button></div>
+      </div>
+      <div class="orb-live" role="status"></div>`;
+    document.body.append(panel);
+    thread = panel.querySelector('.orb-thread');
+    input = panel.querySelector('textarea');
+    // an edited question keeps what was left out, and is shown again before it goes
+    input.addEventListener('input', () => { grow(); if (review) { review = { ...review, id: null, again: true, text: 'The question changed. Ask to see the new list, or press Esc to stop reviewing.' }; paintReview(); } });
+    panel.querySelector('form').addEventListener('submit', e => { e.preventDefault(); if (asking()) cancel(); else ask(input.value); });
+    panel.addEventListener('click', onClick);
+    panel.addEventListener('keydown', e => {
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); if (review) { review = null; paintReview(); input.focus(); } else close(); return; }
+      if (e.target === input && e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); e.stopPropagation(); if (!asking()) ask(input.value); return; }
+      if (!e.metaKey || ['a', 'Enter'].includes(e.key)) e.stopPropagation(); // the page's own keys act on the rows behind
+    });
+  }
+  const grow = () => { input.style.height = 'auto'; input.style.height = `${Math.min(input.scrollHeight, 110)}px`; paintFoot(); };
+
+  // ── painting ───────────────────────────────────────────────────────
+  const canShow = f => !!f.show && tabShown(f.show.tab);
+  const rowHTML = (f, n) => `<li class="orb-fact" data-fact="${f.id}" ${f.sev ? `data-sev="${esc(f.sev)}"` : ''}>
+      <span class="orb-n">${n || ''}</span>
+      ${canShow(f) ? `<button class="orb-what" data-do="show" title="Show it in Hunt">` : '<span class="orb-what">'}<b>${esc(f.name)}</b><small>${esc(f.text)}</small>${canShow(f) ? '</button>' : '</span>'}
+      ${f.acts.map(a => `<button class="hbtn ${a.do === 'stop' ? 'danger' : ''}" data-do="${a.do === 'stop' ? 'halt' : 'jump'}">${a.do === 'stop' ? 'Stop' : 'Jump to it'}</button>`).join('')}
+      ${canShow(f) ? `<span class="orb-go" aria-hidden="true">${ICON.go}</span>` : ''}</li>`;
+
+  function turnHTML(t, last) {
+    const facts = evidence(t), order = facts.map(f => f.id);
+    const known = (t.facts || []).filter(f => f.sev && f.sev !== 'tidy').concat((t.facts || []).filter(f => !f.sev)).slice(0, 3);
+    let body = t.note ? `<p class="orb-tip">${esc(t.note)}</p>` : '';
+    if (t.text) body += `<div class="orb-answer">${answerHTML(t.text, order)}</div>`;
+    if (t.status === 'asking' && !t.text) body += `<div class="orb-wait">${t.sent ? `${esc(agent?.label || 'Your agent')} is reading ${t.facts.length} facts` : 'Looking at what Hunt knows'}</div>
+      ${known.length ? `<ol class="orb-facts is-known">${known.map(f => rowHTML({ ...f, acts: [] })).join('')}</ol>` : ''}`;
+    if (t.status === 'done' && facts.length) body += `<ol class="orb-facts">${facts.map((f, i) => rowHTML(f, i + 1)).join('')}</ol>`;
+    if (t.status === 'stopped') body += '<div class="orb-wait">Stopped.</div>';
+    if (t.error) body += `<div class="orb-error"><b>${esc(t.error.title)}</b><p>${esc(t.error.hint)}</p><div>${errorActs(t.error)}</div></div>`;
+    if (t.sent && t.status !== 'asking') body += `<details class="orb-sent"><summary>${t.text ? 'What was sent' : 'What may have been sent'}</summary><p>To ${esc(t.to)}, with all of its tools off.${t.adds ? ` ${esc(t.adds)}` : ''}</p><pre tabindex="0">${esc(t.sent)}</pre><details><summary>Hunt's instructions</summary><pre tabindex="0">${esc(t.system)}</pre></details></details>`;
+    if (last && t.status === 'done' && t.next?.length) body += `<div class="orb-next">${t.next.map(q => `<button class="aw-sug" data-q="${esc(q)}">${esc(q)}</button>`).join('')}</div>`;
+    return `<h3 class="orb-q">${esc(t.q)}</h3>${body}`;
+  }
+  function errorActs(e) {
+    const b = (label, act, cls = '') => `<button class="hbtn ${cls}" data-do="${act}">${label}</button>`;
+    const retry = b(e.kind === 'review' ? 'Review again' : 'Try again', 'retry');
+    if (e.kind === 'login') return b('Sign in', 'login', 'primary') + retry;
+    if (['limit', 'timeout', 'provider'].includes(e.kind)) return retry + b('Choose another agent', 'settings');
+    return retry;
+  }
+
+  function startHTML() {
+    if (!checked) return '';
+    if (!agent) return emptyHero({ tab: 'coding', title: 'Connect a coding agent', text: 'Hunt answers through an agent you already use, on your own account. Install one, sign in to it, then check again.', hints: INSTALL, act: ['Check again', 'HuntOrb.check()'] });
+    if (!agent.allowed) return `<div class="orb-consent"><h3>Answers come from ${esc(agent.label)}</h3>
+        <ul><li>Each question sends a short list of facts, like process names, CPU and memory, to ${esc(agent.provider)} through your own ${esc(agent.label)} account.</li>
+        <li>Anything that looks like a password, token or environment value is removed first. Hunt never sends file contents or logs.</li>
+        <li>It can't run anything or change your Mac. You can read what was sent under every answer.</li>${agent.adds ? `<li>${esc(agent.adds)}</li>` : ''}</ul>
+        <button class="btn-primary" data-do="allow">Use ${esc(agent.label)}</button><button class="hbtn ghost" data-do="settings">Choose another agent</button></div>`;
+    const list = suggest({ home: Hunt.sourceData.home, machines: tabShown('machines') ? Hunt.sourceData.machines : null, jobs: tabShown('jobs') ? Hunt.sourceData.jobs : null });
+    return `<div class="orb-start"><h3>${list.some(s => s.sev) ? 'Worth asking right now' : 'Ask about anything Hunt can see'}</h3>
+      ${list.map(s => `<button class="orb-ask" data-q="${esc(s.q)}" ${s.sev ? `data-sev="${s.sev}"` : ''}><span>${esc(s.q)}</span>${s.why ? `<em>${esc(s.why)}</em>` : ''}</button>`).join('')}</div>`;
+  }
+
+  function paint() {
+    if (!panel) return;
+    const near = thread.scrollHeight - thread.scrollTop - thread.clientHeight < 60;
+    if (!turns.length) thread.innerHTML = startHTML();
+    else {
+      turns.forEach((t, i) => { // only turns that changed: an open "What was sent" and a text selection stay
+        let el = thread.children[i];
+        if (!el?.classList.contains('orb-turn')) { el?.remove(); el = document.createElement('article'); el.className = 'orb-turn'; thread.insertBefore(el, thread.children[i] || null); }
+        const html = turnHTML(t, i === turns.length - 1);
+        if (el._html !== html) { el._html = html; el.innerHTML = html; }
+      });
+      while (thread.children.length > turns.length) thread.lastElementChild.remove();
+      if (near) follow();
+    }
+    // another agent picked mid-thread asks for its own yes, under the answers so far
+    const gate = panel.querySelector('.orb-gate');
+    gate.hidden = !(turns.length && checked && !agent?.allowed);
+    gate.innerHTML = gate.hidden ? '' : startHTML();
+    paintFoot(); paintMoon();
+  }
+  /** Down to the newest text, but never past its question: a long answer is read from the top */
+  const follow = () => { thread.scrollTop = Math.min(thread.scrollHeight, thread.lastElementChild.offsetTop - thread.offsetTop - 12); };
+  function paintFoot() {
+    const busy = !!asking(), send = panel.querySelector('.aw-send');
+    panel.querySelector('.orb-foot').hidden = !agent?.allowed;
+    panel.querySelector('[data-do="fresh"]').hidden = !turns.length;
+    $('orbWho').textContent = agent ? `${agent.label}${agent.model ? ` · ${agent.model}` : ''}` : '';
+    send.innerHTML = busy ? ICON.stop : ICON.send;
+    send.classList.toggle('is-stop', busy);
+    send.classList.toggle('on', !busy && !!input.value.trim());
+    send.setAttribute('aria-label', busy ? 'Stop' : 'Ask');
+    panel.querySelector('.orb-note span').textContent = agent ? `Sends only the facts it needs to ${agent.label}.` : '';
+    panel.querySelector('[data-do="review"]').hidden = busy || !input.value.trim() || !!review;
+  }
+  function paintReview() {
+    const el = panel.querySelector('.orb-review');
+    const at = el.contains(document.activeElement) && document.activeElement.dataset.area; // the keyboard stays on its toggle
+    el.hidden = !review;
+    if (review) el.innerHTML = `<div class="orb-areas" role="group" aria-label="What to include">${Object.entries(AREAS).map(([id, l]) => `<button type="button" class="orb-area" data-area="${id}"${review.id || review.areas.length ? '' : ' disabled'} aria-pressed="${review.areas.includes(id)}">${ICON.check}${l}</button>`).join('')}</div>
+      <pre tabindex="0" aria-label="Exactly what will be sent">${esc(review.text)}</pre>`;
+    if (review && at) el.querySelector(`[data-area=${at}]`).focus();
+    paintFoot();
+  }
+
+  // ── asking ─────────────────────────────────────────────────────────
+  const post = (path, body, signal) => fetch(`/api/orb/${path}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal });
+  // earlier answers only go back to where they came from
+  const history = () => turns.filter(t => t.status === 'done' && t.key === agent.key).slice(-3).map(t => ({ q: t.q, a: t.text.replace(/\s*\[f[\d, f]+\]/g, '') }));
+
+  async function ask(q) {
+    q = q.trim();
+    if (!q || asking() || !agent?.allowed) return;
+    const seen = review;
+    // changed, failed, or a suggestion clicked under the review: show it first, with the same things left out
+    if (seen && (seen.again || seen.q !== q)) { input.value = q; grow(); return void previewWith(seen.byHand ? seen.areas : undefined); }
+    if (seen && !seen.id) return showToast('Still updating what will be sent', 'info', 'orb'); // never the list from before a toggle
+    const ctl = new AbortController(), t = { q, status: 'asking', ctl, key: agent.key, areas: seen?.areas };
+    const body = { q, history: history(), to: agent.key, ...(seen && { review: seen.id }) };
+    if (!turns.length) thread.replaceChildren();
+    turns = [...turns.slice(-19), t];
+    review = null; input.value = '';
+    paintReview(); grow(); paint();
+    follow();
+    try {
+      const res = await post('ask', body, ctl.signal);
+      if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || 'Something went wrong');
+      const reader = res.body.getReader(), dec = new TextDecoder();
+      for (let buf = ''; ;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        const lines = (buf + dec.decode(value, { stream: true })).split('\n');
+        buf = lines.pop();
+        for (const l of lines) take(t, JSON.parse(l));
+        if (isOpen()) paint();
+      }
+      if (t.status === 'asking') throw new Error('The answer was cut off');
+    } catch (e) {
+      if (t.status === 'asking') fail(t, { kind: 'failed', title: e instanceof TypeError ? 'Lost connection to Hunt' : e.message, hint: 'Nothing on your Mac was changed.' });
+    }
+    ready = !isOpen() && t.status !== 'stopped' && turns.includes(t);
+    if (isOpen()) panel.querySelector('.orb-live').textContent = t.status === 'done' ? 'Answer ready' : t.error?.title || '';
+    paint(); paintMoon();
+  }
+  function take(t, m) {
+    if (t.status !== 'asking') return;
+    if (m.t === 'facts') { t.facts = m.facts; t.note = m.note; if (m.sent) Object.assign(t, { sent: m.sent, system: m.system, to: m.to, adds: m.adds }); }
+    else if (m.t === 'text') t.text = m.text;
+    else if (m.t === 'done') Object.assign(t, { status: 'done', text: m.text, acts: m.acts, next: m.next });
+    else if (m.t === 'error') { fail(t, m); if (m.kind === 'none' || m.kind === 'consent') check(); }
+  }
+  const fail = (t, error) => Object.assign(t, { status: 'error', error });
+  function cancel() {
+    const t = asking();
+    if (t) { t.status = 'stopped'; t.ctl.abort(); } // the server kills the agent when this closes
+    paint(); input.focus();
+  }
+
+  async function previewWith(areas) {
+    const q = input.value.trim();
+    if (!q) return;
+    // held from the first click: nothing goes until this is on screen
+    const byHand = !!areas, mine = review = { id: null, q, byHand, areas: areas || [], text: areas ? review?.text || '' : 'Getting the facts together' };
+    paintReview();
+    const res = await post('preview', { q, history: history(), to: agent.key, ...(areas && { areas }) }).catch(() => null);
+    const v = res?.ok && await res.json().catch(() => null);
+    if (review !== mine) return; // typed, toggled or closed since
+    if (!v) { review = { ...mine, again: true, text: 'Hunt could not get the facts together. Ask to try again, or press Esc to stop reviewing.' }; return paintReview(); }
+    review = { id: v.review, q, byHand, areas: areas || v.areas, text: v.text };
+    paintReview();
+  }
+
+  // ── what the buttons do ────────────────────────────────────────────
+  function show(s) {
+    close();
+    if (s.tab === 'home') { setTab('home'); if (!document.querySelector(`#homeView .hvital.is-open[data-metric="${s.key}"]`)) HuntViews.vitals?.tile(s.key); return; }
+    if (s.tab !== 'machines') return s.key ? revealRow(s.tab, s.key) : setTab(s.tab);
+    setTab('machines');
+    if (!Hunt.sourceData.machines?.machines?.some(m => m.id === s.machine)) return showToast('That machine is no longer in Hunt', 'warn');
+    HuntViews.machines.open(s.machine);
+    if (s.sub === 'agents') HuntViews.machines.showAgent(s.key.slice(2));
+    else if (s.key) HuntViews.machines.showIssue(s.sub, s.key);
+    else if (s.sub) HuntViews.machines.tab(s.sub);
+  }
+  function halt(a) {
+    if (a.kind === 'container') return HuntViews.home.stopContainer(a.id, a.name);
+    HuntViews.home.stop(`${a.kind === 'agent' ? 'a' : 's'}${a.pid}${a.startedAt == null ? '' : `:${a.startedAt}`}`); // asks first
+  }
+  function jump(a) {
+    if (HuntViews.coding.canJump(a.pid)) return HuntViews.coding.jump(a.pid);
+    showToast('That agent has no window to jump to', 'warn');
+  }
+  async function allow() {
+    const orbAllowed = [...new Set([...(currentSettings.orbAllowed || []), agent.key])];
+    if (!await putSettings({ orbAllowed })) return showToast('Could not save that. Try again.', 'warn');
+    currentSettings.orbAllowed = orbAllowed;
+    await check(); input.focus();
+  }
+
+  function onClick(e) {
+    const el = e.target.closest('button'), t = turns[[...thread.children].indexOf(e.target.closest('.orb-turn'))];
+    if (!el) return;
+    if (el.dataset.q) return ask(el.dataset.q);
+    if (el.dataset.area) {
+      const on = review.areas.includes(el.dataset.area);
+      return void previewWith(Object.keys(AREAS).filter(a => a === el.dataset.area ? !on : review.areas.includes(a)));
+    }
+    if (el.classList.contains('orb-cite')) {
+      const row = el.closest('.orb-turn').querySelector(`.orb-fact[data-fact="${el.dataset.fact}"]`);
+      row?.scrollIntoView({ block: 'nearest' });
+      return void row?.querySelector('button')?.focus();
+    }
+    const f = t?.facts?.find(x => x.id === el.closest('.orb-fact')?.dataset.fact);
+    switch (el.dataset.do) {
+      case 'close': return close();
+      case 'fresh': cancel(); turns = []; review = null; input.value = ''; thread.replaceChildren(); paintReview(); grow(); check(); return input.focus();
+      case 'review': return void previewWith();
+      case 'allow': return void allow();
+      case 'retry': turns = turns.filter(x => x !== t); paint();
+        // it was reviewed: show it again rather than send something newer unseen
+        if (t.areas) { input.value = t.q; grow(); return void check().then(() => previewWith(t.areas)); }
+        return void check().then(() => ask(t.q));
+      case 'login': return openSession({ login: t.error.agent }, `Sign in to ${agent?.label || 'your agent'}`, 'orb');
+      case 'settings': close(); return void openSettings().then(() => showPane('agents'));
+      case 'show': return show(f.show);
+      case 'halt': return void halt(f.acts.find(a => a.do === 'stop'));
+      case 'jump': return jump(f.acts.find(a => a.do === 'jump'));
+    }
+  }
+
+  // ── open and close ─────────────────────────────────────────────────
+  /** Which agent would answer: asked on every open, so Settings and installs show up */
+  async function check() {
+    const s = await fetch('/api/orb').then(r => r.ok ? r.json() : null).catch(() => null);
+    if (!s) return showToast('Lost connection to Hunt', 'warn');
+    if (review && s.agent?.key !== agent?.key) { review = null; paintReview(); } // it was made for the other one
+    agent = s.agent; checked = true;
+    paint();
+  }
+  function open() {
+    if (currentSettings.orb === false) return showToast('Ask Hunt is off. Turn it on in Settings, Agents.', 'info');
+    // the menu's ⌘K still arrives under a dialog, where this panel would open out of sight
+    if ([...document.querySelectorAll('.modal-overlay')].some(m => m.firstElementChild?.offsetParent)) return;
+    if (!panel) build();
+    if (!isOpen()) returnTo = document.activeElement;
+    closeAllMenus(); HuntAgents.minimize?.();
+    panel.hidden = false; ready = false;
+    btn().setAttribute('aria-expanded', 'true');
+    paint(); check().then(() => { if (isOpen()) (agent?.allowed ? input : panel.querySelector('[data-do="allow"], .orb-thread button') || thread).focus({ preventScroll: true }); });
+  }
+  function close() {
+    if (!isOpen()) return;
+    const inside = panel.contains(document.activeElement);
+    panel.hidden = true;
+    btn().setAttribute('aria-expanded', 'false');
+    if (inside) (returnTo?.isConnected && returnTo !== document.body ? returnTo : btn()).focus({ preventScroll: true });
+  }
+  /** Settings, Agents: hidden means gone, and nothing keeps running */
+  function apply() {
+    const off = currentSettings.orb === false;
+    btn().hidden = off;
+    if (off) { if (asking()) cancel(); close(); turns = []; }
+  }
+  function init() {
+    btn().addEventListener('click', () => isOpen() ? close() : open());
+    // the tabs already carry what's wrong; no timer, no work until one changes
+    new MutationObserver(paintMoon).observe($('tabs'), { subtree: true, attributeFilter: ['data-alert', 'hidden'] });
+    paintMoon();
+  }
+  return { suggest, evidence, answerHTML, init, apply, check, toggle: () => isOpen() ? close() : open() };
+})();
+if (typeof module !== 'undefined') module.exports = HuntOrb;
+else (globalThis.HuntOrb = HuntOrb).init();

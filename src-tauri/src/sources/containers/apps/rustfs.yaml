@@ -1,0 +1,19 @@
+# Installed by Hunt and yours to edit. Ports, passwords and folders are in .env next to this file.
+services:
+  rustfs:
+    image: rustfs/rustfs:1.1.0
+    restart: unless-stopped
+    ports:
+      - "${BIND}:${PORT}:9001"
+      - "${BIND}:${S3_PORT}:9000"
+    environment:
+      RUSTFS_VOLUMES: /data
+      RUSTFS_ADDRESS: 0.0.0.0:9000
+      RUSTFS_CONSOLE_ADDRESS: 0.0.0.0:9001
+      RUSTFS_CONSOLE_ENABLE: "true"
+      RUSTFS_ACCESS_KEY: ${ACCESS_KEY}
+      RUSTFS_SECRET_KEY: ${SECRET_KEY}
+    volumes:
+      - data:/data
+volumes:
+  data:
