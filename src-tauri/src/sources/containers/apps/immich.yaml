@@ -1,0 +1,45 @@
+# Installed by Hunt and yours to edit. Ports, passwords and folders are in .env next to this file.
+services:
+  immich:
+    image: ghcr.io/immich-app/immich-server:v4.0.1
+    restart: unless-stopped
+    depends_on:
+      - redis
+      - database
+    ports:
+      - "${BIND}:${PORT}:2283"
+    environment: &env
+      DB_USERNAME: immich
+      DB_DATABASE_NAME: immich
+      DB_PASSWORD: ${DB_PASSWORD}
+      TZ: ${TZ}
+    volumes:
+      - photos:/data
+  # the server looks for this one by this name
+  immich-machine-learning:
+    image: ghcr.io/immich-app/immich-machine-learning:v4.0.1
+    restart: unless-stopped
+    environment: *env
+    volumes:
+      - models:/cache
+  redis:
+    image: valkey/valkey:9.2.2-alpine
+    restart: unless-stopped
+    volumes:
+      - redis:/data
+  database:
+    image: ghcr.io/immich-app/postgres:19-vectorchord1.5.0
+    restart: unless-stopped
+    shm_size: 128mb
+    environment:
+      POSTGRES_USER: immich
+      POSTGRES_DB: immich
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
+      POSTGRES_INITDB_ARGS: --data-checksums
+    volumes:
+      - database:/var/lib/postgresql
+volumes:
+  photos:
+  models:
+  redis:
+  database:

@@ -1,0 +1,15 @@
+# Installed by Hunt and yours to edit. Ports, passwords and folders are in .env next to this file.
+services:
+  grafana:
+    image: grafana/grafana:13.4.1
+    restart: unless-stopped
+    ports:
+      - "${BIND}:${PORT}:3000"
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: ${ADMIN_PASSWORD}
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+    volumes:
+      - data:/var/lib/grafana
+volumes:
+  data:

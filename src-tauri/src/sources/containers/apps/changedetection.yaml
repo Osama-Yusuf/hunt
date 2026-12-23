@@ -1,0 +1,14 @@
+# Installed by Hunt and yours to edit. Ports, passwords and folders are in .env next to this file.
+services:
+  changedetection:
+    image: dgtlmoon/changedetection.io:0.71.5
+    restart: unless-stopped
+    ports:
+      - "${BIND}:${PORT}:5000"
+    environment:
+      BASE_URL: http://${APP_HOST}:${PORT}
+      TZ: ${TZ}
+    volumes:
+      - data:/datastore
+volumes:
+  data:

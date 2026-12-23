@@ -1,0 +1,67 @@
+/* Clusters on this Mac (js/views/clusters.js): the list, the job strip and the New cluster form */
+.kc-new { display: inline-flex; align-items: center; gap: 6px; height: 30px; white-space: nowrap; }
+.btn-primary.kc-new { padding: 0 13px; font-size: .8rem; }
+.kc-table td { height: 54px !important; }
+.kc-name { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.kc-name > div { min-width: 0; }
+.kc-name b { display: block; font-weight: 600; }
+.kc-ic { --ti: color-mix(in srgb, var(--t) 82%, var(--text)); flex: none; width: 32px; height: 32px; display: grid; place-items: center; border-radius: 9px; color: var(--ti); background: color-mix(in srgb, var(--t) 14%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--t) 24%, transparent); }
+.kc-ic svg { width: 18px; height: 18px; }
+.kc-acts { display: flex; align-items: center; justify-content: flex-end; gap: 6px; }
+.kc-acts > .bulk-btn, .kc-link { display: inline-flex; align-items: center; gap: 6px; }
+.kc-link { color: var(--accent); font-size: .78rem; }
+
+.kc-spin { flex: none; width: 16px; height: 16px; border-radius: 50%; border: 2px solid color-mix(in srgb, var(--accent) 25%, transparent); border-top-color: var(--accent); animation: k8sSpin .8s linear infinite; }
+.kc-job { margin-bottom: 12px; padding: 11px 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--bg-group); }
+.kc-job.bad { border-color: color-mix(in srgb, var(--red) 40%, transparent); background: color-mix(in srgb, var(--red) 6%, transparent); }
+.kc-job-row { display: flex; align-items: center; gap: 12px; }
+.kc-job-t { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.kc-job-t b { font-size: .85rem; font-weight: 600; }
+.kc-job-t span { font-size: .77rem; line-height: 1.45; color: var(--text-muted); overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.kc-bad { flex: none; width: 22px; height: 22px; display: grid; place-items: center; border-radius: 50%; color: var(--red); background: color-mix(in srgb, var(--red) 14%, transparent); }
+.kc-log { margin-top: 8px; font-size: .76rem; color: var(--text-dim); }
+.kc-log summary, .kc-more > summary { width: max-content; cursor: pointer; }
+.kc-log pre { margin: 8px 0 0; padding: 10px 12px; max-height: 220px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; border-radius: 9px; font: .72rem/1.55 var(--mono); color: var(--text); background: var(--bg-input); user-select: text; -webkit-user-select: text; }
+.kc-live { margin: 10px 0 0 29px; }
+.kc-live p { min-height: 1.4em; font-size: .78rem; color: var(--text-muted); font-variant-numeric: tabular-nums; }
+
+/* the form */
+.kc-why, .kc-ready { display: flex; align-items: center; gap: 9px; font-size: .8rem; line-height: 1.45; color: var(--text-muted); }
+.kc-why b { color: var(--text); font-weight: 600; }
+.kc-why svg { color: var(--accent); } .kc-ready svg { color: var(--green); }
+.kc-why + .kc-checks { margin-top: -10px; }
+.kc-checks { display: flex; flex-direction: column; gap: 8px; }
+.kc-c { --c: var(--red); display: flex; gap: 11px; padding: 11px 14px; border-radius: 11px; background: color-mix(in srgb, var(--c) 7%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--c) 28%, transparent); }
+.kc-c.warn { --c: var(--yellow); }
+.kc-c > i { flex: none; width: 20px; height: 20px; display: grid; place-items: center; border-radius: 50%; color: var(--c); background: color-mix(in srgb, var(--c) 16%, transparent); }
+.kc-c > div { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; font-size: .78rem; line-height: 1.45; color: var(--text-muted); }
+.kc-c b { font-size: .82rem; font-weight: 600; color: var(--text); overflow-wrap: anywhere; }
+.kc-c .ans-cmd { margin: 6px 0 2px; align-items: center; }
+.kc-c .linkish { font-size: .78rem; }
+.kc-more > summary { font-size: .82rem; font-weight: 550; color: var(--accent); }
+.kc-more-in, .kc-fs { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+.kc-more-in { padding-top: 14px; }
+.kc-fs { margin: 0; padding: 0; border: 0; transition: opacity .2s; }
+.kc-fs:disabled { opacity: .45; }
+.kc-check { display: flex; align-items: flex-start; gap: 10px; cursor: pointer; }
+.kc-check input { flex: none; width: 15px; height: 15px; margin: 2px 0 0; accent-color: var(--brand); }
+html:not([data-theme="light"]) .kc-check input { color-scheme: dark; }
+.kc-check span { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.kc-check b { font-size: .82rem; font-weight: 550; color: var(--text); }
+.kc-check small, .kc-hint { font-size: .75rem; line-height: 1.45; color: var(--text-dim); overflow-wrap: anywhere; }
+.kc-hint { display: block; margin-top: 8px; }
+.kc-ports { display: flex; flex-direction: column; gap: 8px; }
+.kc-ports:not(:empty) { margin-bottom: 8px; }
+.kc-port { display: flex; align-items: center; gap: 10px; color: var(--text-dim); }
+.kc-port .gal-field { flex: 1; }
+.kc-own { display: flex; gap: 18px; }
+.kc-file { position: relative; overflow: hidden; border-radius: 4px; }
+.kc-file input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
+.kc-file:focus-within { outline: 2px solid var(--brand); outline-offset: 2px; }
+.kc-own .linkish, .kc-more .gal-sec .linkish { font-size: .78rem; }
+.kc-runs .gal-code + .gal-code { margin-top: 8px; }
+textarea.gal-code.kc-edit { font: .75rem/1.6 var(--mono); }
+.kc-edit { display: block; width: 100%; min-height: 220px; border: 0; resize: vertical; }
+
+@media (max-width: 1080px) { .kc-new:not(.btn-primary) span { display: none; } }
+@media (prefers-reduced-motion: reduce) { .kc-spin { animation-duration: 2.4s; } }
