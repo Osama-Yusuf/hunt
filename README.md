@@ -9,7 +9,7 @@ Find which project or coding agent started a dev server on your Mac, then jump t
   <img src="docs/hero.gif" alt="Hunt traces port 3000 to Claude Code in storefront on feat/checkout, then shows the runaway CPU, memory leak, waiting agent, disk map, and remote machines in the desktop app." />
 </picture>
 
-[Download for macOS](https://github.com/Osama-Yusuf/hunt/releases/latest) · [Watch in HD](docs/hero.mp4) · [View the still image](docs/hero-poster.png)
+[Install with Homebrew](#install) · [Download for macOS](https://github.com/Osama-Yusuf/hunt/releases/latest) · [Watch in HD](docs/hero.mp4) · [View the still image](docs/hero-poster.png)
 
 ## Port 3000 already in use?
 
@@ -17,15 +17,21 @@ Open **Ports** (⌘2), search for `3000` and group by agent session to see who s
 
 ## Install
 
+With [Homebrew](https://brew.sh):
+
+```sh
+brew install --cask osama-yusuf/tap/hunt
+```
+
+Or download the `.dmg` from the [latest release](https://github.com/Osama-Yusuf/hunt/releases/latest) and drag Hunt to Applications. Official releases are signed and notarized.
+
+Requires macOS 13 or later on Apple Silicon. Hunt checks GitHub for new releases and updates itself, whichever way you installed it.
+
 **Already installed?** Update from the app as usual. Your data, settings and schedules carry over. Re-grant Full Disk Access and Automation once when prompted. If a remote machine needs a step, Machines shows the one command to run.
-
-Download the `.dmg` from the [latest release](https://github.com/Osama-Yusuf/hunt/releases/latest) and drag Hunt to Applications. Official releases are signed and notarized.
-
-Requires macOS 13 or later on Apple Silicon. Hunt checks GitHub for new releases and updates itself.
 
 <p align="center"><img src="docs/onboarding.png" width="720" alt="First run: what Hunt already sees, then pick your tabs" /></p>
 
-On first run Hunt shows what it already found on your Mac and lets you pick which tabs to keep. You can change that later in Settings.
+On first run Hunt shows what it already found on your Mac and lets you pick which tabs to keep. You can change that later in Settings. `⌘1` to `⌘9` follow the tabs you keep, so hiding one moves the rest up.
 
 ## What's in each tab
 
@@ -41,7 +47,7 @@ On first run Hunt shows what it already found on your Mac and lets you pick whic
 - **Storage** `⌘8`: what fills your disk as a map you can drill into, caches you can clean, apps to uninstall and duplicate files. Clean tells you what each item really frees, not just its size. Full Disk Access is optional. [Map](docs/storage.png), [Clean](docs/storage-clean.png)
 - **Jobs** `⌘9`: launchd agents and cron entries with schedule, status and last exit. Create a job from a simple form. App and system jobs stay hidden unless you ask. [Screenshot](docs/jobs.png)
 
-Claude Code reports its own state, so Hunt shows whether a session is working, waiting on a prompt or done. Codex and OpenCode don't, so they show no state.
+Claude Code reports its own state, so Hunt shows whether a session is working, waiting on a prompt or done. Codex and OpenCode don't, so they show no state. Handing work to an agent from Hunt uses tmux. If you don't have it, Hunt offers the Homebrew command to install it.
 
 Also: a menu bar icon with a count, launch at login, history to restart stopped servers, and a QR code that opens a dev server on your phone over your local network.
 
@@ -55,7 +61,7 @@ Hold `⌘`, `⌥` or `⌃` and every button shows its key. Press `?` for the ful
 
 | Keys | Does |
 |---|---|
-| `⌘1` to `⌘9` | Switch tab |
+| `⌘1` to `⌘9` | Switch tab, in the order shown |
 | `⌥1` to `⌥9` | Switch inside a tab (grouping, kind, state, Kubernetes resource) |
 | `⌘F` | Search |
 | `⇧⌘G` | Next server grouping |

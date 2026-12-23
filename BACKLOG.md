@@ -15,7 +15,6 @@ Ordered by what should happen next. Score = impact (1-5) x urgency (1-5), with a
 
 | # | Item | Score | Why |
 |---|------|-------|-----|
-| 27 | Publish a Homebrew tap | 16 | Give Mac developers a repeatable install command |
 | 11 | Alerts and notifications (Mac, ntfy, Discord, Slack, webhook, Uptime Kuma push), offline machine alerts, pinned port up/down | 15 | Milestone 3 |
 | 28 | Create a 1280×640 social preview image | 12 | Show the port lookup when someone shares the repo |
 | 29 | Post a Show HN launch | 12 | Introduce the app with the port 3000 demo |
@@ -44,6 +43,7 @@ Ordered by what should happen next. Score = impact (1-5) x urgency (1-5), with a
 
 | Backlog # | Item | PRs |
 |---|------|-----|
+| 27 | Homebrew tap: `brew install --cask osama-yusuf/tap/hunt` | [homebrew-tap](https://github.com/Osama-Yusuf/homebrew-tap) |
 | 26 | Rename the app to Hunt and replace its icon | #155 |
 | 25 | Demo GIF and README pitch | #154 |
 | 4 | Unit tests in CI and a UI smoke test for each tab | #136, #139 |
