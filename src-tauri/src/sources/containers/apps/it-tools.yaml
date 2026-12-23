@@ -1,0 +1,7 @@
+# Installed by Hunt and yours to edit. Ports, passwords and folders are in .env next to this file.
+services:
+  it-tools:
+    image: corentinth/it-tools:2024.10.22-7ca5933
+    restart: unless-stopped
+    ports:
+      - "${BIND}:${PORT}:80"

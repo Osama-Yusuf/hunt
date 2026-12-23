@@ -1,0 +1,19 @@
+# Installed by Hunt and yours to edit. Ports, passwords and folders are in .env next to this file.
+services:
+  audiobookshelf:
+    image: ghcr.io/advplyr/audiobookshelf:3.0.1
+    restart: unless-stopped
+    ports:
+      - "${BIND}:${PORT}:80"
+    environment:
+      TZ: ${TZ}
+    volumes:
+      - config:/config
+      - metadata:/metadata
+      - type: bind
+        source: ${BOOKS}
+        target: /audiobooks
+        read_only: true
+volumes:
+  config:
+  metadata:

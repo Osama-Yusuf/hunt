@@ -1,0 +1,14 @@
+# Installed by Hunt and yours to edit. Ports, passwords and folders are in .env next to this file.
+services:
+  vaultwarden:
+    image: vaultwarden/server:1.38.0
+    restart: unless-stopped
+    ports:
+      - "${BIND}:${PORT}:80"
+    environment:
+      DOMAIN: http://${APP_HOST}:${PORT}
+      SIGNUPS_ALLOWED: "true" # set to false once your account exists
+    volumes:
+      - data:/data
+volumes:
+  data:
