@@ -405,6 +405,62 @@
     return '';
   }
 
+  // the schedule picker, shared with Recipes: p a schedule, seg [[kind, label]], kinds the ones showing
+  const scheduleHTML = (p, seg, kinds) => { const esc = escape; return `<div class="jc-seg" role="radiogroup" aria-label="Schedule"><span class="jc-seg-ind"></span>${seg.map(([k, l]) => `<button type="button" role="radio" data-k="${k}" aria-checked="${p.kind === k}"${k === 'keep' || kinds.includes(k) ? '' : ' hidden'}>${l}</button>`).join('')}</div>
+    <input type="hidden" name="kind" value="${p.kind}">
+    <div class="jc-when">
+      <label data-kind="minutes hours" class="jc-inline">Every<input name="n" type="number" min="1" max="1440" value="${esc(p.n)}"><span data-kind="minutes">minutes</span><span data-kind="hours">hours</span></label>
+      <label data-kind="hours" class="jc-inline">at minute<input name="minute" type="number" min="0" max="59" value="${esc(p.minute)}"></label>
+      <div data-kind="weekly" class="jc-days" role="group" aria-label="Days">${[1, 2, 3, 4, 5, 6, 0].map(d => `<label class="jc-chip"><input type="checkbox" name="days" value="${d}"${daysOf(p).includes(d) ? ' checked' : ''}><span>${DAYS[d].slice(0, 3)}</span></label>`).join('')}</div>
+      <label data-kind="monthly" class="jc-inline">on day<input name="day" type="number" min="1" max="31" value="${esc(p.day)}"></label>
+      <label data-kind="daily weekly monthly" class="jc-inline">at<input name="time" type="time" value="${esc(p.time)}"></label>
+      <label data-kind="cron" class="jc-inline jc-grow">Expression<input name="expr" class="code" value="${esc(p.expr || '')}" placeholder="m h dom mon dow"></label>
+    </div>
+    <div class="jc-sum"><b class="jc-sum-t"></b><div class="jc-next"></div></div>`; };
+  // its fields as values, and its picture of them: which fields show, the words, the next runs
+  const scheduleVals = f => { const fd = new FormData(f), v = Object.fromEntries(fd); v.days = fd.getAll('days').map(Number); return v; };
+  function paintSchedule(f, v, sch, shown, keeps = '') {
+    f.querySelectorAll('.jc-seg button').forEach(b => { if (b.dataset.k !== 'keep') b.hidden = !shown.includes(b.dataset.k); b.setAttribute('aria-checked', b.dataset.k === v.kind); });
+    f.querySelectorAll('[data-kind]').forEach(x => { x.hidden = !x.dataset.kind.split(' ').includes(v.kind); });
+    // a bad number left in a field that no longer shows would hold the form back
+    f.querySelectorAll('.jc-when [data-kind][hidden] input').forEach(i => { if (i.validity?.valid === false) i.value = i.defaultValue; });
+    f.querySelector('.jc-sum-t').textContent = v.kind === 'keep' ? keeps : summary(v);
+    f.querySelector('.jc-next').html = (v.kind === 'keep' ? [] : nextRuns(v, new Date(), 3, sch)).map((d, i) => `<span style="--i:${i}">${fmtRun(d)}</span>`).join('');
+    const b = f.querySelector('.jc-seg [aria-checked="true"]:not([hidden])'), ind = f.querySelector('.jc-seg-ind');
+    ind.style.opacity = b ? 1 : 0;
+    if (b) { ind.style.width = b.offsetWidth + 'px'; ind.style.transform = `translateX(${b.offsetLeft}px)`; }
+  }
+  // ← → along the kinds; answers the one to go to
+  function scheduleKey(e, f) {
+    if (!['ArrowLeft', 'ArrowRight'].includes(e.key)) return null;
+    e.preventDefault();
+    const bs = [...f.querySelectorAll('.jc-seg button:not([hidden])')], i = bs.findIndex(b => b.dataset.k === f.kind.value);
+    const b = bs[(i + (e.key === 'ArrowRight' ? 1 : bs.length - 1)) % bs.length];
+    b.focus();
+    return b.dataset.k;
+  }
+
+  // path fields: completion as you type ~/ or / (a command completes its last word) and the Browse… buttons
+  function wirePaths(f, list) {
+    const complete = debounce(async input => {
+      const v = input.value, w = input.name === 'command' ? v.match(/(\S*)$/)[1] : v;
+      if (!/^(~\/|\/)/.test(w)) { list.html = ''; return; }
+      const r = await sourceAction('jobs', 'complete', { prefix: w }, () => {});
+      if (input.value !== v) return;
+      list.html = (r?.items || []).map(x => `<option value="${escape(v.slice(0, v.length - w.length) + x)}">`).join('');
+    }, 120);
+    f.addEventListener('input', e => { if (e.target.getAttribute('list') === list.id) complete(e.target); });
+    f.addEventListener('click', async e => {
+      const b = e.target.closest('[data-pick]');
+      if (!b) return;
+      const r = await sourceAction('jobs', 'pick', { folder: b.dataset.folder === 'true' });
+      const input = r?.path && f.elements[b.dataset.pick];
+      if (!input) return;
+      input.value = b.dataset.pick === 'command' ? qpath(r.path) : r.path.replace(/\/$/, '');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+  }
+
   // j: the job to edit (null: a new one); o: { schedulers, probe, taken, tpl, values }
   function formHTML(j, schedulers, o = {}) {
     const esc = escape, edit = !!j;
@@ -426,17 +482,7 @@
         <datalist id="jcPaths"></datalist>
       </section>
       <section class="jc-step jc-sec" data-s="when"><span class="jc-h">Schedule</span>
-          <div class="jc-seg" role="radiogroup" aria-label="Schedule"><span class="jc-seg-ind"></span>${seg.map(([k, l]) => `<button type="button" role="radio" data-k="${k}" aria-checked="${p.kind === k}"${k === 'keep' || kinds.includes(k) ? '' : ' hidden'}>${l}</button>`).join('')}</div>
-          <input type="hidden" name="kind" value="${p.kind}">
-          <div class="jc-when">
-            <label data-kind="minutes hours" class="jc-inline">Every<input name="n" type="number" min="1" max="1440" value="${p.n}"><span data-kind="minutes">minutes</span><span data-kind="hours">hours</span></label>
-            <label data-kind="hours" class="jc-inline">at minute<input name="minute" type="number" min="0" max="59" value="${p.minute}"></label>
-            <div data-kind="weekly" class="jc-days" role="group" aria-label="Days">${[1, 2, 3, 4, 5, 6, 0].map(d => `<label class="jc-chip"><input type="checkbox" name="days" value="${d}"${daysOf(p).includes(d) ? ' checked' : ''}><span>${DAYS[d].slice(0, 3)}</span></label>`).join('')}</div>
-            <label data-kind="monthly" class="jc-inline">on day<input name="day" type="number" min="1" max="31" value="${p.day}"></label>
-            <label data-kind="daily weekly monthly" class="jc-inline">at<input name="time" type="time" value="${p.time}"></label>
-            <label data-kind="cron" class="jc-inline jc-grow">Expression<input name="expr" class="code" value="${esc(p.expr || '')}" placeholder="m h dom mon dow"></label>
-          </div>
-          <div class="jc-sum"><b class="jc-sum-t"></b><div class="jc-next"></div></div>
+          ${scheduleHTML(p, seg, kinds)}
       </section>
       <section class="jc-step" data-s="review" tabindex="-1" aria-label="Review">
         <div class="jc-card-sum"><div class="jc-cs-row"><span class="jc-cs-k">Name</span><span class="jc-cs-name"><b class="jc-cs-nice"></b><small class="code jc-cs-label"></small></span></div><div class="jc-cs-row"><span class="jc-cs-k">Runs</span><b class="code jc-cs-what"></b></div><div class="jc-cs-row"><span class="jc-cs-k">When</span><b class="jc-cs-when"></b></div></div>
@@ -506,31 +552,18 @@
 
     // ── schedule ──
     const vals = () => {
-      const fd = new FormData(f), v = Object.fromEntries(fd);
-      v.days = fd.getAll('days').map(Number);
-      v.cleaners = fd.getAll('cleaners');
+      const v = scheduleVals(f);
+      v.cleaners = new FormData(f).getAll('cleaners');
       return v;
-    };
-    const ind = f.querySelector('.jc-seg-ind');
-    const moveInd = () => {
-      const b = f.querySelector('.jc-seg [aria-checked="true"]:not([hidden])');
-      ind.style.opacity = b ? 1 : 0;
-      if (b) { ind.style.width = b.offsetWidth + 'px'; ind.style.transform = `translateX(${b.offsetLeft}px)`; }
     };
     const setKind = k => {
       f.kind.value = k;
-      f.querySelectorAll('.jc-seg button').forEach(b => b.setAttribute('aria-checked', b.dataset.k === k));
       if (k === 'hours' && +f.n.value > 23) f.n.value = 1;
       sync();
     };
     let schedTouched = false, dirty = false, busy = false, trying = false;
     f.querySelector('.jc-seg').onclick = e => { const b = e.target.closest('button'); if (b) { schedTouched = dirty = true; morph(() => setKind(b.dataset.k)); } };
-    f.querySelector('.jc-seg').onkeydown = e => {
-      if (!['ArrowLeft', 'ArrowRight'].includes(e.key)) return;
-      const bs = [...f.querySelectorAll('.jc-seg button:not([hidden])')], i = bs.findIndex(b => b.dataset.k === f.kind.value);
-      const b = bs[(i + (e.key === 'ArrowRight' ? 1 : bs.length - 1)) % bs.length];
-      schedTouched = dirty = true; setKind(b.dataset.k); b.focus(); e.preventDefault();
-    };
+    f.querySelector('.jc-seg').onkeydown = e => { const k = scheduleKey(e, f); if (k) { schedTouched = dirty = true; setKind(k); } };
 
     // ── env rows ──
     const envBox = f.querySelector('.jc-env');
@@ -626,7 +659,7 @@
         f.querySelector('[data-back]').hidden = steps.indexOf(k) === 0;
         err.textContent = '';
         sync();
-        if (k === 'when') requestAnimationFrame(moveInd);
+        if (k === 'when') requestAnimationFrame(sync);
       });
       focusStep(k);
     }
@@ -652,25 +685,7 @@
       check.title = r.found ? `Runs ${r.path}` : `${r.name || 'The program'} isn't on this Mac's PATH`;
     }, 250);
 
-    // ── path completion: the word being typed, when it starts with ~/ or / ──
-    const list = f.querySelector('#jcPaths');
-    const complete = debounce(async input => {
-      const v = input.value, m = v.match(/(\S*)$/), w = m[1];
-      if (!/^(~\/|\/)/.test(w)) { list.html = ''; return; }
-      const r = await sourceAction('jobs', 'complete', { prefix: w }, () => {});
-      if (input.value !== v) return;
-      list.html = (r?.items || []).map(x => `<option value="${escape(v.slice(0, v.length - w.length) + x)}">`).join('');
-    }, 120);
-    f.addEventListener('input', e => { if (e.target.getAttribute('list') === 'jcPaths') complete(e.target); });
-    f.addEventListener('click', async e => {
-      const b = e.target.closest('[data-pick]');
-      if (!b) return;
-      const r = await sourceAction('jobs', 'pick', { folder: b.dataset.folder === 'true' });
-      if (!r?.path) return;
-      const input = f.elements[b.dataset.pick];
-      input.value = b.dataset.pick === 'command' ? qpath(r.path) : r.path.replace(/\/$/, '');
-      input.dispatchEvent(new Event('input', { bubbles: true }));
-    });
+    wirePaths(f, f.querySelector('#jcPaths'));
 
     // ── label ──
     const labelErr = f.querySelector('.jc-field-err');
@@ -719,21 +734,16 @@
       const sch = scheduler(), kind = f.kind.value;
       f.querySelectorAll('[data-for]').forEach(x => { x.hidden = sch !== x.dataset.for; });
       const shown = presetsFor(sch);
-      f.querySelectorAll('.jc-seg button').forEach(b => { if (b.dataset.k !== 'keep') b.hidden = !shown.includes(b.dataset.k); });
       if (kind !== 'keep' && !shown.includes(kind)) return setKind('daily');
-      f.querySelectorAll('[data-kind]').forEach(x => { x.hidden = !x.dataset.kind.split(' ').includes(kind); });
       f.label.required = !j && sch === 'launchd';
       const v = vals(), tv = tplVals(v);
-      f.querySelector('.jc-sum-t').textContent = kind === 'keep' ? `Keeps: ${schedule(j.schedule, j.scope)}` : summary(v);
-      const runs = kind === 'keep' ? [] : nextRuns(v, new Date(), 3, sch);
-      f.querySelector('.jc-next').html = runs.map((d, i) => `<span style="--i:${i}">${fmtRun(d)}</span>`).join('');
+      paintSchedule(f, v, sch, shown, j ? `Keeps: ${schedule(j.schedule, j.scope)}` : '');
       f.runAtLoad.disabled = kind === 'keep' || kind === 'login' || kind === 'keepalive';
       if (!j && !logTouched) f.log.value = logDefault();
       f.log.disabled = !f.logOn.checked;
       const le = !j && sch === 'launchd' ? labelError(f.label.value.trim(), taken) : '';
       labelErr.textContent = st.labelTouched || f.label.value ? le : '';
       f.label.toggleAttribute('aria-invalid', !!le);
-      moveInd();
       paintPreview();
       // the step's gate and the review card
       const s = state(v), k = f.dataset.step, why0 = k === 'review' ? '' : stepError(k, s);
@@ -870,7 +880,7 @@
 
     document.body.appendChild(el);
     sync();
-    requestAnimationFrame(moveInd);
+    requestAnimationFrame(sync);
     if (j) { which(); f.querySelector('[data-create]').focus(); }
     else if (o.tpl) pickTpl(o.tpl, o.cleaner ? { cleaner: o.cleaner } : {});
     else focusStep('pick');
@@ -1027,7 +1037,7 @@
       <div class="stat"><span class="stat-value">${all.length}</span><span class="stat-label">jobs</span></div>
       ${running ? `<div class="stat"><span class="status-dot running"></span><span class="stat-value">${running}</span><span class="stat-label">running</span></div>` : ''}
       ${broken ? `<div class="stat stat-bad"><span class="status-dot bad"></span><span class="stat-value">${broken}</span><span class="stat-label">failed</span></div>` : ''}` : '';
-    document.getElementById('viewTools').html = all ? '<button class="btn-primary madd-icon" title="New job" aria-label="New job" onclick="HuntViews.jobs.create()">' + svg('<path d="M12 5v14M5 12h14"/>', 14) + '</button>' : '';
+    document.getElementById('viewTools').html = all ? '<button class="btn-cancel jobs-recipes" onclick="HuntRecipes.open()">' + svg('<path d="M12 3l2.3 5.7L20 11l-5.7 2.3L12 19l-2.3-5.7L4 11l5.7-2.3z"/>', 14) + 'Recipes</button><button class="btn-primary madd-icon" title="New job" aria-label="New job" onclick="HuntViews.jobs.create()">' + svg('<path d="M12 5v14M5 12h14"/>', 14) + '</button>' : '';
     setViewResult(list.length, (all || []).length);
     const seg = `<div class="subbar"><div class="subtabs" role="tablist">${filtersFor(showSystem).map(([k, l]) => `<button role="tab" class="txt" aria-selected="${filter === k}" onclick="HuntViews.jobs.setFilter('${k}')">${l}${k === 'all' ? '' : `<span class="seg-n">${(all || []).filter(j => group(j) === k).length}</span>`}</button>`).join('')}</div>
       ${hidden.control('jobs', '', (inScope || []).map(hideKey))}<label class="jobs-sys"><input type="checkbox" onchange="HuntViews.jobs.setSystem(this.checked)"${showSystem ? ' checked' : ''}> Show app &amp; system jobs</label></div>`;
@@ -1040,7 +1050,8 @@
       </table></div>`
       : !all ? skeleton() : q ? emptyMatch('jobs')
       : !all.length && inScope.length ? hidden.empty('jobs', inScope.length)
-      : emptyHero({ title: 'No scheduled jobs here', text: 'launchd agents and daemons and your crontab show up here, with when they run and their logs.' }));
+      : emptyHero({ title: 'No scheduled jobs here', text: 'launchd agents and daemons and your crontab show up here, with when they run and their logs.', act: ['Browse recipes', 'HuntRecipes.open()'] }));
+    window.HuntRecipes?.refresh();
   }
 
   async function toggle(id) {
@@ -1110,7 +1121,12 @@
     return acts;
   }
 
-  const api = { render, pick, rowHTML, menuHTML, actionsOf, scoped, filtersFor, reveal, setSystem(on) { showSystem = !!on; try { localStorage.setItem('hunt:jobs-system', on ? '1' : '0'); } catch {} render(); }, bulk, toggle, schedule, toSchedule, fromSchedule, nextRuns, summary, slug, labelError, uniqueLabel, plistXML, plistOf, cronLine, cleanersFor, cleanerForStorage, autoCleaner, scheduleToSend, TEMPLATES, stepError, firstBad, cleanerSizes, tplPlan, STEPS, commandOf, presetsFor, schedWhy, formHTML, act, viewLog: id => sourceAction('jobs', 'log', { id }), create: o => form(null, o || {}), edit: id => { const j = data().find(x => x.id === id); if (j) form(j); }, leave() { details.clear(); open = null; }, setFilter(f) { filter = f; try { localStorage.setItem('hunt:jobs-filter', f); } catch {} render(); } };
+  const api = { render, pick, rowHTML, menuHTML, actionsOf, scoped, filtersFor, reveal, setSystem(on) { showSystem = !!on; try { localStorage.setItem('hunt:jobs-system', on ? '1' : '0'); } catch {} render(); }, bulk, toggle, schedule, toSchedule, fromSchedule, nextRuns, summary, slug, labelError, uniqueLabel, plistXML, plistOf, cronLine, cleanersFor, cleanerForStorage, autoCleaner, scheduleToSend, TEMPLATES, stepError, firstBad, cleanerSizes, tplPlan, STEPS, commandOf, presetsFor, schedWhy, formHTML, PRESETS, SCHED_HINT, scheduleHTML, scheduleVals, paintSchedule, scheduleKey, wirePaths, debounce, probe, data, editable, status, show(j) { // whatever was hiding it
+    flash = made(j); filter = 'all'; hidden.set('jobs', hideKey(j), null); document.getElementById('clearBtn')?.click(); render();
+  }, confirmAct, doAct, fmtRun, defaults, act, viewLog: id => sourceAction('jobs', 'log', { id }), create: o => form(null, o || {}), edit: id => {
+    const j = data().find(x => x.id === id);
+    if (j) j.recipe && !j.recipe.edited && window.HuntRecipes?.has(j.recipe.id) ? HuntRecipes.open({ job: j }) : form(j);
+  }, leave() { details.clear(); open = null; }, setFilter(f) { filter = f; try { localStorage.setItem('hunt:jobs-filter', f); } catch {} render(); } };
   if (typeof HuntViews !== 'undefined') HuntViews.jobs = api;
   if (typeof module !== 'undefined') module.exports = api;
 })();

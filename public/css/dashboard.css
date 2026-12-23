@@ -486,9 +486,9 @@
       border-radius: 10px; font-size: 0.85rem; z-index: 200;
       animation: fadeInUp 0.3s ease;
     }
-    .toast-success { background: color-mix(in srgb, var(--green) 16%, var(--bg-card)); border: 1px solid color-mix(in srgb, var(--green) 45%, transparent); color: var(--text); }
+    .toast-success { background: color-mix(in srgb, var(--green) 18%, var(--bg-card)); border: 1px solid color-mix(in srgb, var(--green) 40%, transparent); color: var(--text); }
     .toast-info { background: color-mix(in srgb, var(--accent) 14%, var(--bg-card)); border: 1px solid color-mix(in srgb, var(--accent) 40%, transparent); color: var(--text); }
-    .toast-warn { background: color-mix(in srgb, var(--yellow) 16%, var(--bg-card)); border: 1px solid color-mix(in srgb, var(--yellow) 45%, transparent); color: var(--text); }
+    .toast-warn { background: color-mix(in srgb, var(--yellow) 18%, var(--bg-card)); border: 1px solid color-mix(in srgb, var(--yellow) 40%, transparent); color: var(--text); }
 
     /* sits above the one-line toasts at bottom: 24px instead of covering them */
     .rex-hint { bottom: 76px; max-width: 380px; line-height: 1.4; color: var(--text); z-index: 210;
@@ -1961,6 +1961,19 @@
     .mshield-big b { position: absolute; bottom: -16px; font-size: .68rem; color: var(--text-dim); }
     .mfacts { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; margin: 0; font-size: .76rem; }
     .mfacts dt { color: var(--text-dim); } .mfacts dd { margin: 0; color: var(--text); word-break: break-word; }
+    .magent { --sev: var(--brand); display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; min-width: 0; }
+    .mfacts dt:has(+ dd > .magent) { align-self: center; }
+    .magent > b { font-weight: 600; font-variant-numeric: tabular-nums; }
+    .magent-state { display: inline-flex; flex-wrap: wrap; gap: 2px 8px; color: var(--text-muted); }
+    .magent-state > span { display: inline-flex; align-items: center; gap: 5px; }
+    .magent-state svg { width: 13px; height: 13px; flex: none; }
+    .magent-ok svg { color: var(--green); } .magent-failed svg { color: var(--yellow); }
+    .magent-busy svg { animation: spin 1.2s linear infinite; }
+    .magent .hbtn:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+    .magent-bar { display: flex; align-items: center; gap: 12px; min-height: 44px; margin-bottom: 14px; padding: 7px 8px 7px 14px; font-size: .8rem; color: var(--text);
+      background: var(--bg-card); border: 1px solid var(--border-row); border-radius: 12px; }
+    .magent-bar > span { color: var(--text-dim); }
+    .magent-bar .magent { flex: 1; } .magent-bar .hbtn { margin-left: auto; }
     .mrepair { flex: 1; font-family: var(--mono); font-size: .74rem; }
     @media (max-width: 700px) { .mscopes.two { grid-template-columns: 1fr; } }
     .mtid { display: inline-flex; align-items: center; gap: 3px; font-style: normal; font-size: .66rem; color: var(--accent); font-weight: 600; }
