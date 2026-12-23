@@ -929,12 +929,12 @@
     let state = '', button = '';
     if (busy) state = `<span class="magent-busy">${ICON.redo}${busy}</span>`;
     else if (due) {
-      state = phase === 'failed' ? `<span class="magent-failed">${ICON.warn}The update didn't finish</span>`
-        : `<span>${order === -1 ? `v${esc(latest.replace(/^v/, ''))} is available` : 'Installed under Hunt\'s old name, needs a one-time update'}</span>`;
+      const what = phase === 'failed' ? 'The update didn\'t finish' : order === -1 ? `v${esc(latest.replace(/^v/, ''))} is available` : 'Installed under Hunt\'s old name, needs a one-time update';
+      state = `<span${phase === 'failed' ? ` class="magent-failed">${ICON.warn}` : '>'}${what}${online ? '' : '. Bring the machine online to update it.'}</span>`;
       if (online) {
         const why = canSignUpdate(m) ? 'Asks for Touch ID' : 'Runs over SSH in Hunt\'s terminal, where sudo may ask for a password';
         button = `<button class="hbtn primary" title="${why}" onclick="HuntViews.machines.updateAgent('${m.id}')">${ICON.update}Update agent</button>`;
-      } else state += '<span>Bring the machine online to update it</span>';
+      }
     } else if (order === 0) state = `<span class="magent-ok">${ICON.check}Up to date</span>`;
     return `<div class="magent"><b>v${esc(s.version)}</b><span class="magent-state" role="status">${state}</span>${button}</div>`;
   }
