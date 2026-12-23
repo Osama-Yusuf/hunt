@@ -1,5 +1,5 @@
 // Made-up items for the shared gallery: every state it can show. Used by tests/gallery.test.js, and by hand:
-// paste this file in the page's console, then HuntGallery.open(GalleryDemo)
+// paste this file in the page's console, then GalleryDemo.open()
 (function (g) {
   const wait = (ms, signal) => new Promise((ok, no) => {
     const t = setTimeout(ok, ms);
@@ -27,7 +27,9 @@
     { id: 'broken', name: 'Cannot load', blurb: 'Its page fails to open.', category: 'watch', icon: I.globe },
     { id: 'docs', name: 'Back up a folder', blurb: 'A copy somewhere safe, every night.', category: 'safe', icon: I.copy, tint: '#f59e0b' },
   ];
+  let shop;
   g.GalleryDemo = {
+    open(o) { shop = g.HuntGallery.open({ ...g.GalleryDemo, ...o }); },
     title: 'Demo', items, categories, featured: ['folder', 'site', 'docs'],
     async onPick(item) {
       if (item.id === 'broken') { await wait(400); throw new Error('Could not read the recipe'); }
@@ -42,7 +44,7 @@
           progress('Loading it', 1); await wait(300 * slow, signal);
           if (item.id === 'bad') throw new Error('launchctl bootstrap failed: 5: Input/output error\nThe plist was removed again. Nothing was left behind.');
           items.find(i => i.id === item.id).installed = true;
-          g.HuntGallery?.update({ items });
+          shop?.update({ items });
           return { title: 'It’s on the schedule', text: 'Next run: Sunday at 10:00.', actions: [{ label: 'Show in Jobs', run: () => g.HuntGallery.close() }] };
         } },
         actions: [{ label: 'Try it', run: async (f, ui) => { await wait(300); ui.note('Would move 214 items'); } }].concat(item.installed ? [{ label: 'Remove', danger: true, run: () => { throw new Error('Not in the demo'); } }] : []),

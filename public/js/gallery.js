@@ -19,7 +19,8 @@
 //       actions   [{ label, run(form, ui), danger }], quiet buttons: a dry run, Remove
 //       mount(form, ui)  wire the form up; may return a cleanup. ui.ready(why) holds the primary button with a
 //                 reason ('' lets go), ui.label(text) renames it, ui.note(text) changes the note
-//   HuntGallery.update({ items })  after something was installed or removed. HuntGallery.close()
+//   open returns { update({ items }), close() } for this gallery only: update after something was installed or
+//   removed; both do nothing once it is gone. HuntGallery.close() closes whichever is open.
 //   The terminal and log sheets open under the gallery: close it first.
 // Form styles to reuse: .gal-field, .gal-fields, .gal-sec, .gal-code, .gal-warn (css/gallery.css).
 (function (g) {
@@ -142,6 +143,8 @@
 
   // ── The open gallery (one at a time) ──
   let cur = null;
+  // items whose run hasn't settled, "title/id": still going behind a closed gallery, or undoing after Cancel
+  const working = new Set();
   const reduced = () => g.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
   const shown = el => el && el.offsetParent !== null;
 
@@ -167,6 +170,7 @@
     $1('.gal-search input').focus({ preventScroll: true });
     const first = o.pick != null && s.items.find(i => i.id === o.pick);
     if (first) show(s, first);
+    return { update: x => { if (cur === s) update(s, x); }, close: () => { if (cur === s) close(); } };
   }
 
   function close(now) {
@@ -182,11 +186,10 @@
     else { s.ov.classList.add('leave'); s.ov.inert = true; setTimeout(() => s.ov.remove(), 170); }
     if (s.back?.isConnected) s.back.focus({ preventScroll: true });
   }
-  function update(o = {}) {
-    if (!cur) return;
-    Object.assign(cur, o);
-    if (cur.view === INSTALLED && !cur.items.some(i => i.installed)) cur.view = DISCOVER;
-    paint(cur);
+  function update(s, o) {
+    Object.assign(s, o);
+    if (s.view === INSTALLED && !s.items.some(i => i.installed)) s.view = DISCOVER;
+    paint(s);
   }
   function paint(s) {
     s.$('.gal-browse').html = browseHTML(s);
@@ -195,16 +198,23 @@
   // another sheet (a confirm, a form) is over this one: keys are its
   const above = s => [...document.querySelectorAll('.modal-overlay')].some(m => m !== s.ov && shown(m.firstElementChild));
 
-  // ✕, Escape on the front page and a tab switch all ask before dropping work that is still going
-  async function leave(s) {
+  // true when nothing is going, or you chose to stop it
+  async function maySwitch(s) {
     const j = s.job;
-    if (j && !j.signal.aborted && j.cancel) {
-      if (!await confirmDialog(`Stop setting up ${j.name}?`, 'It is still working.', 'Stop', null, true)) { if (cur === s) s.$('.gal').focus(); return; }
-      if (cur !== s) return;
-      if (s.job === j) j.stop();
-    }
-    close();
+    if (!j || j.signal.aborted) return true;
+    if (s.asking) return false;
+    s.asking = true;
+    const yes = await confirmDialog(`Stop setting up ${j.name}?`, 'It is still working.', 'Stop', null, true);
+    s.asking = false;
+    if (cur !== s) return false;
+    // it finished while you decided: show how it ended instead
+    if (yes && s.job === j) { j.stop(); return true; }
+    (s.$('[data-primary]') || s.$('.gal')).focus({ preventScroll: true });
+    return false;
   }
+  // ✕, Escape on the front page and a tab switch ask before dropping work that is still going;
+  // work that can't be stopped finishes behind the closed gallery and says so
+  async function leave(s) { if (s.job && !s.job.cancel || await maySwitch(s)) close(); }
 
   function click(s, e) {
     const t = sel => e.target.closest(sel);
@@ -262,6 +272,7 @@
   // ⌘F, from here or the menu bar. False when no gallery is open
   function find() {
     if (!cur) return false;
+    if (above(cur)) return true;
     const s = cur, input = s.$('.gal-search input');
     if (s.item) back(s).then(ok => { if (ok) input.focus(); }); else { input.focus(); input.select(); }
     return true;
@@ -280,7 +291,7 @@
 
   async function show(s, item, row) {
     const n = ++s.n, d = s.$('.gal-detail'), from = row?.querySelector('.gal-tile')?.getBoundingClientRect();
-    s.item = item; s.row = row?.dataset.item;
+    s.item = item; s.row = row;
     s.$('.gal-main').style.setProperty('--t', tintOf(item));
     d.innerHTML = detailHTML(item);
     d.scrollTop = 0;
@@ -311,7 +322,11 @@
       label(t) { if (btn) btn.textContent = t; },
       note(t) { base = t || ''; if (!btn?.disabled) note.textContent = base; },
     };
-    const go = () => { if (btn && !btn.disabled && !s.job && f.reportValidity()) run(s, d, f, p); };
+    const go = () => {
+      if (!btn || btn.disabled || s.job) return;
+      if (working.has(`${s.title}/${s.item.id}`)) return showToast(`${s.item.name} is still finishing. Try again in a moment`, 'info');
+      if (f.reportValidity()) run(s, d, f, p);
+    };
     f.onsubmit = e => { e.preventDefault(); go(); };
     if (btn) btn.onclick = go;
     foot.querySelectorAll('[data-act]').forEach(b => { b.onclick = async () => {
@@ -329,7 +344,8 @@
     const item = s.item, ac = new AbortController(), box = d.querySelector('.gal-d'), foot = d.querySelector('.gal-foot');
     const out = d.querySelector('.gal-steps'), ring = d.querySelector('.gal-ring .on'), t0 = Date.now();
     const j = s.job = { name: item.name, signal: ac.signal, cancel: p.cancel !== false, stop: () => { if (j.cancel) ac.abort(new DOMException('Cancelled', 'AbortError')); } };
-    const live = () => cur === s && s.job === j;
+    const n = s.n, live = () => cur === s && s.n === n, id = `${s.title}/${item.id}`;
+    working.add(id);
     const saved = [...foot.childNodes];
     // the form stays in the page: a failure or Cancel goes back to what you typed
     const phase = k => { box.dataset.phase = k; f.hidden = k !== 'form'; d.querySelector('.gal-run').hidden = k !== 'run'; d.querySelector('.gal-end').hidden = k !== 'end' && k !== 'bad'; };
@@ -355,6 +371,7 @@
     try { res = await p.run(f, progress, ac.signal); } catch (e) { err = e || new Error('Something went wrong'); }
     clearInterval(clock);
     const here = live();
+    working.delete(id);
     if (s.job === j) s.job = null;
     const cancelled = err && ac.signal.aborted && (err === ac.signal.reason || err.name === 'AbortError');
     // the gallery was closed meanwhile: say how it ended
@@ -370,7 +387,7 @@
     foot.innerHTML = `<div class="gal-acts">${acts.map((a, i) => `<button type="button" class="gal-act" data-act="${i}">${esc(a.label)}</button>`).join('')}</div><button type="button" class="btn-primary" data-primary>Done</button>`;
     foot.querySelectorAll('[data-act]').forEach(b => { b.onclick = async () => { try { await acts[+b.dataset.act].run(); } catch (e) { showToast(message(e), 'warn'); } }; });
     foot.querySelector('[data-primary]').onclick = () => back(s);
-    foot.querySelector('[data-primary]').focus({ preventScroll: true });
+    if (!above(s)) foot.querySelector('[data-primary]').focus({ preventScroll: true });
   }
   function fail(s, d, e, retry, other, otherRun, phase) {
     const box = d.querySelector('.gal-d'), end = d.querySelector('.gal-end'), foot = d.querySelector('.gal-foot');
@@ -381,19 +398,14 @@
     foot.innerHTML = `<div class="gal-acts"></div><button type="button" class="btn-cancel" data-other>${esc(other)}</button><button type="button" class="btn-primary" data-primary>Retry</button>`;
     foot.querySelector('[data-other]').onclick = otherRun;
     foot.querySelector('[data-primary]').onclick = retry;
-    foot.querySelector('[data-primary]').focus({ preventScroll: true });
+    if (!above(s)) foot.querySelector('[data-primary]').focus({ preventScroll: true });
   }
 
   // true once the list is showing; false when work is still going and you chose to stay
   async function back(s) {
-    const j = s.job;
-    if (j) {
-      if (!j.cancel) { showToast(`Still setting up ${j.name}`, 'info'); return false; }
-      if (!j.signal.aborted && !await confirmDialog(`Stop setting up ${j.name}?`, 'It is still working.', 'Stop', null, true)) { if (cur === s) s.$('.gal-detail').focus(); return false; }
-      if (cur !== s) return false;
-      j.stop();
-      if (s.job === j) s.job = null;
-    }
+    if (s.job && !s.job.cancel) { showToast(`Still setting up ${s.job.name}`, 'info'); return false; }
+    if (!await maySwitch(s)) return false;
+    s.job = null; // a cancelled run finishes undoing on its own; `working` holds the item until then
     const d = s.$('.gal-detail'), from = d.querySelector('.gal-tile')?.getBoundingClientRect();
     s.n++;
     drop(s);
@@ -403,13 +415,13 @@
     s.$('.gal-browse').inert = false;
     s.$('.gal').classList.remove('in-detail');
     s.$('[data-back]').hidden = true;
-    const row = [...s.ov.querySelectorAll('.gal-browse [data-item]')].find(r => r.dataset.item === s.row);
+    const row = s.row?.isConnected ? s.row : null;
     (row || s.$('.gal-search input')).focus({ preventScroll: true });
     fly(from, row?.querySelector('.gal-tile'));
     return true;
   }
 
-  const api = { open, close, update, find };
+  const api = { open, close: () => close(), find, back: () => { if (cur?.item && !above(cur)) back(cur); } };
   if (typeof module !== 'undefined') module.exports = { search, sections, addStep, towards, tintOf, browseHTML, navHTML };
   else g.HuntGallery = api;
 })(typeof window !== 'undefined' ? window : globalThis);
