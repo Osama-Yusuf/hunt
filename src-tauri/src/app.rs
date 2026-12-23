@@ -135,7 +135,7 @@ fn app_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     // ⌘1–9 follow the tabs shown, in nav order
     let hidden = crate::state::ctx().settings.get()["hiddenTabs"].clone();
     let shown: Vec<_> = TABS.iter().filter(|(id, _)| *id == "home" || !hidden.as_array().is_some_and(|a| a.iter().any(|t| t == id))).collect();
-    let view = Submenu::with_items(app, "View", true, &[&item("find", "Find", Some("Cmd+F"))?, &sep()?])?;
+    let view = Submenu::with_items(app, "View", true, &[&item("find", "Find", Some("Cmd+F"))?, &item("ask", "Ask Hunt", Some("Cmd+K"))?, &sep()?])?;
     for (i, (id, label)) in shown.iter().enumerate() { view.append(&item(&format!("tab-{id}"), label, Some(&format!("Cmd+{}", i + 1)))?)?; }
     view.append_items(&[&sep()?,
         &item("group-menu", "Next Grouping", Some("Shift+Cmd+G"))?, &sep()?,

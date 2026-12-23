@@ -52,6 +52,7 @@
   let reach = {};      // id -> { reason } from a TCP check of the SSH port, once per page open and target change
   let muxes = {};      // id -> { loading, sessions, error } over SSH
   let adding = null;     // add sheet state: { step, id, command }
+  let updating = null;   // machine whose update sheet is open
 
   const pct = (a, b) => b ? Math.min(100, a / b * 100) : 0;
   const bytes = n => { const u = ['B', 'KB', 'MB', 'GB', 'TB']; let i = 0; while (n >= 1024 && i < 4) { n /= 1024; i++; } return `${n < 10 && i ? n.toFixed(1) : Math.round(n)} ${u[i]}`; };
@@ -118,10 +119,9 @@
 
   function render() {
     if (Hunt.tab !== 'machines') return;
-    clearTimeout(updateTimer);
+    settleUpdates();
     const d = data();
     const list = d.machines;
-    for (const id of updateRequests.keys()) if (!byId(id)) updateRequests.delete(id);
     for (const id in reach) if (!byId(id)) delete reach[id];
     const on = list.filter(m => m.status === 'online').length;
     const m = openId && byId(openId);
@@ -195,12 +195,12 @@
     return el;
   }
   function close() {
-    adding = null; look = null; found = null;
+    adding = null; look = null; found = null; updating = null;
     document.querySelectorAll('.msheet-overlay').forEach(e => e.remove());
   }
   document.addEventListener('keydown', e => {
     if (e.key !== 'Escape' || Hunt.tab !== 'machines' || document.querySelector('.ph-sheet, .modal-overlay[style*="flex"]:not(.msheet-overlay)')) return;
-    if (adding || look) close();
+    if (adding || look || updating) close();
     else if (HuntViews.machines.panel?.isOpen) return;
     else if (openId && !e.target.matches('input')) HuntViews.machines.back();
   });
@@ -533,7 +533,7 @@
     return `<section class="hhero sev-${sev}">
         <div class="horb">${sev === 'clear' ? ICON.check.replace('width="13" height="13"', 'width="30" height="30"') : `<span>${crit || items.length || '!'}</span>`}</div>
         <div class="hhead"><h2>${headline}</h2><p>${sub}</p></div>${vitals}</section><div id="machinePanelSlot" data-live-slot></div>
-      ${s?.version ? `<dl class="mfacts">${agentRow(m)}</dl>` : ''}
+      ${s?.version ? `<div class="magent-bar"><span>Agent</span>${agentLine(m)}</div>` : ''}
       ${SECTIONS.map(([sv, title, hint]) => {
         const list = shown.filter(it => SEV[it.severity] === sv);
         return list.length ? `<section class="hsec sev-${sv}"><header><h3>${title}</h3><span>${hint}</span></header><div class="${sv === 'done' ? 'hrows' : 'hgrid'}" ${regions.list(list.map(it => [it.id, issue(m, it, dockerMount)]).filter(([, html]) => html))}></div></section>` : '';
@@ -892,32 +892,82 @@
     const names = m.snap ? [agentBinary(m)] : ['hunt-agent', HuntMigration.previousAgentBinary];
     return names.map(bin => `sudo /usr/local/bin/${bin} ${action}`);
   }
+  // A legacy install has to be reinstalled under Hunt's name, which also brings it up to date.
+  const updateCommand = m => m.snap?.legacyInstall ? m.reinstallCommand : agentCommands(m, 'update')[0];
+  // Hunt can ask the agent itself, once; if that didn't work, SSH shows why.
+  const canSignUpdate = m => m.snap?.updater && !m.snap.legacyInstall && canAct(m) && updateRequests.get(m.id)?.phase !== 'failed'
+    && compareAgentVersions(m.snap.version, data().latestAgentVersion) === -1;
+
+  // Update requests by machine. phase: sign (Touch ID is up), terminal (SSH is open),
+  // wait (until the new version reports in), failed.
+  const UPDATE_WAIT = 180000;
   let updateTimer;
-  function agentRow(m) {
+  function settleUpdates() {
+    clearTimeout(updateTimer);
+    let next = Infinity;
+    for (const [id, r] of updateRequests) {
+      const m = byId(id), s = m?.snap;
+      if (!m) { updateRequests.delete(id); continue; }
+      if (r.phase === 'terminal' || r.phase === 'sign') continue;
+      const order = compareAgentVersions(s?.version, r.targetVersion), reached = order === null ? r.move : order >= 0;
+      if (s && m.status === 'online' && reached && !(r.move && s.legacyInstall)) {
+        updateRequests.delete(id);
+        if (!r.exit) showToast(`${m.name}: agent updated to v${s.version}`, 'success');
+      } else if (r.phase === 'wait') {
+        const left = r.startedAt + UPDATE_WAIT - Date.now();
+        if (left <= 0) r.phase = 'failed'; else next = Math.min(next, left);
+      }
+    }
+    if (next < Infinity) updateTimer = setTimeout(render, next);
+  }
+  function agentLine(m) {
     const s = m.snap;
     if (!s?.version) return '';
-    const order = compareAgentVersions(s.version, data().latestAgentVersion);
-    const targetOrder = compareAgentVersions(s.version, updateRequests.get(m.id)?.targetVersion);
-    if (targetOrder !== null && targetOrder >= 0) updateRequests.delete(m.id);
-    let status = '';
-    if (order === -1) {
-      const request = updateRequests.get(m.id);
-      if (request && Date.now() - request.startedAt < 180000) {
-        status = 'Updating…';
-        updateTimer = setTimeout(render, request.startedAt + 180000 - Date.now());
+    const latest = data().latestAgentVersion, order = compareAgentVersions(s.version, latest), phase = updateRequests.get(m.id)?.phase;
+    const busy = { sign: 'Waiting for Touch ID…', terminal: 'Updating in the terminal…', wait: 'Updating…' }[phase];
+    const online = m.status === 'online', due = order === -1 || s.legacyInstall;
+    let state = '', button = '';
+    if (busy) state = `<span class="magent-busy">${ICON.redo}${busy}</span>`;
+    else if (due) {
+      const what = phase === 'failed' ? 'The update didn\'t finish' : order === -1 ? `v${esc(latest.replace(/^v/, ''))} is available` : 'Installed under Hunt\'s old name, needs a one-time update';
+      state = `<span${phase === 'failed' ? ` class="magent-failed">${ICON.warn}` : '>'}${what}${online ? '' : '. Bring the machine online to update it.'}</span>`;
+      if (online) {
+        const why = canSignUpdate(m) ? 'Asks for Touch ID' : 'Runs over SSH in Hunt\'s terminal, where sudo may ask for a password';
+        button = `<button class="hbtn primary" title="${why}" onclick="HuntViews.machines.updateAgent('${m.id}')">${ICON.update}Update agent</button>`;
       }
-      else {
-        status = request ? "Update didn't finish" : 'Update available';
-        if (request && s.host?.os === 'linux') status += ` · <code>journalctl -u ${agentBinary(m)}-update</code>`;
-        status += s.updater && canAct(m) ? ' ' + signed(m, 'agent-update', '', '', ICON.update, 'Update agent', 'link-btn')
-          : ` · <code>sudo /usr/local/bin/${agentBinary(m)} update</code> ` + copyItem(`sudo /usr/local/bin/${agentBinary(m)} update`, 'command');
-      }
-    }
-    if (s.legacyInstall) {
-      status += (status ? ' · ' : '') + 'Legacy install';
-      if (m.reinstallCommand) status += ` · <button class="link-btn" title="Copy the install command to run on this machine" onclick="copyText(HuntViews.machines.reinstallCmd('${m.id}'), 'Reinstall command')">Reinstall agent</button>`;
-    }
-    return `<dt>Agent</dt><dd>v${esc(s.version)}${status ? ' · ' + status : ''}</dd>`;
+    } else if (order === 0) state = `<span class="magent-ok">${ICON.check}Up to date</span>`;
+    return `<div class="magent"><b>v${esc(s.version)}</b><span class="magent-state" role="status">${state}</span>${button}</div>`;
+  }
+
+  // Signing in is the one thing Hunt can't guess: ask here, then carry on with the update
+  function updateSheet(m) {
+    const r = reach[m.id]?.reason, failed = updateRequests.get(m.id)?.phase === 'failed';
+    const why = failed ? 'The last try didn\'t finish. Run it over SSH to see what the machine says.'
+      : r ? `${esc(r)}. Check how Hunt signs in to ${esc(m.name)}.` : `Hunt updates this agent over SSH, and SSH isn't set up for ${esc(m.name)} yet.`;
+    updating = m.id;
+    const el = sheet('mupdSheet', `
+      <div class="modal-header"><div class="modal-title">Update agent on ${esc(m.name)}</div><button class="modal-close" aria-label="Close" onclick="HuntViews.machines.close()">&times;</button></div>
+      <p class="msub">${why}</p>
+      <form onsubmit="event.preventDefault();HuntViews.machines.updateAs('${m.id}', this)">
+        <label class="mfield"><span>Connect as</span><input name="ssh" value="${esc(m.ssh || '')}" placeholder="user@${esc(m.host)}" spellcheck="false" autocomplete="off" autocapitalize="off">
+          <small>Use user@host or a ~/.ssh/config name. Hunt remembers it for this machine.</small></label>
+        <p class="msub">The update runs in Hunt's terminal. If sudo asks, type that machine's password there. Hunt never saves it.</p>
+        <div class="modal-footer"><button type="button" class="hbtn ghost" onclick="HuntViews.machines.copyUpdate('${m.id}')">${ICON.copy}Copy command instead</button>
+          <button class="btn-primary">Update agent</button></div>
+      </form>`, true);
+    el.querySelector('[name="ssh"]').focus();
+  }
+  function updateOverSsh(m) {
+    const request = { phase: 'terminal', targetVersion: data().latestAgentVersion, move: !!m.snap?.legacyInstall };
+    updateRequests.set(m.id, request);
+    openSession({ id: m.id, kind: 'agent-update' }, `Update agent on ${m.name}`, 'machines', code => {
+      if (updateRequests.get(m.id) !== request) return;
+      if (code === null) updateRequests.delete(m.id);
+      else if (code) Object.assign(request, { phase: 'failed', exit: code }); // a new version doesn't make this a success
+      else Object.assign(request, { phase: 'wait', startedAt: Date.now() });
+      render();
+    });
+    render();
   }
 
   function settingsHTML(m) {
@@ -926,7 +976,7 @@
     const about = [['System', h.distro], ['Kernel', h.kernel && `${h.kernel} · ${h.arch}`], ['Processor', h.cpuModel && `${h.cpuModel} · ${h.cores} cores`],
       ['Memory', h.memTotal && bytes(h.memTotal)], ['Runs on', { bare: 'Hardware', vm: 'Virtual machine', container: 'Container' }[h.virt]], ['Model', h.model],
       ['Up for', s && dur(s.uptime)]].filter(([, v]) => v);
-    return `${about.length ? `<section class="mgroup"><h4>About</h4><dl class="mfacts">${about.map(([k, v]) => `<dt>${k}</dt><dd>${esc(String(v))}</dd>`).join('')}${agentRow(m)}${ips.length ? `<dt>Addresses</dt><dd>${ips.join('<br>')}</dd>` : ''}</dl></section>` : ''}
+    return `${about.length ? `<section class="mgroup"><h4>About</h4><dl class="mfacts">${about.map(([k, v]) => `<dt>${k}</dt><dd>${esc(String(v))}</dd>`).join('')}${s?.version ? `<dt>Agent</dt><dd>${agentLine(m)}</dd>` : ''}${ips.length ? `<dt>Addresses</dt><dd>${ips.join('<br>')}</dd>` : ''}</dl></section>` : ''}
       <div class="mcols2"><div>
       <section class="mgroup"><h4>Appearance</h4><div class="mlist">
         <div class="mlistrow mlook"><button class="mdpic" title="Change icon" onclick="HuntViews.machines.lookOpen('${m.id}')">${avatar(m, 56)}<i>${ICON.edit}</i></button>
@@ -1125,7 +1175,6 @@
       if (m.picture) await HuntViews.machines.pic(id, null);
       if (await sourceAction('machines', 'customize', { id, icon: null, emoji: '' })) { Object.assign(m, { emoji: '', icon: null, picture: null }); close(); render(); }
     },
-    reinstallCmd: id => byId(id)?.reinstallCommand || '',
     cmd: id => byId(id)?.command || '',
     async create() {
       const f = adding, el = document.getElementById('maddSheet');
@@ -1165,14 +1214,54 @@
     async act(btn) {
       closeAllMenus();
       const { id, a: action, t: target, l: label } = btn.dataset;
-      const targetVersion = action === 'agent-update' ? data().latestAgentVersion : null;
       btn.classList.add('busy');
       const r = await sourceAction('machines', 'act', { id, action, target, label });
       btn.classList.remove('busy');
-      if (r && action === 'agent-update') {
-        updateRequests.set(id, { targetVersion, startedAt: Date.now() });
-        if (Hunt.tab === 'machines' && openId === id) render();
-      } else if (r) showToast(`Done: ${label}`, 'success');
+      if (r) showToast(`Done: ${label}`, 'success');
+    },
+    // One button, three ways: signed by Touch ID, over SSH, or ask how to sign in first
+    async updateAgent(id) {
+      const m = byId(id), last = updateRequests.get(id);
+      if (m?.status !== 'online' || last && last.phase !== 'failed') return;
+      if (canSignUpdate(m)) {
+        const request = { phase: 'sign', targetVersion: data().latestAgentVersion };
+        updateRequests.set(id, request);
+        render();
+        let error;
+        if (await sourceAction('machines', 'act', { id, action: 'agent-update', target: '', label: '' }, e => { error = e; showToast(e, 'warn'); })) Object.assign(request, { phase: 'wait', startedAt: Date.now() });
+        else if (/^(Cancelled|Touch ID wasn't confirmed)/.test(error)) updateRequests.delete(id);
+        else request.phase = 'failed'; // next click goes over SSH
+        return render();
+      }
+      if (last || reach[id]?.reason) return updateSheet(m);
+      if (!m.ssh) { // a name in ~/.ssh/config is as good as one set here
+        const r = await sourceAction('machines', 'sshTarget', { id }, () => {});
+        if (Hunt.tab !== 'machines' || openId !== id || updateRequests.has(id) || !byId(id)) return;
+        if (!r || r.target === m.host) return updateSheet(m);
+      }
+      updateOverSsh(m);
+    },
+    async updateAs(id, form) {
+      const m = byId(id), button = form.querySelector('.btn-primary');
+      if (!m || button.disabled) return;
+      const ssh = form.elements.ssh.value.trim(); // empty: your ssh config or Mac user name decides
+      if (ssh !== (m.ssh || '')) {
+        button.disabled = true;
+        const saved = await sourceAction('machines', 'customize', { id, ssh });
+        button.disabled = false;
+        if (!saved) return;
+        delete reach[id];
+      }
+      const now = byId(id);
+      if (!now) return close();
+      now.ssh = ssh;
+      if (updating !== id) return; // closed meanwhile
+      close();
+      updateOverSsh(now);
+    },
+    copyUpdate(id) {
+      const m = byId(id), cmd = m?.status === 'online' && updateCommand(m);
+      if (cmd) copyText(cmd, 'Command'); else showToast('Bring the machine online first, the command is made for it', 'warn');
     },
     async customize(id, patch, input) {
       const submitted = input?.value;
