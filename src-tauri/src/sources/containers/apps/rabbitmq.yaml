@@ -1,0 +1,16 @@
+# Installed by Hunt and yours to edit. Ports, passwords and folders are in .env next to this file.
+services:
+  rabbitmq:
+    image: rabbitmq:4.4.2-management-alpine
+    restart: unless-stopped
+    ports:
+      - "${BIND}:${PORT}:15672"
+      - "${BIND}:${AMQP_PORT}:5672"
+    environment:
+      RABBITMQ_DEFAULT_USER: ${MQ_USER}
+      RABBITMQ_DEFAULT_PASS: ${MQ_PASSWORD}
+    volumes:
+      - data:/var/lib/rabbitmq
+    hostname: rabbitmq # its data is stored under this name
+volumes:
+  data:

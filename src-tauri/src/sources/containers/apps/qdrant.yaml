@@ -1,0 +1,15 @@
+# Installed by Hunt and yours to edit. Ports, passwords and folders are in .env next to this file.
+services:
+  qdrant:
+    image: qdrant/qdrant:v1.21.0
+    restart: unless-stopped
+    ports:
+      - "${BIND}:${PORT}:6333"
+      - "${BIND}:${GRPC_PORT}:6334"
+    environment:
+      QDRANT__SERVICE__API_KEY: ${API_KEY}
+      QDRANT__TELEMETRY_DISABLED: "true"
+    volumes:
+      - data:/qdrant/storage
+volumes:
+  data:

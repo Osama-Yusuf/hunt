@@ -4,6 +4,7 @@
   const MAP = [
     { key: ',', cmd: 'settings' },
     { key: 'f', cmd: 'find' },
+    { key: 'k', cmd: 'ask' },
     ...'123456789'.split('').map(n => ({ key: n, cmd: 'tab-' + n })),
     { key: 'g', shift: true, cmd: 'group-menu' },
     { key: 'y', cmd: 'history' },

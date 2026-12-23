@@ -1,0 +1,15 @@
+# Installed by Hunt and yours to edit. Ports, passwords and folders are in .env next to this file.
+services:
+  stirling-pdf:
+    image: stirlingtools/stirling-pdf:3.6.2
+    restart: unless-stopped
+    ports:
+      - "${BIND}:${PORT}:8080"
+    environment:
+      SECURITY_ENABLELOGIN: "false"
+    volumes:
+      - config:/configs
+      - tessdata:/usr/share/tessdata
+volumes:
+  config:
+  tessdata:

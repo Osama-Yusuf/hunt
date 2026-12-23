@@ -1,0 +1,18 @@
+# Installed by Hunt and yours to edit. Ports, passwords and folders are in .env next to this file.
+services:
+  n8n:
+    image: n8nio/n8n:3.7.5
+    restart: unless-stopped
+    ports:
+      - "${BIND}:${PORT}:5678"
+    environment:
+      N8N_ENCRYPTION_KEY: ${ENCRYPTION_KEY}
+      N8N_SECURE_COOKIE: "false" # served over plain http
+      N8N_DIAGNOSTICS_ENABLED: "false"
+      WEBHOOK_URL: http://${APP_HOST}:${PORT}/
+      GENERIC_TIMEZONE: ${TZ}
+      TZ: ${TZ}
+    volumes:
+      - data:/home/node/.n8n
+volumes:
+  data:
