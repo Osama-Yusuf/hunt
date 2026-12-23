@@ -65,6 +65,7 @@ impl Storage {
             "clean": st.items.iter().filter(|i| i.pick && i.blocked.is_none()).map(|i| i.size).sum::<u64>(),
             // the Clean list's grand total, the sum of its group totals: what cleaning frees (shared bytes stay out)
             "found": st.items.iter().map(|i| i.size).sum::<u64>(),
+            "compress": self.compressing(),
             "vol": self.vol_json(),
         }))
     }

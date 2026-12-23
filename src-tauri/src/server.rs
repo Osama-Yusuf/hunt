@@ -83,6 +83,7 @@ pub fn router() -> Router {
         .route("/api/bundle-icon/{id}", get(bundle_icon))
         .route("/api/dupe-thumb/{id}", get(dupe_thumb))
         .route("/api/file-thumb", get(file_thumb))
+        .route("/api/compress-frame/{name}/{which}", get(compress_frame))
         .route("/api/machines/{id}/picture", get(picture))
         .route("/api/sources/{id}/open-in-terminal", post(open_in_terminal))
         .route("/api/sources/{id}/{action}", post(source_action))
@@ -437,6 +438,10 @@ async fn file_thumb(axum::extract::Query(q): axum::extract::Query<std::collectio
     let _turn = if big { &PICKED } else { &LIST }.acquire().await;
     let Some(path) = c.sources.storage.listed_file(c, path).await else { return StatusCode::NOT_FOUND.into_response() };
     match crate::sources::dupes::thumb(&path, if big { 800 } else { 120 }).await { Some(f) => file(f).await, None => StatusCode::NOT_FOUND.into_response() }
+}
+
+async fn compress_frame(Path((name, which)): Path<(String, String)>) -> Response {
+    match ctx().sources.storage.frame(ctx(), &name, &which) { Some(f) => file(f).await, None => StatusCode::NOT_FOUND.into_response() }
 }
 
 async fn picture(Path(id): Path<String>) -> Response {
