@@ -2,6 +2,7 @@
 //! clock at T0 and home at /HOME; each read shifts the times to now and the paths to your home.
 //! Every row still goes through the real UI; only the scans are replaced.
 use crate::ports::Snapshot;
+use crate::sources::TermSpec;
 use crate::table::Table;
 use crate::util::{home, now_ms, ApiErr, ApiResult, Get};
 use serde_json::{json, Value};
@@ -10,6 +11,10 @@ use std::sync::{Arc, OnceLock};
 
 const T0: f64 = 4e12;
 const SPAN: f64 = 1e11; // ~3 years either side of T0 is a time; nothing else in the data comes close
+
+const DEMO_UPDATE: &str = r#"printf '%s\n' "$ $1"; printf '[sudo] password for demo: '; stty -echo; IFS= read -r p; stty echo; echo
+[ -n "$p" ] || { echo 'sudo: a password is required'; exit 1; }
+echo 'Demo: nothing was installed.'"#;
 
 fn data() -> &'static Value {
     static D: OnceLock<Value> = OnceLock::new();
@@ -74,14 +79,49 @@ impl DemoData {
         self.0.get_or_init(|| {
             let mut seed = data().clone();
             for k in ["storage", "storageClean"] { seed[k] = get_frozen(k); }
+            // HUNT_DEMO_AGENT=offline: the first machine is away. stuck: its agent never updates.
+            let first = &mut seed["machines"]["machines"][0];
+            match std::env::var("HUNT_DEMO_AGENT").as_deref() {
+                Ok("offline") => { first["status"] = json!("offline"); first["error"] = json!("timed out"); }
+                Ok("stuck") => first["stuck"] = json!(true),
+                _ => {}
+            }
             std::sync::Mutex::new(seed)
         }).lock().unwrap()
     }
 
     pub fn get(&self, key: &str) -> Value {
-        let raw = self.lock()[key].clone();
+        let mut d = self.lock();
+        if key == "machines" {
+            let latest = d[key]["latestAgentVersion"].clone();
+            for m in rows(&mut d[key]["machines"]).iter_mut().filter(|m| m["updateAt"].as_i64().is_some_and(|t| t <= now_ms())) {
+                m["snap"]["version"] = latest.clone();
+                m["snap"]["huntAgent"] = json!(true);
+                m["snap"]["legacyInstall"] = json!(false);
+                for k in ["updateAt", "reinstallCommand"] { m.as_object_mut().unwrap().remove(k); }
+            }
+        }
+        let raw = d[key].clone();
+        drop(d);
         if matches!(key, "storage" | "storageClean") { raw }
         else { shift(&raw, now_ms() as f64, &home().to_string_lossy()) }
+    }
+
+    /// A pretend agent update for Hunt's terminal: fixed text and a password prompt that goes nowhere
+    pub fn terminal(&self, source: &str, p: &Value) -> Option<TermSpec> {
+        if source != "machines" || p["kind"] != "agent-update" { return None; }
+        let mut d = self.lock();
+        let machines = rows(&mut d["machines"]["machines"]);
+        let m = &machines[index(machines, "id", &p["id"]).ok()?];
+        let command = m["reinstallCommand"].as_str().unwrap_or("sudo /usr/local/bin/hunt-agent update");
+        Some(TermSpec { file: "/bin/sh".into(), args: vec!["-c".into(), DEMO_UPDATE.into(), "hunt".into(), command.into()], keep: true, ..Default::default() })
+    }
+
+    /// The new version reports in a few seconds after the update, like a real agent
+    pub fn agent_updated(&self, id: &Value) {
+        let mut d = self.lock();
+        let machines = rows(&mut d["machines"]["machines"]);
+        if let Ok(i) = index(machines, "id", id) { if machines[i]["stuck"] != true { machines[i]["updateAt"] = json!(now_ms() + 4000); } }
     }
 
     pub fn signal(&self, pid: &str, sig: i32) -> ApiResult<()> {
@@ -120,6 +160,14 @@ impl DemoData {
         if (source, name) == ("home", "kill") {
             let pid = crate::util::pid_of(&p["pid"]).ok_or_else(|| ApiErr::bad("Invalid PID"))?;
             self.signal(&pid.to_string(), libc::SIGTERM)?;
+            return Ok(json!({}));
+        }
+        if (source, name, p.str_of("action")) == ("machines", "act", "agent-update") {
+            let target = &p["target"];
+            let allowed = self.lock()["machines"]["machines"].as_array().unwrap().iter()
+                .any(|m| m["id"] == p["id"] && m["scope"]["actions"] == true && m["status"] == "online");
+            if !allowed || !(target.is_null() || target == "") { return Err(disabled()); }
+            self.agent_updated(&p["id"]);
             return Ok(json!({}));
         }
         let mut d = self.lock();
@@ -192,6 +240,15 @@ impl DemoData {
                 }
                 return Ok(json!({ "reclaimed": reclaimed }));
             }
+            ("machines", "sshTarget") => {
+                let machines = rows(&mut d["machines"]["machines"]);
+                return Ok(json!({ "target": machines[index(machines, "id", id)?]["host"] }));
+            }
+            ("machines", "customize") if p["ssh"].is_string() => {
+                let machines = rows(&mut d["machines"]["machines"]);
+                let i = index(machines, "id", id)?;
+                machines[i]["ssh"] = p["ssh"].clone();
+            }
             ("machines", "act") => {
                 let machines = rows(&mut d["machines"]["machines"]);
                 let i = index(machines, "id", id)?;
@@ -228,9 +285,6 @@ impl DemoData {
                         disk["total"] = json!(disk["total"].as_u64().unwrap_or(0).saturating_sub(freed));
                         disk["reclaimable"] = json!(0);
                         return Ok(json!({ "spaceReclaimed": freed }));
-                    }
-                    "agent-update" if target.is_null() || target == "" => {
-                        m["snap"]["version"] = data()["machines"]["latestAgentVersion"].clone();
                     }
                     _ => return Err(disabled()),
                 }
@@ -377,6 +431,13 @@ fn pretend_actions_change_only_this_demo_instance() {
         assert_eq!(d.get(key)[list].as_array().unwrap().len(), before - 1);
         assert!(d.action(src, op, &params).is_err());
     }
+    let edge = json!({"id":"c3d4e5f6a1b2"});
+    let version = |d: &DemoData| d.get("machines")["machines"][2]["snap"]["version"].clone();
+    d.agent_updated(&edge["id"]);
+    assert_eq!(version(&d), "0.1.0");
+    d.lock()["machines"]["machines"][2]["updateAt"] = json!(1);
+    assert_eq!(version(&d), d.get("machines")["latestAgentVersion"]);
+    assert_eq!(d.action("machines", "act", &json!({"id":edge["id"],"action":"agent-update"})).unwrap_err().status, 403);
     let p = json!({"id":"build:1"});
     let size = act("storage", "run", p.clone())["freed"].as_u64().unwrap();
     assert_eq!(d.get("storage")["scan"]["scanned"].as_u64(), Some(data()["storageTree"]["s"].as_u64().unwrap() - size));

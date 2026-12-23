@@ -31,6 +31,9 @@ const KEEP: i64 = 15 * 60 * 1000;
 // what people compare by eye: the agent prints the same groups when it installs (agent keyCode)
 const INSTALLER_RESOURCE: &str = "agent/migration/v2/install-agent.sh";
 const READY: &str = "hunt-install";
+const UPDATE_COMMAND: &str = concat!(r#"sh -c 'if [ "$(id -u)" = 0 ]; then set --; elif command -v sudo >/dev/null; then set -- sudo; elif command -v doas >/dev/null; then set -- doas; "#,
+    r#"else echo "Updating needs root: connect as root, or install sudo or doas, then try again" >&2; exit 1; fi; "#,
+    r#"set -- "$@" /usr/local/bin/hunt-agent update; echo "$ $*"; exec "$@"'"#);
 static PORT_CHECKS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(8);
 const SCOPES: [&str; 5] = ["system", "processes", "ports", "containers", "actions"];
 const COLORS: [&str; 6] = ["#60a5fa", "#a78bfa", "#34d399", "#f472b6", "#fbbf24", "#22d3ee"];
@@ -527,6 +530,11 @@ impl Machines {
         Self::installer(c, &args, m.str_of("token"), via_ssh)
     }
 
+    /// Moves an agent installed under the old name to Hunt's, keeping its key and settings
+    fn reinstall_command(c: &Ctx, master: &Master, m: &Value, via_ssh: bool) -> String {
+        Self::installer(c, &format!("--reinstall {} --master {}", m.str_of("agentFp"), master.fp), "", via_ssh)
+    }
+
     fn installer(c: &Ctx, args: &str, token: &str, via_ssh: bool) -> String {
         let url = crate::migration::var("HUNT_INSTALL_URL").unwrap_or_else(|_| format!("https://github.com/Osama-Yusuf/hunt/releases/download/v{}/install-agent.sh", c.version));
         // the installer must hash to the copy we ship: a swapped file on GitHub, or anyone in between, fails before sudo runs anything
@@ -694,8 +702,7 @@ impl Machines {
         let online = !untrusted && st.at.is_some_and(|a| now - a < 15_000);
         let status = if untrusted { "untrusted" } else if online { "online" } else { "offline" };
         if online && st.snap.as_ref().is_some_and(|s| s["legacyInstall"] == true) {
-            let args = format!("--reinstall {} --master {}", m.str_of("agentFp"), master.fp);
-            base.insert("reinstallCommand".into(), json!(Self::installer(c, &args, "", false)));
+            base.insert("reinstallCommand".into(), json!(Self::reinstall_command(c, master, m, false)));
         }
         let items = attention(m, st, status, now); // also refreshes st.agents
         let empty = vec![];
@@ -941,12 +948,22 @@ impl Machines {
     }
 
     /// Terminals go through your own SSH, never the agent: it can't start a shell, so it can't
-    /// be turned into one. Pending machines: the install command. Paired: a shell, or attach.
+    /// be turned into one. Pending machines: the install command. Paired: a shell, attach, or the
+    /// agent's update, where sudo asks for the password in the terminal and Hunt never keeps it.
     pub fn terminal(&self, c: &Ctx, p: &Value) -> ApiResult<Option<TermSpec>> {
         let list = load(&c.data);
         let Some(m) = list.iter().find(|x| x.str_of("id") == p.str_of("id")) else { return Ok(None) };
         let ssh = |args: Vec<String>| TermSpec { file: "/usr/bin/ssh".into(), args, ..Default::default() };
         let mut base = vec!["-t".to_string(), "--".into(), ssh_target(m, ssh_config)];
+        if p.str_of("kind") == "agent-update" {
+            let legacy = self.live.lock().unwrap().get(m.str_of("id")).and_then(|l| l.snap.as_ref()).map(|s| s["legacyInstall"] == true);
+            let master = self.master.lock().unwrap().clone();
+            let (true, Some(legacy), Some(master)) = (has(m, "agentFp"), legacy, master) else { return Err(bad("Hunt hasn't heard from this machine yet. Try again once it's online.")) };
+            // the reinstall reads a pairing token first; it has none, so it gets an empty line
+            let input = legacy.then(|| "\n".to_string());
+            base.push(if legacy { Self::reinstall_command(c, &master, m, true) } else { UPDATE_COMMAND.into() });
+            return Ok(Some(TermSpec { input_when: input.is_some().then(|| READY.into()), input, keep: true, ..ssh(base) }));
+        }
         if has(p, "kind") {
             let live = self.live.lock().unwrap();
             let s = live.get(m.str_of("id")).and_then(|l| l.snap.as_ref());
@@ -1411,6 +1428,28 @@ mod tests {
             (json!({"binary":"hunt-agent"}), false), (json!({"legacyInstall":true}), true)] {
             assert_eq!(clean(&snapshot).unwrap()["legacyInstall"], expected);
         }
+    }
+
+    #[test]
+    fn agent_updates_run_a_fixed_command_over_ssh() {
+        let dir = tempfile::tempdir().unwrap();
+        let c = crate::state::test_ctx(dir.path());
+        let machine = json!({"id":"abcdefabcdef","host":"box.local","ssh":"me@box","agentFp":"a".repeat(64)});
+        std::fs::create_dir_all(paths(&c.data).file.parent().unwrap()).unwrap();
+        std::fs::write(&paths(&c.data).file, json!([machine]).to_string()).unwrap();
+        let ms = Machines::default();
+        *ms.master.lock().unwrap() = Some(Arc::new(Master { key: String::new(), cert: String::new(), fp: "b".repeat(64), action_key: None }));
+        let ask = json!({"id":"abcdefabcdef","kind":"agent-update","target":"; reboot"});
+        assert!(ms.terminal(&c, &ask).unwrap_err().msg.contains("hasn't heard"));
+        let report = |snap| ms.live.lock().unwrap().entry("abcdefabcdef".into()).or_default().snap = clean(&snap);
+        report(json!({"binary":"hunt-agent"}));
+        let spec = ms.terminal(&c, &ask).unwrap().unwrap();
+        assert_eq!(spec.args, ["-t", "--", "me@box", UPDATE_COMMAND]);
+        assert!(spec.keep && spec.input.is_none());
+        report(json!({"binary":crate::migration::OLD_AGENT}));
+        let spec = ms.terminal(&c, &ask).unwrap().unwrap();
+        assert!(spec.args[3].contains(&format!("--reinstall {} --master {}", "a".repeat(64), "b".repeat(64))));
+        assert_eq!((spec.input.as_deref(), spec.input_when.as_deref()), (Some("\n"), Some(READY)));
     }
 
     #[test]
