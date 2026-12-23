@@ -5,7 +5,7 @@
 //   HuntGallery.open({ title, items, categories, onPick, featured, verb, pick })
 //     items       [{ id, name, blurb, category, icon, image, tags, badge, tint, installed }]
 //                 icon: SVG markup written in Hunt's own code, never fetched. image: an image URL, from anywhere.
-//                 tint: a CSS colour for the icon tile.
+//                 tint: the icon tile's colour, #rrggbb or var(--name).
 //                 badge: short text on the row ("New"). installed: true ticks the row and lists it under Installed
 //     categories  [{ id, name, blurb, icon }], in the order to show them
 //     featured    up to 3 item ids for the front page. verb: the row's button, "Set up" unless given
@@ -46,8 +46,9 @@
       return { item, i, s: s.includes(0) ? 0 : s.reduce((a, b) => a + b, 0) };
     }).filter(x => x.s).sort((a, b) => b.s - a.s || a.i - b.i).map(x => x.item);
   }
-  const sections = (items, categories) => categories
-    .map(c => ({ ...c, items: items.filter(i => i.category === c.id) })).filter(c => c.items.length);
+  // an item whose category isn't listed still shows, last
+  const sections = (items, categories) => [...categories.map(c => ({ ...c, items: items.filter(i => i.category === c.id) })),
+    { id: 'other', name: categories.length ? 'More' : 'All', items: items.filter(i => !categories.some(c => c.id === i.category)) }].filter(c => c.items.length);
 
   // "Pulling 12%" then "Pulling 40%" is one step moving; new words are a new step
   const stepKey = t => t.replace(/[\d.,]+\s*(%|[kmgt]?i?b(\/s)?\b)?/gi, '#');
@@ -88,8 +89,8 @@
   const tile = (item, cls = '') => `<span class="gal-tile ${cls}" aria-hidden="true">${iconHTML(item)}</span>`;
   // near-black and near-white brand colours vanish on one of the themes: those take the text's grey
   function tintOf(item) {
-    const c = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(item.tint || '')?.slice(1).map(x => parseInt(x, 16));
-    return c && (Math.max(...c) < 80 || Math.min(...c) > 215) ? 'var(--text-muted)' : item.tint || 'var(--accent)';
+    const t = String(item.tint || ''), c = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(t)?.slice(1).map(x => parseInt(x, 16));
+    return !c && !/^var\(--[\w-]+\)$/.test(t) ? 'var(--accent)' : c && (Math.max(...c) < 80 || Math.min(...c) > 215) ? 'var(--text-muted)' : t;
   }
   const tint = item => ` style="--t:${esc(tintOf(item))}"`;
   const state = (item, verb) => item.installed ? `<span class="gal-on">${svg(P.tick, 12, 3)}Installed</span>`
@@ -109,9 +110,8 @@
         : `<div class="gal-none">${svg(P.search, 26, 1.6)}<b>Nothing called “${esc(q.trim())}”</b><span>Try a tool or what you want done.</span><button type="button" class="btn-cancel" data-clear>Clear search</button></div>`;
     }
     if (view !== DISCOVER) {
-      const on = view === INSTALLED, c = on ? { name: 'Installed', blurb: 'What you set up from here. Open one to change or remove it.' } : categories.find(x => x.id === view);
-      const list = items.filter(i => on ? i.installed : i.category === view);
-      return `<section class="gal-sect gal-all"><header><div><h3>${esc(c?.name)}</h3>${c?.blurb ? `<p>${esc(c.blurb)}</p>` : ''}</div></header>${listHTML(list, verb)}</section>`;
+      const on = view === INSTALLED, c = on ? { name: 'Installed', blurb: 'What you set up from here. Open one to change or remove it.', items: items.filter(i => i.installed) } : sections(items, categories).find(x => x.id === view);
+      return `<section class="gal-sect gal-all"><header><div><h3>${esc(c?.name)}</h3>${c?.blurb ? `<p>${esc(c.blurb)}</p>` : ''}</div></header>${listHTML(c?.items || [], verb)}</section>`;
     }
     if (!items.length) return `<div class="gal-none">${svg(P.item, 26, 1.6)}<b>Nothing here yet</b></div>`;
     const lead = s.featured.map(id => items.find(i => i.id === id)).filter(Boolean).slice(0, 3);
@@ -160,7 +160,11 @@
     cur = s;
     paint(s);
     ov.addEventListener('click', e => click(s, e));
-    ov.addEventListener('keydown', e => { if (above(s)) return; key(s, e); e.stopPropagation(); });
+    ov.addEventListener('keydown', e => {
+      if (above(s)) { if (e.key === ' ' || e.key === 'Enter') e.preventDefault(); return; } // covered: its buttons don't press
+      key(s, e);
+      if (!(e.metaKey && /^[,1-9]$/.test(e.key))) e.stopPropagation(); // Settings and the tabs still answer
+    });
     $1('.gal-search input').addEventListener('input', e => { s.q = e.target.value; paint(s); $1('.gal-browse').scrollTop = 0; });
     // a removed control drops focus on the page behind: the next key brings it back
     s.stray = e => { if (document.activeElement === document.body && !above(s)) { $1('.gal').focus(); key(s, e); } };
@@ -189,7 +193,7 @@
   }
   function update(s, o) {
     Object.assign(s, o);
-    if (s.view !== DISCOVER && !s.items.some(i => s.view === INSTALLED ? i.installed : i.category === s.view)) s.view = DISCOVER;
+    if (s.view === INSTALLED ? !s.items.some(i => i.installed) : !sections(s.items, s.categories).some(c => c.id === s.view)) s.view = DISCOVER;
     paint(s);
   }
   function paint(s) {

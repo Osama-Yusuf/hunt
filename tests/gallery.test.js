@@ -56,3 +56,11 @@ test('colours too dark or too light for a theme fall back to grey', () => {
   assert.equal(G.tintOf({ tint: '#2496ed' }), '#2496ed');
   assert.equal(G.tintOf({}), 'var(--accent)');
 });
+
+test('an unlisted category still shows and a tint is only ever a colour', () => {
+  const items = [{ id: 'a', name: 'A', category: 'x' }, { id: 'b', name: 'B', category: 'gone' }];
+  assert.deepEqual(G.sections(items, [{ id: 'x', name: 'X' }]).map(c => [c.name, c.items.length]), [['X', 1], ['More', 1]]);
+  assert.deepEqual(G.sections(items, []).map(c => [c.name, c.items.length]), [['All', 2]]);
+  assert.equal(G.tintOf({ tint: 'red;display:none' }), 'var(--accent)');
+  assert.equal(G.tintOf({ tint: 'var(--green)' }), 'var(--green)');
+});
