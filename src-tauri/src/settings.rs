@@ -75,6 +75,8 @@ pub fn defaults() -> Value {
         "agentReadOnly": false,
         "agentModels": {},
         "agentEffort": {},
+        "orb": true,
+        "orbAllowed": [], // "agent:provider" its user said yes to sending facts to
         "usageHistory": true,
         "usageDays": 1,
         "netAlways": false,

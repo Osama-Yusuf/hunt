@@ -16,6 +16,7 @@ async function loadSettings() {
     ? appliedAppearance()
     : { theme: settings.theme || 'dark', palette: settings.palette || 'hunt' };
   currentSettings = settings;
+  globalThis.HuntOrb?.apply();
   displayAppearance(appearance);
 }
 
@@ -83,12 +84,18 @@ function fillAgentSettings() {
   const list = Hunt.sourceData.agents?.agents || [];
   const pick = list.find(a => a.installed && a.id === currentSettings.agent) || list.find(a => a.installed);
   $('agentsEnabled').checked = !!currentSettings.agentsEnabled;
+  $('orbToggle').checked = currentSettings.orb !== false;
   $('agentSelect').innerHTML = list.map(a => `<option value="${a.id}" ${a.installed ? '' : 'disabled'} ${a === pick ? 'selected' : ''}>${esc(a.label)}</option>`).join('');
   paintAgentCards();
   $('agentAccess').value = currentSettings.agentReadOnly ? 'readonly' : 'full';
   fillAgentModel();
   $('agentHint').textContent = list.some(a => a.installed) ? 'Runs headless in the background, in its own tmux session' : 'Install Claude Code, Codex or OpenCode to use this';
-  document.querySelectorAll('.agents-dep').forEach(r => r.classList.toggle('is-off', !$('agentsEnabled').checked));
+  dimAgentRows();
+}
+// Ask Hunt uses the same agent, model and effort; Access is only for runs on a selection
+function dimAgentRows() {
+  const runs = $('agentsEnabled').checked, any = runs || $('orbToggle').checked;
+  document.querySelectorAll('.agents-dep').forEach(r => r.classList.toggle('is-off', !(r.classList.contains('agents-only') ? runs : any)));
 }
 
 // The agent as a card with its logo; the hidden select keeps the value the save reads
@@ -232,6 +239,8 @@ async function saveSettings(what) {
     editor: $('editorSelect').value,
     tmuxOpen: $('tmuxOpen').value,
     agentsEnabled: $('agentsEnabled').checked,
+    orb: $('orbToggle').checked,
+    ...(!$('orbToggle').checked && { orbAllowed: [] }), // turned off: it asks again next time
     agent: $('agentSelect').value,
     agentReadOnly: $('agentAccess').value === 'readonly',
     agentModels: { ...currentSettings.agentModels, [$('agentSelect').value]: $('agentModel').value.trim() },
@@ -256,7 +265,8 @@ async function saveSettings(what) {
   if (tabsChanged) Hunt.applyTabs(body.hiddenTabs);
   updateExportVisibility(body.showExport);
   document.documentElement.dataset.tabs = body.tabLabels;
-  document.querySelectorAll('.agents-dep').forEach(r => r.classList.toggle('is-off', !body.agentsEnabled));
+  dimAgentRows();
+  globalThis.HuntOrb?.apply();
   const label = typeof what === 'string' ? what : describeChange(what?.target);
   showToast(label ? `Saved \u00B7 ${label}` : 'Settings saved', 'success', 'settings');
   loadPorts(true);

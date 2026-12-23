@@ -123,6 +123,7 @@ impl Sources {
     fn refresh_after_action(&self, id: &str, name: &str) {
         let quiet = match id {
             "home" => home::Home::quiet(name),
+            "containers" => containers::Containers::quiet(name),
             "machines" => machines::Machines::quiet(name),
             "storage" => storage::Storage::quiet(name),
             "agents" => agents::Agents::quiet(name),
@@ -139,6 +140,7 @@ impl Sources {
             "sessions" => self.sessions.terminal(c, p).await,
             "containers" => self.containers.terminal(c, p).await,
             "agents" => Ok(self.agents.terminal(c, p)),
+            "orb" => Ok(crate::orb::terminal(p)),
             "machines" => self.machines.terminal(c, p),
             "k8s" => self.k8s.terminal(c, p),
             _ => Ok(None),
@@ -159,6 +161,12 @@ impl Sources {
     }
 
     pub fn poke(&self, id: &str) { if let Some(i) = idx(id) { self.pokes[i].notify_one(); } }
+
+    /// What a source last found; null before its first scan
+    pub fn latest_data(&self, id: &str) -> Value {
+        let msg = self.latest.lock().unwrap().get(id).cloned();
+        msg.and_then(|m| serde_json::from_str::<Value>(&m).ok()).map(|mut m| m["data"].take()).unwrap_or(Value::Null)
+    }
 
     /// The latest message of every source, for a page that just connected
     pub fn latest(&self) -> Vec<Arc<str>> { self.latest.lock().unwrap().values().cloned().collect() }
@@ -231,7 +239,7 @@ fn refresh_notifications_for_each_source_action() {
     // The two lists on each row give actions that wake the poller and actions that leave it asleep.
     let cases = [
         ("sessions", "kill rename show unknown", ""),
-        ("containers", "stack locateCompose canShell stopK8s start stop restart removeContainer removeImage removeVolume prune unknown", ""),
+        ("containers", "stack locateCompose canShell stopK8s start stop restart removeContainer removeImage removeVolume prune appInstall appCancel appUninstall unknown", "apps appPlan appFolder appProgress appSecrets"),
         ("apps", "quit forceQuit kill show reveal restart unknown", ""),
         ("coding", "focus worktreeRemove stop unknown", "worktrees"),
         ("agents", "start reply stop dismiss unknown", "models"),
