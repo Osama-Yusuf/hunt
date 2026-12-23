@@ -44,7 +44,7 @@
   const RECIPES = [
     { id: 'folder', category: 'tidy', name: 'Clean a folder', blurb: 'Files nobody touched for a while move to the Trash. Any folder, your schedule.', icon: IC.folder, tint: '#e8743b', tags: ['Downloads', 'Any cache', 'Trash'],
       fields: [dir('dir', 'Folder', '~/Downloads'), days(30, 'Left alone for', 'Counted from when a file arrived or last changed.')], sched: weekly('10:00'), dry: ['Preview', 'go'], label: v => `clean ${tail(v.dir)}`,
-      about: 'A subfolder goes only when everything in it is that old. Git repositories and hidden files stay.' },
+      about: 'A subfolder goes only when everything in it is that old. Git repositories stay, and so do hidden files directly in the folder.' },
     { id: 'screenshots', category: 'tidy', name: 'Clear old screenshots', blurb: 'Screenshots and recordings leave the Desktop once they are old.', icon: IC.shot, tint: '#3f8efc', tags: ['Desktop', 'Trash'],
       fields: [dir('dir', 'Folder', '~/Desktop'), days(14)], sched: { kind: 'daily', time: '12:30' }, dry: ['Preview', 'go'], label: v => `screenshots ${tail(v.dir)}` },
     { id: 'weekly', category: 'tidy', name: 'Weekly cache clean', blurb: 'npm, pnpm, Yarn, Bun, pip, uv and CocoaPods in one switch. Already built into Hunt.', icon: IC.week, tint: '#14b8a6', tags: ['Settings'] },
@@ -128,13 +128,15 @@
 
   // what a dry run answered, in words. go: a list of what would move to the Trash
   function outcome(kind, r) {
-    const text = ((r.stdout || '') + (r.stderr || '')).trim();
+    const list = kind === 'go' && r.code === 0, text = ((r.stdout || '') + (list ? '' : r.stderr || '')).trim(), unread = list ? (r.stderr || '').trim() : '';
     if (r.code !== 0) return { bad: true, title: r.code === -1 ? 'It took too long and was stopped' : 'That didn’t work', text: text || `It ended with status ${r.code}` };
     if (kind !== 'go') return { title: 'Right now', text: text || 'Nothing to show. There is nothing to do right now.' };
     const all = text ? text.split('\n') : [], more = all.length - 12;
-    return all.length ? { title: `${all.length} item${all.length === 1 ? '' : 's'} would go to the Trash`, text: all.slice(0, 12).join('\n') + (more > 0 ? `\nand ${more} more` : '') }
-      : { title: 'Nothing would move', text: 'Everything in there is newer than that.' };
+    return all.length ? { title: `${all.length} item${all.length === 1 ? '' : 's'} would go to the Trash`, text: all.slice(0, 12).join('\n') + (more > 0 ? `\nand ${more} more` : '') + (unread && `\n\nCouldn’t look inside, so these stay:\n${unread}`) }
+      : { title: 'Nothing would move', text: unread ? `Couldn’t look inside, so these stay:\n${unread}` : 'Everything in there is newer than that.' };
   }
+
+  const READING = 'One moment, Hunt is still reading the new job';
 
   // ── The gallery ──
   let gal = null, missing = [], target = null, page = null;
@@ -287,8 +289,8 @@
       return {
         title: was ? 'Saved' : 'It’s on your schedule',
         text: `${v.kind === 'keep' ? J().schedule(was.schedule, was.scope) : J().summary(v)}.${next ? ` Next run: ${J().fmtRun(next)}.` : ''}`,
-        actions: [s === 'launchd' && { label: 'Run it now', run: async () => { const j = mine(); if (!j) throw new Error('One moment, Hunt is still reading the new job'); await J().doAct(j, 'run'); } },
-          { label: 'Show in Jobs', run: () => { const j = mine(); g.HuntGallery.close(); if (j) J().show(j); } }].filter(Boolean),
+        actions: [s === 'launchd' && { label: 'Run it now', run: async () => { const j = mine(); if (!j) throw new Error(READING); await J().doAct(j, 'run'); } },
+          { label: 'Show in Jobs', run: () => { const j = mine(); if (!j) throw new Error(READING); g.HuntGallery.close(); J().show(j); } }].filter(Boolean),
       };
     }
 

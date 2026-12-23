@@ -45,5 +45,7 @@ test('a dry run is told in words', () => {
   assert.equal(R.outcome('go', { code: 0, stdout: '/x/a\n' }).title, '1 item would go to the Trash');
   assert.ok(R.outcome('go', { code: 0, stdout: many }).text.endsWith('and 3 more'));
   assert.equal(R.outcome('go', { code: 0, stdout: '' }).title, 'Nothing would move');
+  const part = R.outcome('go', { code: 0, stdout: '/x/a\n', stderr: 'find: /x/b: Permission denied' });
+  assert.ok(part.title.startsWith('1 item ') && part.text.includes('Permission denied'));
   assert.deepEqual(R.outcome('raw', { code: 1, stdout: '', stderr: 'ls: x: Operation not permitted' }), { bad: true, title: 'That didn’t work', text: 'ls: x: Operation not permitted' });
 });

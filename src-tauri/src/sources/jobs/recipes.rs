@@ -101,6 +101,12 @@ fn trash_old(trash: &str, dir: &str, like: &str, days: u64) -> (String, String) 
     (format!("{list}0 | /usr/bin/xargs -0 {trash} -s"), list)
 }
 
+/// Shell that ends the job when `dir`, or a folder above it below home, holds a .git
+fn not_a_repo(home: &Path, dir: &Path) -> ApiResult<String> {
+    let home = home.canonicalize().unwrap_or_else(|_| home.to_path_buf());
+    Ok(format!(r#"d={}; while [ "$d" != / ] && [ "$d" != {} ]; do [ ! -e "$d/.git" ] || {{ echo "$d is a git repository: skipped"; exit 1; }}; d=$(/usr/bin/dirname "$d"); done; "#, shq(&text(dir)?), shq(&text(&home)?)))
+}
+
 fn private_note(home: &Path, dirs: &[&Path]) -> String {
     let home = home.canonicalize().unwrap_or_else(|_| home.to_path_buf());
     match dirs.iter().find_map(|d| d.strip_prefix(&home).ok()?.components().next().and_then(|c| PRIVATE.iter().find(|p| c.as_os_str() == **p))) {
@@ -163,14 +169,17 @@ impl Jobs {
                 if !ok && !demo { missing.push("macOS 15 or later".into()); }
                 let (dir, like) = match id {
                     "folder" => (cleanable(&raw_dir("dir")?)?, "! -name '.*'"),
-                    "screenshots" => (own(&raw_dir("dir")?)?, r"-type f \( -name 'Screenshot *' -o -name 'Screen Shot *' -o -name 'Screen Recording *' -o -name 'CleanShot *' \)"),
+                    "screenshots" => (own(&raw_dir("dir")?)?, r"-type f \( -name 'Screenshot *' -o -name 'Screen Shot *' -o -name 'Screen Recording *' -o -name 'CleanShot *' \) \( -iname '*.png' -o -iname '*.jp*g' -o -iname '*.heic' -o -iname '*.tiff' -o -iname '*.gif' -o -iname '*.mov' -o -iname '*.mp4' \)"),
                     _ => {
                         let d = home.join("Library/Developer/Xcode/DerivedData");
                         if demo || d.is_dir() { (cleanable(&d.to_string_lossy())?, "! -name '.*'") } else { missing.push("Xcode build data".into()); (d, "! -name '.*'") }
                     }
                 };
                 note = private_note(home, &[&dir]);
-                trash_old(&trash, &text(&dir)?, like, days)
+                let (run, dry) = trash_old(&trash, &text(&dir)?, like, days);
+                // clean_dir's rule again at run time: the folder may have become a repository since
+                let guard = if id == "screenshots" { String::new() } else { not_a_repo(home, &dir)? };
+                (format!("{guard}{run}"), format!("{guard}{dry}"))
             }
             "pnpm" => { let t = tool("pnpm"); (format!("{t} store prune"), format!(r#"/usr/bin/du -sh "$({t} store path)""#)) }
             "npm" => {
@@ -225,7 +234,8 @@ impl Jobs {
                 if from.starts_with(&to) || to.starts_with(&from) { return Err(ApiErr::bad("The copy can't be inside the folder it copies, or around it")); }
                 note = private_note(home, &[&from, &to]);
                 let (f, t) = (shq(&format!("{}/", text(&from)?)), shq(&format!("{}/", text(&to)?)));
-                (format!("{}/bin/mkdir -p {t} && /usr/bin/rsync -a {f} {t}", drive(&to)?), format!("{}/usr/bin/rsync -anv {f} {t}", drive(&to)?))
+                // -E: extended attributes and resource forks. Not in the dry run, where macOS's rsync trips over it
+                (format!("{}/bin/mkdir -p {t} && /usr/bin/rsync -aE {f} {t}", drive(&to)?), format!("{}/usr/bin/rsync -anv {f} {t}", drive(&to)?))
             }
             "zip" => {
                 let (from, to, keep) = (own(&raw_dir("from")?)?, dest(&one_line(p, "to", "where to save")?)?, num(p, "keep", "Copies to keep", 365)?);
@@ -236,8 +246,10 @@ impl Jobs {
                 let name = text(Path::new(from.file_name().unwrap_or_default()))?;
                 let glob: String = name.chars().flat_map(|c| if r"\*?[]".contains(c) { vec!['\\', c] } else { vec![c] }).collect();
                 let (t, up) = (shq(&text(&to)?), shq(&text(from.parent().unwrap_or(Path::new("/")))?));
+                // two folders with one name saved to one place keep their own copies
+                let (own, own_glob) = { let h = &short_hash(&text(&from)?)[..6]; (format!("{name}-{h}"), format!("{glob}-{h}")) };
                 (format!(r#"{}/bin/mkdir -p {t} && f={t}/{}-$(/bin/date +%Y-%m-%d).tar.gz && /usr/bin/tar -czf "$f.part" -C {up} {} && /bin/mv -f "$f.part" "$f" && echo "$f" && {FIND} {t} -maxdepth 1 -type f -name {} | /usr/bin/sort -r | /usr/bin/tail -n +{} | /usr/bin/tr '\n' '\0' | /usr/bin/xargs -0 {trash} -s"#,
-                    drive(&to)?, shq(&name), shq(&format!("./{name}")), shq(&format!("{glob}-????-??-??.tar.gz")), keep + 1), format!("/usr/bin/du -sh {up}/{}", shq(&name)))
+                    drive(&to)?, shq(&own), shq(&format!("./{name}")), shq(&format!("{own_glob}-????-??-??.tar.gz")), keep + 1), format!("/usr/bin/du -sh {up}/{}", shq(&name)))
             }
             "brewfile" => {
                 let (t, d) = (tool("brew"), dest(&one_line(p, "to", "where to save")?)?);
@@ -328,23 +340,25 @@ impl Jobs {
         if demo { return out; }
         if !self.home.join("Library/Developer/Xcode/DerivedData").is_dir() { out.push("xcode"); }
         if !self.home.join("Library/Developer/CoreSimulator").is_dir() { out.push("simulators"); }
-        if !self.trash().1 { out.extend(["folder", "screenshots", "zip"]); }
+        if !self.trash().1 { out.extend(["folder", "screenshots", "zip"]); if !out.contains(&"xcode") { out.push("xcode"); } }
         out
     }
 
     fn recipe_file(data: &Path) -> PathBuf { data.join("job-recipes.json") }
-    pub(super) fn recipes_made(data: &Path) -> Vec<Value> {
-        std::fs::read(Self::recipe_file(data)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+    fn read_made(data: &Path) -> std::io::Result<Vec<Value>> {
+        match std::fs::read(Self::recipe_file(data)) { Ok(b) => Ok(serde_json::from_slice(&b)?), Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(vec![]), Err(e) => Err(e) }
     }
+    pub(super) fn recipes_made(data: &Path) -> Vec<Value> { Self::read_made(data).unwrap_or_default() }
 
     /// Remember a recipe's job (`add`) and forget the one it replaces, or the one now gone. The job itself is already
     /// written, so a failure here only costs the link back to its recipe: `r` then says so
     pub(super) fn remember(&self, data: &Path, r: Value, gone: impl Fn(&Value) -> bool, add: Option<Value>) -> Value {
         let _g = self.recipe_lock.lock().unwrap();
-        let old = Self::recipes_made(data);
-        let new: Vec<Value> = old.iter().filter(|e| !gone(e)).cloned().chain(add).collect();
-        if new == old { return r; }
         let write = || -> std::io::Result<()> {
+            // one that can't be read is left alone, not replaced
+            let old = Self::read_made(data)?;
+            let new: Vec<Value> = old.iter().filter(|e| !gone(e)).cloned().chain(add).collect();
+            if new == old { return Ok(()); }
             std::fs::create_dir_all(data)?;
             let mut f = tempfile::NamedTempFile::new_in(data)?;
             std::io::Write::write_all(&mut f, &serde_json::to_vec_pretty(&new)?)?;
@@ -396,5 +410,6 @@ fn drive(to: &Path) -> ApiResult<String> {
     let Ok(r) = to.strip_prefix("/Volumes") else { return Ok(String::new()) };
     let Some(v) = r.components().next() else { return Ok(String::new()) };
     let v = text(&Path::new("/Volumes").join(v))?;
-    Ok(format!("[ -d {} ] || {{ echo {}; exit 1; }}; ", shq(&v), shq(&format!("{v} isn't connected"))))
+    // a folder can outlive its drive: ask what is mounted
+    Ok(format!("/sbin/mount | /usr/bin/grep -qF {} || {{ echo {}; exit 1; }}; ", shq(&format!(" on {v} (")), shq(&format!("{v} isn't connected"))))
 }

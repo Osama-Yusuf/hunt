@@ -34,7 +34,7 @@ fn touch(p: &Path) { std::fs::create_dir_all(p.parent().unwrap()).unwrap(); std:
 
 /// Run a built command as the job would, in the temp home. `%` never needs cron here
 fn go(j: &Jobs, cmd: &str) -> Out {
-    let (s, _) = j.try_script(&json!({ "command": cmd, "advanced": { "timeout": 60 } })).unwrap();
+    let (s, _) = j.try_script(&json!({ "command": cmd, "advanced": { "timeout": 60, "cwd": j.home } })).unwrap();
     real_try(&s, 60)
 }
 
@@ -151,12 +151,18 @@ fn a_clean_moves_only_old_things_to_the_trash() {
     assert_eq!(o.code, 0, "{}", o.stderr);
     for f in ["old.dmg", "it's 100%.zip", "folder/deep/x"] { assert!(h.join(".Trash").join(f).exists() && !h.join("Downloads").join(f).exists(), "{f}"); }
     for f in ["Downloads/repo/.git/HEAD", "Downloads/nested/repo/.git/HEAD", "Downloads/.hidden", "Documents/keep"] { assert!(h.join(f).exists(), "{f} stays"); }
+    // the folder became a repository after the job was made
+    touch(&h.join("Downloads/late"));
+    std::fs::create_dir(h.join("Downloads/.git")).unwrap();
+    let o = go(&j, &age(&b.command));
+    assert!(o.code == 1 && o.stdout.contains("git repository") && h.join("Downloads/late").exists(), "{}", o.stdout);
+    std::fs::remove_dir(h.join("Downloads/.git")).unwrap();
     // one new file inside keeps its folder
     touch(&h.join("Downloads/mixed/new"));
     let mixed = b.dry.replace("-ctime +30", "-ctime -1");
     assert_eq!(go(&j, &mixed).stdout, "", "something inside is newer");
     // screenshots: files by name only
-    for f in ["Screenshot 2026-01-01.png", "notes.png", "Screenshot folder/x"] { touch(&h.join("Desktop").join(f)); }
+    for f in ["Screenshot 2026-01-01.png", "notes.png", "Screenshot folder/x", "Screenshot plan.pages"] { touch(&h.join("Desktop").join(f)); }
     let b = j.recipe("screenshots", &json!({ "dir": "~/Desktop", "days": 30 }), false).unwrap();
     assert_eq!(go(&j, &age(&b.dry)).stdout.lines().count(), 1);
     // a folder that went away is a failure, not a quiet success
@@ -170,13 +176,16 @@ fn zip_keeps_the_newest_and_cargo_only_cleans_idle_targets() {
     let (j, data, _, _, log) = setup("rczip");
     let h = j.home.clone();
     touch(&h.join("Documents/a"));
-    for d in ["2025-01-01", "2025-01-02", "2025-01-03"] { touch(&h.join(format!("Backups/Documents-{d}.tar.gz"))); }
-    touch(&h.join("Backups/Documents-notes.tar.gz"));
+    let own = format!("Documents-{}", &crate::sources::uninstall::short_hash(&h.join("Documents").to_string_lossy())[..6]);
+    for d in ["2025-01-01", "2025-01-02", "2025-01-03"] { touch(&h.join(format!("Backups/{own}-{d}.tar.gz"))); }
+    // another folder of the same name saved here, and a file of theirs
+    for f in ["Documents-000000-2025-01-01.tar.gz", "Documents-notes.tar.gz"] { touch(&h.join("Backups").join(f)); }
     let o = go(&j, &j.recipe("zip", &json!({ "from": "~/Documents", "to": "~/Backups", "keep": 2 }), false).unwrap().command);
     assert_eq!(o.code, 0, "{}", o.stderr);
     let mut left: Vec<_> = std::fs::read_dir(h.join("Backups")).unwrap().flatten().map(|e| e.file_name().into_string().unwrap()).collect();
     left.sort();
-    assert!(left.len() == 3 && left[0] == "Documents-2025-01-03.tar.gz" && left[2] == "Documents-notes.tar.gz", "{left:?}");
+    let today = left.iter().filter(|f| f.starts_with(&own) && !f.contains("2025-01")).count();
+    assert!(left.len() == 4 && today == 1 && [format!("{own}-2025-01-03.tar.gz").as_str(), "Documents-000000-2025-01-01.tar.gz", "Documents-notes.tar.gz"].iter().all(|f| left.iter().any(|l| l == f)), "{left:?}");
 
     for f in ["idle/Cargo.toml", "idle/target/CACHEDIR.TAG", "idle/target/debug/build/x/out/deep", "notours/Cargo.toml", "notours/target/x"] { touch(&h.join("Projects").join(f)); }
     let c = j.recipe("cargo", &json!({ "dir": "~/Projects", "days": 30 }), false).unwrap().command;
@@ -250,6 +259,11 @@ fn a_recipe_job_is_remembered_changed_and_forgotten() {
     *j.last.lock().unwrap() = r.clone();
     j.bulk(&data, &json!({ "op": "delete", "ids": [r[0]["id"]] })).unwrap();
     assert!(Jobs::recipes_made(&data).is_empty() && !cron.lock().unwrap().contains("caffeinate"));
+    // a list that can't be read is said so, never replaced
+    std::fs::write(data.join("job-recipes.json"), "[{ cut").unwrap();
+    let r = j.create(&data, &short).unwrap();
+    assert!(r["message"].as_str().is_some_and(|m| m.contains("couldn't note")) && cron.lock().unwrap().contains("caffeinate"), "{r}");
+    assert_eq!(std::fs::read_to_string(data.join("job-recipes.json")).unwrap(), "[{ cut");
     std::fs::remove_dir_all(data.parent().unwrap()).unwrap();
 }
 
