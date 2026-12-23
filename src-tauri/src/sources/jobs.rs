@@ -1040,6 +1040,8 @@ impl Jobs {
         if !p["command"].is_null() || timeout.is_some() {
             let sh = if d.contains_key("Program") { None } else { d.get("ProgramArguments").and_then(|a| a.as_array()).and_then(|a| sh_cmd(a)) };
             let Some((old, t)) = sh else { return Err(ApiErr::bad("Only a job running /bin/sh -c can have its command edited here")) };
+            // a recipe's page is stale once the command was changed on disk
+            if p["managed"]["was"].as_str().is_some_and(|w| w != old) { return Err(ApiErr::new(409, "This job's command was changed outside its recipe. Nothing was saved")); }
             let cmd = if p["command"].is_null() { old } else { command(p)? };
             d.insert("ProgramArguments".into(), argv(&cmd, timeout.unwrap_or(t)));
         }
@@ -1049,6 +1051,8 @@ impl Jobs {
             d.extend(s);
         }
         let mkdir = self.advanced(&mut d, &p["advanced"])?;
+        // the PATH a recipe set follows its tool; the job's other variables stay
+        if let (Some(path), Some(env)) = (p["managed"]["path"].as_str(), d.get_mut("EnvironmentVariables").and_then(Value::as_object_mut)) { env.insert("PATH".into(), json!(path)); }
         backup(data, &format!("launchd.{label}"), &cur)?;
         make_dir(mkdir)?;
         let loaded = self.live(&label).0;

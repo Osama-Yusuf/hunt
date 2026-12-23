@@ -409,11 +409,11 @@
   const scheduleHTML = (p, seg, kinds) => { const esc = escape; return `<div class="jc-seg" role="radiogroup" aria-label="Schedule"><span class="jc-seg-ind"></span>${seg.map(([k, l]) => `<button type="button" role="radio" data-k="${k}" aria-checked="${p.kind === k}"${k === 'keep' || kinds.includes(k) ? '' : ' hidden'}>${l}</button>`).join('')}</div>
     <input type="hidden" name="kind" value="${p.kind}">
     <div class="jc-when">
-      <label data-kind="minutes hours" class="jc-inline">Every<input name="n" type="number" min="1" max="1440" value="${p.n}"><span data-kind="minutes">minutes</span><span data-kind="hours">hours</span></label>
-      <label data-kind="hours" class="jc-inline">at minute<input name="minute" type="number" min="0" max="59" value="${p.minute}"></label>
+      <label data-kind="minutes hours" class="jc-inline">Every<input name="n" type="number" min="1" max="1440" value="${esc(p.n)}"><span data-kind="minutes">minutes</span><span data-kind="hours">hours</span></label>
+      <label data-kind="hours" class="jc-inline">at minute<input name="minute" type="number" min="0" max="59" value="${esc(p.minute)}"></label>
       <div data-kind="weekly" class="jc-days" role="group" aria-label="Days">${[1, 2, 3, 4, 5, 6, 0].map(d => `<label class="jc-chip"><input type="checkbox" name="days" value="${d}"${daysOf(p).includes(d) ? ' checked' : ''}><span>${DAYS[d].slice(0, 3)}</span></label>`).join('')}</div>
-      <label data-kind="monthly" class="jc-inline">on day<input name="day" type="number" min="1" max="31" value="${p.day}"></label>
-      <label data-kind="daily weekly monthly" class="jc-inline">at<input name="time" type="time" value="${p.time}"></label>
+      <label data-kind="monthly" class="jc-inline">on day<input name="day" type="number" min="1" max="31" value="${esc(p.day)}"></label>
+      <label data-kind="daily weekly monthly" class="jc-inline">at<input name="time" type="time" value="${esc(p.time)}"></label>
       <label data-kind="cron" class="jc-inline jc-grow">Expression<input name="expr" class="code" value="${esc(p.expr || '')}" placeholder="m h dom mon dow"></label>
     </div>
     <div class="jc-sum"><b class="jc-sum-t"></b><div class="jc-next"></div></div>`; };
@@ -422,6 +422,8 @@
   function paintSchedule(f, v, sch, shown, keeps = '') {
     f.querySelectorAll('.jc-seg button').forEach(b => { if (b.dataset.k !== 'keep') b.hidden = !shown.includes(b.dataset.k); b.setAttribute('aria-checked', b.dataset.k === v.kind); });
     f.querySelectorAll('[data-kind]').forEach(x => { x.hidden = !x.dataset.kind.split(' ').includes(v.kind); });
+    // a bad number left in a field that no longer shows would hold the form back
+    f.querySelectorAll('.jc-when [data-kind][hidden] input').forEach(i => { if (i.validity?.valid === false) i.value = i.defaultValue; });
     f.querySelector('.jc-sum-t').textContent = v.kind === 'keep' ? keeps : summary(v);
     f.querySelector('.jc-next').html = (v.kind === 'keep' ? [] : nextRuns(v, new Date(), 3, sch)).map((d, i) => `<span style="--i:${i}">${fmtRun(d)}</span>`).join('');
     const b = f.querySelector('.jc-seg [aria-checked="true"]:not([hidden])'), ind = f.querySelector('.jc-seg-ind');
@@ -1119,7 +1121,9 @@
     return acts;
   }
 
-  const api = { render, pick, rowHTML, menuHTML, actionsOf, scoped, filtersFor, reveal, setSystem(on) { showSystem = !!on; try { localStorage.setItem('hunt:jobs-system', on ? '1' : '0'); } catch {} render(); }, bulk, toggle, schedule, toSchedule, fromSchedule, nextRuns, summary, slug, labelError, uniqueLabel, plistXML, plistOf, cronLine, cleanersFor, cleanerForStorage, autoCleaner, scheduleToSend, TEMPLATES, stepError, firstBad, cleanerSizes, tplPlan, STEPS, commandOf, presetsFor, schedWhy, formHTML, PRESETS, SCHED_HINT, scheduleHTML, scheduleVals, paintSchedule, scheduleKey, wirePaths, debounce, probe, data, editable, status, flash: k => { flash = k; hidden.set('jobs', k, null); render(); }, confirmAct, doAct, fmtRun, defaults, act, viewLog: id => sourceAction('jobs', 'log', { id }), create: o => form(null, o || {}), edit: id => {
+  const api = { render, pick, rowHTML, menuHTML, actionsOf, scoped, filtersFor, reveal, setSystem(on) { showSystem = !!on; try { localStorage.setItem('hunt:jobs-system', on ? '1' : '0'); } catch {} render(); }, bulk, toggle, schedule, toSchedule, fromSchedule, nextRuns, summary, slug, labelError, uniqueLabel, plistXML, plistOf, cronLine, cleanersFor, cleanerForStorage, autoCleaner, scheduleToSend, TEMPLATES, stepError, firstBad, cleanerSizes, tplPlan, STEPS, commandOf, presetsFor, schedWhy, formHTML, PRESETS, SCHED_HINT, scheduleHTML, scheduleVals, paintSchedule, scheduleKey, wirePaths, debounce, probe, data, editable, status, show(j) { // whatever was hiding it
+    flash = made(j); filter = 'all'; hidden.set('jobs', hideKey(j), null); document.getElementById('clearBtn')?.click(); render();
+  }, confirmAct, doAct, fmtRun, defaults, act, viewLog: id => sourceAction('jobs', 'log', { id }), create: o => form(null, o || {}), edit: id => {
     const j = data().find(x => x.id === id);
     if (j) j.recipe && !j.recipe.edited && window.HuntRecipes?.has(j.recipe.id) ? HuntRecipes.open({ job: j }) : form(j);
   }, leave() { details.clear(); open = null; }, setFilter(f) { filter = f; try { localStorage.setItem('hunt:jobs-filter', f); } catch {} render(); } };

@@ -91,7 +91,7 @@ html[data-theme="light"] .gal { box-shadow: 0 24px 64px rgba(15,23,42,.18), 0 4p
 .gal-row .gal-tile { transition: transform .25s cubic-bezier(.3,1.5,.5,1); }
 .gal-row:hover .gal-tile { transform: scale(1.05); transform-origin: center; }
 .gal-row-t { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
-.gal-row-t b { font-size: .86rem; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gal-row-t b { font-size: .86rem; font-weight: 600; line-height: 1.3; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
 .gal-row-t span { font-size: .76rem; line-height: 1.35; color: var(--text-muted); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
 .gal-get, .gal-on, .gal-badge { flex: none; font-size: .74rem; font-weight: 600; white-space: nowrap; }
 .gal-get { padding: 5px 13px; border-radius: 999px; color: var(--accent); background: color-mix(in srgb, var(--accent) 13%, transparent); transition: background .15s, color .15s; }

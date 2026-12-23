@@ -212,7 +212,7 @@
       const box = $('.rc-file'), sum = box.querySelector('summary'), sched = J().toSchedule(v, s);
       sum.textContent = s === 'cron' ? 'The line added to your crontab' : `The file: ~/Library/LaunchAgents/${label()}.plist`;
       // an edit's untouched schedule stays as it is on disk
-      const when = sched || {}, env = job ? job.env : { PATH: check?.path || '' }, log = job ? job.stdout : `~/Library/Logs/Hunt/${label()}.log`;
+      const when = sched || {}, env = { ...job?.env, PATH: check?.path || '' }, log = job ? job.stdout : `~/Library/Logs/Hunt/${label()}.log`;
       box.hidden = v.kind === 'keep' && s !== 'cron';
       box.querySelector('pre').textContent = !check?.command ? '' : s === 'cron' ? J().cronLine(v.kind === 'keep' ? job.schedule.cron : sched || '', check.command)
         : J().plistXML(J().plistOf({ label: label(), command: check.command, schedule: when, env, log }, home));
@@ -288,7 +288,7 @@
         title: was ? 'Saved' : 'It’s on your schedule',
         text: `${v.kind === 'keep' ? J().schedule(was.schedule, was.scope) : J().summary(v)}.${next ? ` Next run: ${J().fmtRun(next)}.` : ''}`,
         actions: [s === 'launchd' && { label: 'Run it now', run: async () => { const j = mine(); if (!j) throw new Error('One moment, Hunt is still reading the new job'); await J().doAct(j, 'run'); } },
-          { label: 'Show in Jobs', run: () => { const j = mine(); g.HuntGallery.close(); if (j) J().flash(j.kind === 'cron' ? j.program : j.label); } }].filter(Boolean),
+          { label: 'Show in Jobs', run: () => { const j = mine(); g.HuntGallery.close(); if (j) J().show(j); } }].filter(Boolean),
       };
     }
 

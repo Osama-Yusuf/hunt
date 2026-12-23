@@ -194,7 +194,7 @@ impl Jobs {
                 note = private_note(home, &[&d]);
                 let d = shq(&text(&d)?);
                 // each Cargo.toml with a target folder of its own that no build touched since
-                let each = |run: &str| format!(r#"/bin/ls {d} >/dev/null || exit 1; {FIND} {d} -maxdepth 5 \( -name node_modules -o -name .git -o -name target \) -prune -o -type f -name Cargo.toml -print0 | /usr/bin/xargs -0 -n 1 /bin/sh -c 't=$(/usr/bin/dirname "$1")/target; [ -f "$t/CACHEDIR.TAG" ] && [ ! -L "$t" ] || exit 0; x=$({FIND} "$t" -maxdepth 3 -mtime -{days}) || exit 1; [ -n "$x" ] || {run}' {t}"#);
+                let each = |run: &str| format!(r#"/bin/ls {d} >/dev/null || exit 1; {FIND} {d} -maxdepth 5 \( -name node_modules -o -name .git -o -name target \) -prune -o -type f -name Cargo.toml -print0 | /usr/bin/xargs -0 -n 1 /bin/sh -c 't=$(/usr/bin/dirname "$1")/target; [ -f "$t/CACHEDIR.TAG" ] && [ ! -L "$t" ] || exit 0; x=$({FIND} "$t" -mtime -{days} -print -quit) || exit 1; [ -n "$x" ] || {run}' {t}"#);
                 (each(r#""$0" clean --manifest-path "$1" --target-dir "$t""#), each(r#"/usr/bin/du -sh "$t""#))
             }
             "docker" => {
@@ -216,8 +216,9 @@ impl Jobs {
                 let (t, d) = (tool("git"), own(&raw_dir("dir")?)?);
                 note = private_note(home, &[&d]);
                 let d = shq(&text(&d)?);
-                let list = format!("/bin/ls {d} >/dev/null || exit 1; {FIND} {d} -maxdepth 5 -name node_modules -prune -o -type d -name .git -prune -print");
-                (format!(r#"{list}0 | /usr/bin/xargs -0 -n 1 /bin/sh -c 'cd "$1/.." || exit 1; echo "$PWD"; GIT_TERMINAL_PROMPT=0 "$0" fetch --all --prune --quiet' {t}"#), list)
+                // .git is a file in a worktree or a submodule
+                let list = format!("/bin/ls {d} >/dev/null || exit 1; {FIND} {d} -maxdepth 5 -name node_modules -prune -o -name .git -prune -print");
+                (format!(r#"{list}0 | /usr/bin/xargs -0 -n 1 /bin/sh -c 'cd "$(/usr/bin/dirname "$1")" || exit 1; echo "$PWD"; GIT_TERMINAL_PROMPT=0 "$0" fetch --all --prune --quiet' {t}"#), list)
             }
             "backup" => {
                 let (from, to) = (own(&raw_dir("from")?)?, dest(&one_line(p, "to", "where to save")?)?);
@@ -249,7 +250,7 @@ impl Jobs {
                 let url = one_line(p, "url", "the address")?;
                 let ok = tauri::Url::parse(&url).is_ok_and(|u| matches!(u.scheme(), "http" | "https") && u.host_str().is_some_and(|h| !h.is_empty()));
                 if !ok && !demo { return Err(ApiErr::bad("Start with https:// or http://")); }
-                let curl = format!("/usr/bin/curl -fsSL --retry 2 -m 20 -o /dev/null --url {}", shq(&url));
+                let curl = format!("/usr/bin/curl -gfsSL --retry 2 -m 20 -o /dev/null --url {}", shq(&url));
                 let f = format!(r#""$HOME/Library/Caches/Hunt/site-{}""#, short_hash(&url));
                 // one notification when it goes down and one when it is back, none while this Mac is offline
                 (format!(r#"/bin/mkdir -p "$HOME/Library/Caches/Hunt"; w=$(/bin/cat {f} 2>/dev/null); if {curl}; then s=up; elif /usr/bin/curl -s -m 10 -o /dev/null http://captive.apple.com; then s=down; else echo "This Mac is offline: skipped"; exit 0; fi; if [ "$s" != "$w" ]; then echo "$(/bin/date) $s"; echo $s > {f}; if [ $s = down ]; then {}; elif [ -n "$w" ]; then {}; fi; fi; [ $s = up ]"#,
@@ -298,7 +299,8 @@ impl Jobs {
         let command = line(&b, scheduler, label)?;
         let mut q = p.clone();
         q["command"] = json!(command);
-        if scheduler == "launchd" && old.is_none() { q["advanced"] = json!({ "env": { "PATH": b.path }, "log": format!("~/Library/Logs/Hunt/{label}.log") }); }
+        if old.is_some() { q["managed"] = json!({ "was": old.map(|j| &j["recipe"]["command"]), "path": b.path }); }
+        else if scheduler == "launchd" { q["advanced"] = json!({ "env": { "PATH": b.path }, "log": format!("~/Library/Logs/Hunt/{label}.log") }); }
         Ok(Some((q, json!({ "kind": scheduler, "label": label, "command": command, "id": id, "params": params }))))
     }
 
@@ -363,7 +365,7 @@ impl Jobs {
         for j in jobs {
             let Some(e) = made.iter().rev().find(|e| Self::made_by(e, j)) else { continue };
             let now = if j["kind"] == "cron" { e["command"].as_str().map(String::from) } else { j["args"].as_array().and_then(|a| sh_cmd(a)).map(|c| c.0) };
-            j["recipe"] = json!({ "id": e["id"], "params": e["params"], "label": e["label"], "edited": now.as_deref() != e["command"].as_str() });
+            j["recipe"] = json!({ "id": e["id"], "params": e["params"], "label": e["label"], "command": e["command"], "edited": now.as_deref() != e["command"].as_str() });
         }
     }
 }

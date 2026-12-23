@@ -102,6 +102,7 @@ fn hostile_names_are_only_ever_names() {
         let from = h.join("Projects").join(name);
         touch(&from.join("sub/file $x 'y'.txt"));
         touch(&from.join("repo '1'/.git/HEAD"));
+        touch(&from.join("worktree/.git"));
         let (f, to) = (format!("~/Projects/{name}"), format!("~/Backups/{name}"));
         let run = |id: &str, p: Value| { let c = j.recipe(id, &p, false).unwrap().command; let o = go(&j, &c); assert_eq!(o.code, 0, "{id} {name}: {c}\n{}{}", o.stdout, o.stderr); o };
         run("backup", json!({ "from": f, "to": to }));
@@ -110,7 +111,7 @@ fn hostile_names_are_only_ever_names() {
         assert!(Path::new(o.stdout.trim()).is_file() && o.stdout.contains(name), "{name}: {}", o.stdout);
         let _ = std::fs::remove_file(&log);
         run("git-fetch", json!({ "dir": f }));
-        assert_eq!(std::fs::read_to_string(&log).unwrap().trim(), "git fetch|--all|--prune|--quiet|", "{name}");
+        assert_eq!(std::fs::read_to_string(&log).unwrap().lines().filter(|l| *l == "git fetch|--all|--prune|--quiet|").count(), 2, "{name}");
         // cron stores % as \% and reads it back: what it runs is the same line
         let l = line(&j.recipe("backup", &json!({ "from": f, "to": to }), true).unwrap(), "cron", "dev.hunt.x").unwrap();
         assert!(l.contains(&name.replace('\'', r"'\''")), "{l}");
@@ -177,7 +178,7 @@ fn zip_keeps_the_newest_and_cargo_only_cleans_idle_targets() {
     left.sort();
     assert!(left.len() == 3 && left[0] == "Documents-2025-01-03.tar.gz" && left[2] == "Documents-notes.tar.gz", "{left:?}");
 
-    for f in ["idle/Cargo.toml", "idle/target/CACHEDIR.TAG", "notours/Cargo.toml", "notours/target/x"] { touch(&h.join("Projects").join(f)); }
+    for f in ["idle/Cargo.toml", "idle/target/CACHEDIR.TAG", "idle/target/debug/build/x/out/deep", "notours/Cargo.toml", "notours/target/x"] { touch(&h.join("Projects").join(f)); }
     let c = j.recipe("cargo", &json!({ "dir": "~/Projects", "days": 30 }), false).unwrap().command;
     let _ = std::fs::remove_file(&log);
     assert_eq!(go(&j, &c).code, 0);
@@ -219,6 +220,13 @@ fn a_recipe_job_is_remembered_changed_and_forgotten() {
     let d: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
     assert!(d["ProgramArguments"][2].as_str().unwrap().contains("-ctime +90") && d["StartCalendarInterval"]["Hour"] == 10 && d["EnvironmentVariables"]["PATH"].is_string());
     assert_eq!((row(&d)["recipe"]["params"]["days"].clone(), row(&d)["recipe"]["edited"].clone()), (json!(90), json!(false)));
+    // the row was read before someone changed the command by hand: their version stays
+    let mut stale = row(&d);
+    stale["recipe"]["command"] = json!("what it was");
+    *j.last.lock().unwrap() = vec![stale];
+    let e = j.save(&data, &json!({ "id": id, "recipe": { "id": "folder", "params": { "dir": "~/Downloads", "days": 5 } } })).unwrap_err();
+    assert!(e.msg.contains("changed outside"), "{e}");
+    *j.last.lock().unwrap() = vec![row(&d)];
     assert!(j.save(&data, &json!({ "id": id, "recipe": { "id": "pnpm", "params": {} } })).is_err(), "not that job's recipe");
     j.delete(&data, &json!({ "id": id })).unwrap();
     assert!(!path.exists() && Jobs::recipes_made(&data).is_empty());
