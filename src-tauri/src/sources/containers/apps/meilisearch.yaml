@@ -1,0 +1,15 @@
+# Installed by Hunt and yours to edit. Ports, passwords and folders are in .env next to this file.
+services:
+  meilisearch:
+    image: getmeili/meilisearch:v1.60.2
+    restart: unless-stopped
+    ports:
+      - "${BIND}:${PORT}:7700"
+    environment:
+      MEILI_MASTER_KEY: ${MASTER_KEY}
+      MEILI_ENV: development
+      MEILI_NO_ANALYTICS: "true"
+    volumes:
+      - data:/meili_data
+volumes:
+  data:

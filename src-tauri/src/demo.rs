@@ -116,6 +116,9 @@ impl DemoData {
         Ok(())
     }
 
+    /// A container a pretend install started
+    pub fn add_container(&self, row: Value) { rows(&mut self.lock()["containers"]["containers"]).push(row); }
+
     pub fn action(&self, source: &str, name: &str, p: &Value) -> ApiResult {
         if (source, name) == ("home", "kill") {
             let pid = crate::util::pid_of(&p["pid"]).ok_or_else(|| ApiErr::bad("Invalid PID"))?;
@@ -334,6 +337,7 @@ fn change_stack(list: &mut Vec<Value>, stack: &str, op: &str) -> ApiResult<()> {
 pub fn read_action(source: &str, name: &str) -> bool {
     matches!((source, name),
         ("home", "top" | "usage" | "usageInfo" | "usageClear" | "usageReveal" | "netKeep")
+        | ("containers", "apps" | "appPlan" | "appFolder" | "appInstall" | "appProgress" | "appCancel" | "appSecrets" | "appUninstall")
         | ("jobs", "detail" | "probe" | "which" | "complete" | "dryrun" | "name")
         | ("machines", "usage" | "portPhone" | "portHealth")
         | ("storage", "tree" | "clean")

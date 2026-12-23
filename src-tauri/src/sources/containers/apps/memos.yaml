@@ -1,0 +1,11 @@
+# Installed by Hunt and yours to edit. Ports, passwords and folders are in .env next to this file.
+services:
+  memos:
+    image: neosmemo/memos:26.11.3
+    restart: unless-stopped
+    ports:
+      - "${BIND}:${PORT}:5230"
+    volumes:
+      - data:/var/opt/memos
+volumes:
+  data:
