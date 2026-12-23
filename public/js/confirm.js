@@ -37,6 +37,11 @@ function confirmDialog(message, detail = '', okLabel = 'Kill', value, calm = fal
     const onKey = (e) => {
       e.stopPropagation(); // keep page shortcuts out while open
       if (e.key === 'Escape') done(false);
+      if (e.key === 'Tab') { // stays in the question
+        const all = [asking && input, no, yes].filter(Boolean), i = all.indexOf(document.activeElement);
+        e.preventDefault();
+        all[(i + (e.shiftKey ? all.length - 1 : 1)) % all.length].focus();
+      }
       if (asking && e.key === 'Enter' && e.target === input) done(true);
     };
     yes.onclick = () => done(true);

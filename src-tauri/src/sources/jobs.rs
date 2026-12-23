@@ -12,6 +12,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::Duration;
 
+mod recipes;
+
 const T: Duration = Duration::from_secs(5);
 const KEYS: [&str; 11] = ["Label", "WorkingDirectory", "EnvironmentVariables", "Program", "ProgramArguments", "StandardOutPath", "StandardErrorPath", "StartInterval", "StartCalendarInterval", "RunAtLoad", "KeepAlive"];
 /// plist path -> (mtime, plist as JSON): plutil runs again only when the file changes
@@ -23,9 +25,17 @@ pub type Tryer = std::sync::Arc<dyn Fn(&str, u64) -> Out + Send + Sync>;
 
 /// The process group of the running Run once now, for Stop
 static TRY_PG: Mutex<Option<i32>> = Mutex::new(None);
+/// One at a time, so Stop can only ever mean this one
+static TRY_ONE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 /// `/bin/sh -c script` in its own process group. At the timeout the whole group is killed; after a normal
 /// exit too, so a backgrounded child holding the pipes can't keep us waiting
+/// Whether it exited, without reaping it (WNOWAIT): the zombie keeps the group id ours until the group is killed
+pub(crate) fn exited(pid: i32) -> bool {
+    let mut i: libc::siginfo_t = unsafe { std::mem::zeroed() };
+    unsafe { libc::waitid(libc::P_PID, pid as libc::id_t, &mut i, libc::WEXITED | libc::WNOHANG | libc::WNOWAIT) == 0 && i.si_pid != 0 }
+}
+
 fn real_try(script: &str, secs: u64) -> Out {
     use std::io::Read;
     use std::os::unix::process::CommandExt;
@@ -46,11 +56,8 @@ fn real_try(script: &str, secs: u64) -> Out {
     };
     let (o, e) = (read(child.stdout.take().map(|x| Box::new(x) as _)), read(child.stderr.take().map(|x| Box::new(x) as _)));
     let end = std::time::Instant::now() + Duration::from_secs(secs);
-    // see the exit without reaping (WNOWAIT): the zombie keeps the group id ours until the group is killed
-    let exited = || { let mut i: libc::siginfo_t = unsafe { std::mem::zeroed() };
-        unsafe { libc::waitid(libc::P_PID, pg as libc::id_t, &mut i, libc::WEXITED | libc::WNOHANG | libc::WNOWAIT) == 0 && i.si_pid != 0 } };
     let late = loop {
-        if exited() { break false; }
+        if exited(pg) { break false; }
         if std::time::Instant::now() >= end { break true; }
         std::thread::sleep(Duration::from_millis(20));
     };
@@ -72,10 +79,12 @@ pub struct Jobs { last: Mutex<Vec<Value>>, plists: Mutex<Cache>, names: Mutex<Ca
     #[cfg(test)]
     pub bins: Option<PathBuf>,
     /// held across every crontab read-modify-write so two edits can't drop each other's line
-    cron_lock: Mutex<()> }
+    cron_lock: Mutex<()>,
+    /// held across every change to the list of jobs recipes made
+    recipe_lock: Mutex<()> }
 
 impl Default for Jobs {
-    fn default() -> Self { Jobs { last: Default::default(), plists: Default::default(), names: Default::default(), runner: Box::new(real_run), tryer: std::sync::Arc::new(real_try), #[cfg(test)] bins: None, home: home(), cron_lock: Default::default() } }
+    fn default() -> Self { Jobs { last: Default::default(), plists: Default::default(), names: Default::default(), runner: Box::new(real_run), tryer: std::sync::Arc::new(real_try), #[cfg(test)] bins: None, home: home(), cron_lock: Default::default(), recipe_lock: Default::default() } }
 }
 
 fn real_run(file: &str, args: &[&str], stdin: Option<&str>) -> Out {
@@ -412,6 +421,7 @@ impl Jobs {
                 }
             }
             if cron.code == 0 { jobs.extend(parse_crontab(&cron.stdout)); }
+            Self::mark_recipes(&c.data, &mut jobs);
             jobs
         };
         *self.last.lock().unwrap() = jobs.clone();
@@ -421,7 +431,7 @@ impl Jobs {
     }
 
     pub(super) fn quiet(name: &str) -> bool {
-        matches!(name, "detail" | "reveal" | "probe" | "which" | "complete" | "dryrun" | "pick" | "try" | "log")
+        matches!(name, "detail" | "reveal" | "probe" | "which" | "complete" | "dryrun" | "pick" | "try" | "log" | "recipes" | "recipeCheck" | "recipeTry")
     }
 
     pub async fn action(&self, c: &Ctx, name: &str, p: &Value) -> ApiResult<Value> {
@@ -433,14 +443,19 @@ impl Jobs {
             "complete" => return Ok(if c.demo { json!({ "items": [] }) } else { self.complete(p) }),
             "name" => return Ok(json!({ "name": label_name(p["label"].as_str().unwrap_or("")) })),
             "dryrun" => return tokio::task::block_in_place(|| self.dryrun(p, c.demo)),
+            "recipes" => return Ok(json!({ "missing": tokio::task::block_in_place(|| self.recipe_missing(c.demo)) })),
+            "recipeCheck" => return tokio::task::block_in_place(|| self.recipe_check(p, c.demo)),
+            "recipeTry" if c.demo => return Ok(recipes::demo_dry(p)),
             "pick" | "try" | "tryStop" | "log" if c.demo => return Err(ApiErr::new(403, "Disabled in demo mode")),
             "pick" => return self.pick(p).await,
             "log" => return self.open_log(p).await,
-            "try" => {
+            "try" | "recipeTry" => {
                 // off the async workers: a run can take minutes
-                let (s, secs) = self.try_script(p)?;
+                let (s, secs) = if name == "try" { self.try_script(p) } else { self.recipe_dry(p) }?;
+                // a run just stopped needs a moment to end
+                let Ok(one) = tokio::time::timeout(Duration::from_secs(3), TRY_ONE.lock()).await else { return Err(ApiErr::new(409, "Another test run is still going. Stop it or let it finish")) };
                 let t = self.tryer.clone();
-                let o = tokio::task::spawn_blocking(move || t(&s, secs)).await.unwrap_or_default();
+                let o = tokio::task::spawn_blocking(move || { let _one = one; t(&s, secs) }).await.unwrap_or_default();
                 return Ok(json!({ "code": o.code, "stdout": o.stdout, "stderr": o.stderr }));
             }
             "tryStop" => { if let Some(pg) = *TRY_PG.lock().unwrap() { unsafe { libc::killpg(pg, libc::SIGKILL); } } return Ok(json!({})); }
@@ -601,15 +616,15 @@ fn in_repo(dir: &Path, top: &Path) -> bool {
 const TOOLS: [&str; 11] = ["pnpm", "npm", "yarn", "brew", "go", "pip3", "docker", "rsync", "restic", "git", "ditto"];
 
 /// Copy `bytes` to <data>/jobs-backup/<key>.<ns>.bak and keep the newest KEEP for that key
-pub fn backup(data: &Path, key: &str, bytes: &[u8]) -> ApiResult<()> {
-    let dir = data.join("jobs-backup");
-    std::fs::create_dir_all(&dir).map_err(io)?;
+pub fn backup(data: &Path, key: &str, bytes: &[u8]) -> ApiResult<()> { backup_in(&data.join("jobs-backup"), key, bytes) }
+pub fn backup_in(dir: &Path, key: &str, bytes: &[u8]) -> ApiResult<()> {
+    std::fs::create_dir_all(dir).map_err(io)?;
     let mut ns = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos();
     let name = |ns: u128| dir.join(format!("{key}.{ns:020}.bak"));
-    let mut staged = tempfile::NamedTempFile::new_in(&dir).map_err(io)?;
+    let mut staged = tempfile::NamedTempFile::new_in(dir).map_err(io)?;
     std::io::Write::write_all(&mut staged, bytes).map_err(io)?;
     staged.as_file().sync_all().map_err(io)?;
-    if std::fs::read(staged.path()).map_err(io)? != bytes { return Err(ApiErr::bad("Could not verify job backup")); }
+    if std::fs::read(staged.path()).map_err(io)? != bytes { return Err(ApiErr::bad("Could not verify the backup")); }
     loop {
         match staged.persist_noclobber(name(ns)) {
             Ok(_) => break,
@@ -617,8 +632,8 @@ pub fn backup(data: &Path, key: &str, bytes: &[u8]) -> ApiResult<()> {
             Err(e) => return Err(io(e.error)),
         }
     }
-    std::fs::File::open(&dir).and_then(|f| f.sync_all()).map_err(io)?;
-    let mut old: Vec<_> = std::fs::read_dir(&dir).map_err(io)?.flatten().map(|e| e.path())
+    std::fs::File::open(dir).and_then(|f| f.sync_all()).map_err(io)?;
+    let mut old: Vec<_> = std::fs::read_dir(dir).map_err(io)?.flatten().map(|e| e.path())
         .filter(|p| p.file_name().and_then(|n| n.to_str()).and_then(|n| n.strip_prefix(key)?.strip_prefix('.')?.strip_suffix(".bak"))
             .is_some_and(|t| t.len() == 20 && t.bytes().all(|b| b.is_ascii_digit()))).collect();
     old.sort();
@@ -962,6 +977,12 @@ impl Jobs {
     }
 
     pub fn create(&self, data: &Path, p: &Value) -> ApiResult<Value> {
+        let (q, entry) = self.with_recipe(p, None)?.map_or((p.clone(), None), |(q, e)| (q, Some(e)));
+        let r = self.create_job(data, &q)?;
+        Ok(self.remember(data, r, |e| e["kind"] == p["scheduler"] && e["label"] == p["label"], entry))
+    }
+
+    fn create_job(&self, data: &Path, p: &Value) -> ApiResult<Value> {
         let cmd = match self.clean_cmd(p)? { Some(c) => c, None => command(p)? };
         match p["scheduler"].as_str() {
             Some("launchd") => {
@@ -1001,6 +1022,12 @@ impl Jobs {
     /// Change a job's command and schedule (a null schedule keeps it). The label stays: it names the plist
     pub fn save(&self, data: &Path, p: &Value) -> ApiResult<Value> {
         let j = self.job(p)?;
+        let Some((q, entry)) = self.with_recipe(p, Some(&j))? else { return self.save_job(data, p, &j) };
+        let r = self.save_job(data, &q, &j)?;
+        Ok(self.remember(data, r, |e| Self::made_by(e, &j), Some(entry)))
+    }
+
+    fn save_job(&self, data: &Path, p: &Value, j: &Value) -> ApiResult<Value> {
         if p["command"].is_null() && p["schedule"].is_null() && p["advanced"].is_null() { return Ok(json!({ "message": "Nothing changed" })); }
         if j["kind"] == "cron" {
             // no command sent: it didn't change, so its text stays byte for byte
@@ -1009,7 +1036,7 @@ impl Jobs {
             let off = if j["loaded"] == false { OFF } else { "" };
             return self.edit_cron(data, j["id"].as_str().unwrap_or(""), |l| format!("{off}{when} {}", cmd.unwrap_or_else(|| cron_split(l).1.to_string())), false);
         }
-        let (label, path) = self.user_job(data, &j)?;
+        let (label, path) = self.user_job(data, j)?;
         let path = self.guard("user", &path)?;
         let cur = std::fs::read(&path).map_err(io)?;
         let conv = (self.runner)(PLUTIL, &["-convert", "json", "-o", "-", &path.to_string_lossy()], None);
@@ -1020,6 +1047,8 @@ impl Jobs {
         if !p["command"].is_null() || timeout.is_some() {
             let sh = if d.contains_key("Program") { None } else { d.get("ProgramArguments").and_then(|a| a.as_array()).and_then(|a| sh_cmd(a)) };
             let Some((old, t)) = sh else { return Err(ApiErr::bad("Only a job running /bin/sh -c can have its command edited here")) };
+            // a recipe's page is stale once the command was changed on disk
+            if p["managed"]["was"].as_str().is_some_and(|w| w != old) { return Err(ApiErr::new(409, "This job's command was changed outside its recipe. Nothing was saved")); }
             let cmd = if p["command"].is_null() { old } else { command(p)? };
             d.insert("ProgramArguments".into(), argv(&cmd, timeout.unwrap_or(t)));
         }
@@ -1029,6 +1058,8 @@ impl Jobs {
             d.extend(s);
         }
         let mkdir = self.advanced(&mut d, &p["advanced"])?;
+        // the PATH a recipe set follows its tool; the job's other variables stay
+        if let (Some(path), Some(env)) = (p["managed"]["path"].as_str(), d.get_mut("EnvironmentVariables").and_then(Value::as_object_mut)) { env.insert("PATH".into(), json!(path)); }
         backup(data, &format!("launchd.{label}"), &cur)?;
         make_dir(mkdir)?;
         let loaded = self.live(&label).0;
@@ -1089,6 +1120,7 @@ impl Jobs {
         if !cron.is_empty() {
             // all or nothing: a crontab that changed refuses the batch before any launchd job is touched
             done += self.edit_crons(data, &cron, |l| (op != "delete").then(|| cron_toggle_line(l, op == "enable")))?;
+            if op == "delete" { self.remember(data, json!({}), |e| jobs.iter().any(|j| j["kind"] == "cron" && Self::made_by(e, j)), None); }
         }
         for j in jobs.iter().filter(|j| j["kind"] != "cron") {
             let one = json!({ "id": j["id"], "enable": op == "enable" });
@@ -1117,8 +1149,13 @@ impl Jobs {
 
     pub fn delete(&self, data: &Path, p: &Value) -> ApiResult<Value> {
         let j = self.job(p)?;
+        let r = self.delete_job(data, &j)?;
+        Ok(self.remember(data, r, |e| Self::made_by(e, &j), None))
+    }
+
+    fn delete_job(&self, data: &Path, j: &Value) -> ApiResult<Value> {
         if j["kind"] == "cron" { return self.edit_cron(data, j["id"].as_str().unwrap_or(""), |l| l.to_string(), true); }
-        let (label, path) = self.user_job(data, &j)?;
+        let (label, path) = self.user_job(data, j)?;
         let path = self.guard("user", &path)?;
         backup(data, &format!("launchd.{label}"), &std::fs::read(&path).map_err(io)?)?;
         if j["loaded"] == true { self.stop(&label)?; }
@@ -1557,7 +1594,11 @@ mod tests {
         let home = root.join("home").canonicalize().unwrap();
         let c = calls.clone();
         let tryer: Tryer = std::sync::Arc::new(move |s, t| { c.lock().unwrap().push(format!("/bin/sh -c {s} ({t}s)")); Out::default() });
-        (Jobs { last: Default::default(), plists: Default::default(), names: Default::default(), runner, tryer, bins: None, home, cron_lock: Default::default() }, root.join("data"), calls, cron)
+        (Jobs { last: Default::default(), plists: Default::default(), names: Default::default(), runner, tryer, bins: None, home, cron_lock: Default::default(), recipe_lock: Default::default() }, root.join("data"), calls, cron)
+    }
+
+    mod recipe_tests {
+        include!("jobs/recipe_tests.rs");
     }
 
     mod migration_tests {

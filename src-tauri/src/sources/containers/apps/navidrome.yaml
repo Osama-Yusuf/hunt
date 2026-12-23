@@ -1,0 +1,18 @@
+# Installed by Hunt and yours to edit. Ports, passwords and folders are in .env next to this file.
+services:
+  navidrome:
+    image: deluan/navidrome:0.66.0
+    restart: unless-stopped
+    ports:
+      - "${BIND}:${PORT}:4533"
+    environment:
+      ND_LOGLEVEL: info
+      TZ: ${TZ}
+    volumes:
+      - data:/data
+      - type: bind
+        source: ${MUSIC}
+        target: /music
+        read_only: true
+volumes:
+  data:

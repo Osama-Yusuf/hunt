@@ -1,0 +1,21 @@
+# Installed by Hunt and yours to edit. Ports, passwords and folders are in .env next to this file.
+services:
+  mongodb:
+    image: mongo:8.3.18
+    restart: unless-stopped
+    ports:
+      - "${BIND}:${PORT}:27017"
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: ${DB_USER}
+      MONGO_INITDB_ROOT_PASSWORD: ${DB_PASSWORD}
+    volumes:
+      - data:/data/db
+      - config:/data/configdb
+    healthcheck:
+      test: ['CMD-SHELL', 'mongosh "mongodb://$$HOSTNAME/admin" -u $$MONGO_INITDB_ROOT_USERNAME -p $$MONGO_INITDB_ROOT_PASSWORD --quiet --eval "db.hello().ok"']
+      interval: 5s
+      timeout: 5s
+      retries: 40
+volumes:
+  data:
+  config:

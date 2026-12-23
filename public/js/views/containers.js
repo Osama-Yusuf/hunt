@@ -17,6 +17,9 @@
     list: svg('<line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><circle cx="4" cy="6" r="1"/><circle cx="4" cy="12" r="1"/><circle cx="4" cy="18" r="1"/>'),
     term: svg('<polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/>'),
     down: svg('<path d="M18 6 6 18"/><path d="m6 6 12 12"/>'),
+    apps: svg('<rect x="3" y="3" width="7.5" height="7.5" rx="2"/><rect x="13.5" y="3" width="7.5" height="7.5" rx="2"/><rect x="3" y="13.5" width="7.5" height="7.5" rx="2"/><path d="M17.25 13.5v7.5M13.5 17.25H21"/>', 15),
+    open: svg('<path d="M14 4h6v6"/><path d="M20 4 10 14"/><path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/>'),
+    key: svg('<circle cx="7.5" cy="15.5" r="4.5"/><path d="m11 12 9-9M16 7l3 3"/>'),
   };
 
   // Sub-tabs and their filters; the choice survives refresh (per-window, so localStorage)
@@ -164,7 +167,7 @@
     // A compose project: its services at a glance, and the stack-wide actions
     stacks: (regions, list) => table(regions, 'ctr-table stk-table', '<th>Stack</th><th>Services</th><th>Ports</th><th>CPU</th><th>Memory</th><th class="col-user">Last ran</th><th class="col-user">Created</th><th></th>',
       list.map((s, i) => [KEY.stacks(s), `<tr data-key="s:${esc(s.name)}">
-        <td class="col-name"><div class="stk-name"><b class="trunc">${esc(s.name)}</b>${s.dir ? `<span class="code trunc dim" title="${esc(s.dir)}">${esc(tildify(s.dir))}</span>` : ''}</div></td>
+        <td class="col-name"><div class="stk-name"><span class="path-cell"><b class="trunc">${esc(s.name)}</b>${s.app?.update ? '<span class="chip chip-agent" title="Hunt has a newer version. Choose Update in the menu">update</span>' : ''}</span>${s.app ? `<span class="trunc dim">${esc(s.app.app)}, installed by Hunt</span>` : s.dir ? `<span class="code trunc dim" title="${esc(s.dir)}">${esc(tildify(s.dir))}</span>` : ''}</div></td>
         <td><div class="stk-svcs">${s.services.map(x => `<span class="stk-svc ${x.state === 'running' ? 'on' : x.state === 'restarting' ? 'bad' : ''}" title="${esc(x.name)} · ${esc(x.image)}\n${esc(x.status)}"><i></i>${esc(x.name)}</span>`).join('')}</div>
           <span class="stk-count">${s.running}/${s.total} running</span></td>
         <td>${s.ports.map(p => `<a href="http://localhost:${p}" target="_blank" class="code port-link">${p}</a>`).join(' ') || '<span class="code">—</span>'}</td>
@@ -173,6 +176,8 @@
         <td class="col-user">${when(s.running > 0, s.lastUsed)}</td>
         <td class="col-user">${created(s.createdAt)}</td>
         <td class="actions-cell" style="text-align:right;">${menu(`stk-${i}`, [
+          s.app?.url && s.running && `<button onclick="window.open(this.dataset.v)" data-v="${esc(s.app.url)}">${ICON.open}Open ${esc(s.app.app)}</button>`,
+          s.app && `<button onclick="AppMarket.open(this.dataset.v)" data-v="${esc(s.app.id)}">${ICON.key}Address and login</button><div class="actions-divider"></div>`,
           s.running < s.total && stackItem('start', s.name, ICON.play, s.running ? 'Start the rest' : 'Start'),
           s.running && stackItem('restart', s.name, ICON.restart, 'Restart'),
           s.running && stackItem('stop', s.name, ICON.stop, 'Stop'),
@@ -180,7 +185,7 @@
           s.filesFound.length ? stackItem('update', s.name, ICON.update, 'Update: pull and recreate') : `<button onclick="HuntViews.containers.locate(this.dataset.v)" data-v="${esc(s.name)}" title="It was started from ${esc(s.files[0] || 'a file that is gone')}">${ICON.file}Locate compose file…</button>`,
           s.filesFound.length && `<button onclick="HuntViews.containers.openCompose(this.dataset.v)" data-v="${esc(s.name)}">${ICON.file}Open compose file in ${esc(editorName())}</button>`,
           stackItem('show', s.name, ICON.list, 'Show its containers'),
-          `<div class="actions-divider"></div>${stackItem('down', s.name, ICON.down, 'Take down', 'danger')}`,
+          `<div class="actions-divider"></div>${s.app ? `<button class="danger" onclick="AppMarket.uninstall(this.dataset.v)" data-v="${esc(s.name)}">${ICON.trash}Uninstall…</button>` : stackItem('down', s.name, ICON.down, 'Take down', 'danger')}`,
           hideItem('stacks', s),
         ])}</td></tr>`]), 'No Docker Compose stacks here. Containers started with <span class="code">docker compose up</span> show up as one stack.'),
     images: (regions, list) => table(regions, 'img-table', '<th>Tag</th><th>Used by</th><th class="col-user">Last used</th><th class="col-user">Created</th><th class="col-user">Size</th><th></th>',
@@ -206,6 +211,10 @@
       </div>`,
   };
 
+  const appsBtn = `<button class="tool-btn" onclick="AppMarket.open()" title="Databases, tools and media servers, one click each">${ICON.apps}Browse apps</button>`;
+  // an install whose page is gone (a reload, another window) still shows, and can still be stopped
+  const goingHTML = d => (d.installs || []).map(j => `<div class="am-going" role="status"><i></i><span class="trunc"><b>${esc(j.name)}</b> · ${esc(j.text)}</span><button class="hbtn" data-v="${esc(j.name)}" data-id="${esc(j.id)}" onclick="sourceAction('containers', 'appCancel', { name: this.dataset.v, id: this.dataset.id })">Cancel</button></div>`).join('');
+
   function cleanupMenuHTML(r) {
     return `<div class="cleanup-wrapper">
       <button class="cleanup-btn ${cleanupOpen ? 'open' : ''}" onclick="event.stopPropagation();HuntViews.containers.toggleCleanup()" aria-haspopup="menu" aria-expanded="${cleanupOpen}">${ICON.broom}Clean up${ICON.chevron}</button>
@@ -224,6 +233,8 @@
 
   // ── Kubernetes mode: kubectl runs once per ask (POST k8s/fetch): opening it, a pick, a tab, Refresh. No polling. ──
   const kubectl = () => Hunt.sourceData.k8s?.kubectl === true;
+  // without kubectl the mode is there too when Docker is: it's where a first cluster is made
+  const k8sOn = () => kubectl() || Hunt.sourceData.k8s?.kubectl === false && !!Hunt.sourceData.containers?.available;
   const KGROUPS = [['Workloads', ['pods', 'deployments', 'statefulsets', 'daemonsets', 'jobs', 'cronjobs']], ['Network', ['services', 'ingresses']], ['Config', ['configmaps', 'secrets']], ['Cluster', ['nodes', 'events']]];
   // the shortcuts panel (index.html) names the groups ⌃n picks, from here
   for (const el of document.querySelectorAll('[data-k8s-groups]')) el.textContent = KGROUPS.map(g => g[0]).join(', ');
@@ -273,10 +284,16 @@
         if (r.namespaces !== undefined) Object.assign(page, { namespaces: r.namespaces, nsError: r.nsError || null, nsAt: Date.now() });
       }
     }
+    // a cluster that doesn't answer may be one of this Mac's, stopped: worth one look
+    if (['network', 'timeout'].includes(r?.fail?.kind) && window.HuntClusters) HuntClusters.load();
     if (!ss) render(); else if (!pending) view.querySelector?.('.k8s-refresh')?.classList?.remove('spinning');
   }
   // a Retry after a failure also rereads the kubeconfig; a plain Refresh doesn't
-  const refreshK8s = () => fetchK8s({ refresh: true, ...(cur()?.fail || cfgFail || kv().fail ? { retry: true } : {}) });
+  // no kubectl or context yet: look again for both, one may have just been added in a terminal
+  const refreshK8s = async () => {
+    if (kv().kubectl === false || kv().none) await sourceAction('k8s', 'probe', {}, () => {});
+    return fetchK8s({ refresh: true, ...(cur()?.fail || cfgFail || kv().fail ? { retry: true } : {}) });
+  };
   function setKind(k) {
     if (!KLABEL[k] || k === kind) return;
     det = null; // a type shortcut leaves the detail
@@ -299,7 +316,7 @@
     e.preventDefault();
     all[(next + all.length) % all.length].focus();
   });
-  const modeSwitch = () => kubectl() ? `<div class="seg" role="tablist" aria-label="Runtime">${[['docker', 'Docker'], ['k8s', 'Kubernetes']].map(([k, l]) =>
+  const modeSwitch = () => k8sOn() ? `<div class="seg" role="tablist" aria-label="Runtime">${[['docker', 'Docker'], ['k8s', 'Kubernetes']].map(([k, l]) =>
     `<button role="tab" aria-selected="${state.mode === k}" class="${state.mode === k ? 'active' : ''}" onclick="HuntViews.containers.setMode('${k}')">${l}</button>`).join('')}</div>` : '';
   const ago = ts => created(ts && Date.parse(ts));
   const refreshIcon = svg('<path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><polyline points="21 3 21 8 16 8"/>');
@@ -478,9 +495,13 @@
   view.addEventListener('toggle', e => { const d = e.target; if (d.classList?.contains('k8s-fail-raw')) rawOpen = d.open ? d.dataset.sig : ''; }, true);
   function errCard(f, compact = false, busy) {
     const login = !compact && f.kind === 'auth' && (kv().contexts || []).find(c => c.name === page.context)?.login;
-    const title = f.kind === 'forbidden' && !compact ? `You don't have access to ${KLABEL[kind]}${kind === 'nodes' ? '' : ` in ${page.namespace}`}` : f.title;
+    let title = f.kind === 'forbidden' && !compact ? `You don't have access to ${KLABEL[kind]}${kind === 'nodes' ? '' : ` in ${page.namespace}`}` : f.title;
+    // one of this Mac's clusters that is just stopped: say so, and start it from here
+    const down = !compact && ['network', 'timeout'].includes(f.kind) && window.HuntClusters?.down(page.context);
+    if (down) f = { ...f, title: `${down.name} is stopped`, detail: 'It is one of the clusters on this Mac.', hint: '' }, title = f.title;
     const acts = [
-      compact ? retryBtn('bulk-btn', 'data-kd="refresh"', busy) : retryBtn(),
+      down && '<button class="btn-primary" onclick="HuntClusters.start(HuntViews.containers.context())">Start it</button>',
+      compact ? retryBtn('bulk-btn', 'data-kd="refresh"', busy) : retryBtn(down ? 'bulk-btn' : undefined),
       !compact && f.kind !== 'forbidden' && (kv().contexts || []).length > 1 && '<button class="bulk-btn" onclick="HuntViews.containers.pickContext()">Switch context</button>',
       login && copyBtn(login, 'Login command', 'Copy login command', 'bulk-btn'),
     ].filter(Boolean).join('');
@@ -493,12 +514,30 @@
       ${f.raw ? `<details class="k8s-fail-raw" data-sig="${esc(sigOf(f))}"${rawOpen === sigOf(f) ? ' open' : ''}><summary>Show details</summary><pre>${esc(f.raw)}</pre>${copyBtn(f.raw, 'Error', 'Copy', 'link-btn')}</details>` : ''}
     </section>`;
   }
+  // a cluster just made or started, or picked from the list: show it, read fresh
+  function openContext(ctx) {
+    det = null; ssClose(); window.HuntClusters?.leave();
+    state.mode = 'k8s'; save();
+    for (const key of [...cache.keys()]) if (key.includes(`:${ctx}/`)) cache.delete(key);
+    failed.delete(ctx); cfgFail = null; opened = true;
+    Object.assign(page, { context: ctx, namespace: '', namespaces: null, nsError: null, nsAt: 0 });
+    render();
+    return fetchK8s({ retry: true });
+  }
+  // a deleted cluster's context is no longer a pick; a started one is worth reading again
+  function clusterChanged(ctx, op) {
+    if (page.context !== ctx) return;
+    if (op === 'delete') { Object.assign(page, { context: '', namespace: '', namespaces: null, nsError: null, nsAt: 0 }); cache.clear(); }
+    fetchK8s({ retry: true });
+  }
   function pickContext() { const root = view.querySelector?.('[data-ssel="context"]'); if (root) ssOpen(root); }
 
   function renderK8s(stats, tools) {
     const k = kv();
     stats.html = tools.html = '';
     if (det) return renderDetail();
+    const local = window.HuntClusters?.page();
+    if (local) { setViewResult(0, 0); view.html = local; return; }
     const c = cur();
     if (c) c.prepped ||= c.rows.map((r, n) => prep(kind, r, n)); // once per fetch, not per render
     lastIn[groupOf(kind)] = kind;
@@ -508,14 +547,18 @@
       ${c?.truncated ? '<span class="subbar-count">Showing the first 500</span>' : ''}
       <span class="k8s-hidden">${k.context ? hidden.control('k8s', k8sScope(kind, page), c?.prepped?.map(p => p.hk)) : ''}</span>
       <span class="k8s-right">${c ? `<span class="subbar-count k8s-at" title="${new Date(c.at).toLocaleString()}">Updated ${new Date(c.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}</span>` : ''}
-      <button class="icon-btn k8s-refresh ${pending ? 'spinning' : ''}" title="Refresh" aria-label="Refresh" onclick="HuntViews.containers.refreshK8s()">${refreshIcon}</button></span></div>
-      ${k.context ? tabsHtml() : ''}`;
+      <button class="icon-btn k8s-refresh ${pending ? 'spinning' : ''}" title="Refresh" aria-label="Refresh" onclick="HuntViews.containers.refreshK8s()">${refreshIcon}</button>
+      ${window.HuntClusters ? `<button class="icon-btn k8s-refresh" title="Clusters on this Mac" aria-label="Clusters on this Mac" onclick="HuntClusters.open()">${HuntClusters.icons.stack}</button><button class="bulk-btn kc-new" title="New cluster" onclick="HuntClusters.create()">${HuntClusters.icons.plus}<span>New cluster</span></button>` : ''}</span></div>
+      ${window.HuntClusters?.strip() || ''}${k.context && !k.none ? tabsHtml() : ''}`;
     // an open picker stays as it is: only the table below it changes
     const keep = ss && view.querySelector?.('.k8s-body');
     const show = body => { if (keep) { keep.html = body; const h = view.querySelector('.k8s-hidden'); if (h && k.context) h.html = hidden.control('k8s', k8sScope(kind, page), c?.prepped?.map(p => p.hk)); } else view.html = `${bar}<div class="k8s-body" aria-live="polite">${body}</div>`; };
+    // no kubectl or no context at all: the way to a first cluster, not an error
+    if (window.HuntClusters && (k.kubectl === false || k.none)) { setViewResult(0, 0); return show(HuntClusters.hero()); }
     if (cfgFail && !c) { setViewResult(0, 0); return show(errCard(cfgFail)); }
     if (k.fail && !k.contexts?.length && !c) { setViewResult(0, 0); return show(errCard(k.fail)); }
-    if (!c) return show(skeleton());
+    // known to be stopped: no need to wait for kubectl to give up on it
+    if (!c) return show(window.HuntClusters?.down(page.context) ? errCard({ kind: 'network', title: '', detail: '' }) : skeleton());
     if (c.fail && !c.rows.length) { setViewResult(0, 0); return show(errCard(c.fail)); }
     const q = searchInput.value.trim().toLowerCase();
     const scope = k8sScope(kind, page);
@@ -533,14 +576,15 @@
   function render() {
     if (Hunt.tab !== 'containers') return;
     if (!probed) { probed = true; sourceAction('k8s', 'probe', {}, () => {}); }
-    if (state.mode === 'k8s' && kubectl() && !opened) { opened = true; fetchIfStale(); } // opening Kubernetes mode: one scan
+    if (state.mode === 'k8s' && k8sOn() && !opened) { opened = true; if (kubectl()) fetchIfStale(); window.HuntClusters?.load(); } // opening Kubernetes mode: one scan
     const raw = Hunt.sourceData.containers, d = visible(raw);
     const stats = document.getElementById('viewStats'), tools = document.getElementById('viewTools');
-    if (state.mode === 'k8s' && kubectl()) return renderK8s(stats, tools);
+    if (state.mode === 'k8s' && k8sOn()) return renderK8s(stats, tools);
     if (!d?.available) {
       stats.html = tools.html = '';
       view.html = (d && modeSwitch() ? `<div class="subbar">${modeSwitch()}</div>` : '') + (!d ? '<div class="empty-view">Looking for Docker…</div>' : emptyHero({ title: d.reason,
         text: 'Start your container runtime and its containers, images, volumes and Kubernetes pods show up here on their own.',
+        act: ['Browse apps', 'AppMarket.open()'],
         hints: [['OrbStack', 'open -a OrbStack'], ['Docker Desktop', 'open -a Docker'], ['Colima', 'colima start']] }));
       return;
     }
@@ -548,7 +592,7 @@
     stats.html = `
       <div class="stat"><span class="stat-value">${up}/${n}</span><span class="stat-label">running</span></div>
       <div class="stat"><span class="stat-value">${bytes(total(['containers', 'images', 'build', 'volumes'], r).size)}</span><span class="stat-label">reclaimable</span></div>`;
-    tools.html = cleanupMenuHTML(r);
+    tools.html = appsBtn + cleanupMenuHTML(r);
 
     const tab = TABS[state.tab] ? state.tab : 'containers';
     const filters = TABS[tab].filters;
@@ -589,14 +633,15 @@
             : `Remove ${plural(ctxTotal.count, ctx.label.toLowerCase().replace(/s$/, ''), ctx.label.toLowerCase())}${inclHidden(ctx.kinds)} · ${bytes(ctxTotal.size)}`}
         </button>`}
       </div>
+      ${goingHTML(d)}
       ${empty(tab, d, list, f, q, pattern) || (tab === 'build' ? BODIES.build(d) : BODIES[tab](regions, list, d.k8sContext))}`);
   }
 
   // Nothing to list: a search or filter says so with the way back; a truly empty tab gets the full screen
   const NOUN = { containers: 'containers', stacks: 'stacks', images: 'images', volumes: 'volumes' };
   const HEROES = {
-    containers: { title: 'No containers yet', text: 'Run one and it shows up here with its CPU, memory, ports and a shell.', hints: [['Try one', 'docker run -d -p 8080:80 nginx'], ['Or a project', 'docker compose up -d']] },
-    stacks: { title: 'No Compose stacks', text: 'Containers started with docker compose show up here as one stack you can start, stop or tear down together.', hints: [['In a project with a compose file', 'docker compose up -d']] },
+    containers: { title: 'No containers yet', text: 'Run one and it shows up here with its CPU, memory, ports and a shell.', hints: [['Try one', 'docker run -d -p 8080:80 nginx'], ['Or a project', 'docker compose up -d']], act: ['Browse apps', 'AppMarket.open()'] },
+    stacks: { title: 'No Compose stacks', text: 'Containers started with docker compose show up here as one stack you can start, stop or tear down together.', hints: [['In a project with a compose file', 'docker compose up -d']], act: ['Browse apps', 'AppMarket.open()'] },
     images: { title: 'No images yet', text: 'Images you pull or build land here, with what uses each one and how much space it takes.', hints: [['Pull one', 'docker pull alpine'], ['Or build', 'docker build -t my-app .']] },
     volumes: { title: 'No volumes', text: 'Named volumes keep a container\'s data between runs. They show up here with what uses them.', hints: [['Make one', 'docker volume create my-data']] },
     build: { title: 'Build cache is empty', text: 'docker build keeps layers here so the next build is faster. Nothing to clear.', tone: 'green' },
@@ -935,9 +980,10 @@
   HuntViews.containers = {
     // the headline's "running" (onboarding shows it too); 0 while Docker is unavailable
     running: d => d.available ? d.containers.filter(c => !stopped(c)).length : 0,
+    openContext, clusterChanged, context: () => page.context,
     stopK8s, k8sLogs, kMenu, openDetail, closeDetail, detailOpen: () => det,
-    leave() { det = null; cleanupOpen = false; probed = false; opened = false; ssClose(); },
-    setMode(m) { ssClose(); det = null; state.mode = m; save(); if (m !== 'k8s') opened = false; render(); },
+    leave() { det = null; window.HuntClusters?.leave(); cleanupOpen = false; probed = false; opened = false; ssClose(); },
+    setMode(m) { ssClose(); det = null; window.HuntClusters?.leave(); state.mode = m; save(); if (m !== 'k8s') opened = false; render(); },
     k8sMode: () => state.mode === 'k8s',
     refreshK8s, pickContext, comboFilter, setKind, setGroup,
     render, act, prune, toggleCleanup, removeMatching, pick, bulk, stack, openCompose, shell, locate,

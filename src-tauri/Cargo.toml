@@ -47,6 +47,7 @@ futures-util = { version = "0.3", default-features = false, features = ["sink", 
 qrcode = { version = "0.15.0", default-features = false, features = ["svg"] }
 
 tempfile = "3"
+toml = { version = "1", default-features = false, features = ["parse", "serde", "std"] }
 
 [dev-dependencies]
 tower = { version = "0.5", features = ["util"] }
