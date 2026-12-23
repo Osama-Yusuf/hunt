@@ -125,6 +125,9 @@ impl Ctx {
     /// Confirmed ports from the latest scan
     pub fn ports(&self) -> Vec<Value> { self.snapshot.read().unwrap().as_ref().map(|s| s.ports.clone()).unwrap_or_default() }
 
+    /// None until the first scan has finished
+    pub fn ports_read(&self) -> Option<Vec<Value>> { self.snapshot.read().unwrap().as_ref().map(|s| s.ports.clone()) }
+
     pub fn poke_ports(&self) { self.ports_poke.notify_one(); }
 
     /// A fresh process table and port scan; scans never overlap

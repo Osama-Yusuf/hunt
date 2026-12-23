@@ -69,7 +69,7 @@ fn send(out: &UnboundedSender<String>, generation: Option<u64>, mut msg: Value) 
 pub async fn open(c: &Ctx, m: &Value, out: UnboundedSender<String>) -> Option<Term> {
     let generation = m["gen"].as_u64();
     let params = m.get("params").cloned().unwrap_or(json!({}));
-    let spec = if c.demo { Ok(None) } else { c.sources.terminal(c, m["source"].as_str().unwrap_or(""), &params).await };
+    let spec = if c.demo { Ok(c.demo_data.terminal(m["source"].as_str().unwrap_or(""), &params)) } else { c.sources.terminal(c, m["source"].as_str().unwrap_or(""), &params).await };
     let spec = match spec {
         Ok(Some(s)) => s,
         Ok(None) => { send(&out, generation, json!({ "type": "term-exit", "reason": "This session is gone" })); return None; }
@@ -102,6 +102,7 @@ pub async fn open(c: &Ctx, m: &Value, out: UnboundedSender<String>) -> Option<Te
 
     let (writer, child, open) = (term.writer.clone(), term.child.clone(), term.open.clone());
     let (when, keep) = (spec.input_when.clone(), spec.keep);
+    let demo_machine = c.demo.then(|| params["id"].clone());
     std::thread::spawn(move || {
         let mut buf = [0u8; 16384];
         let mut utf8 = Utf8Stream::default();
@@ -125,6 +126,7 @@ pub async fn open(c: &Ctx, m: &Value, out: UnboundedSender<String>) -> Option<Te
             if !open.load(Ordering::SeqCst) { break; }
             std::thread::sleep(std::time::Duration::from_millis(50));
         }
+        if let Some(id) = demo_machine.filter(|_| code == 0) { crate::state::ctx().demo_data.agent_updated(&id); }
         if open.load(Ordering::SeqCst) {
             let reason = if keep || code != 0 { "Ended" } else { "Detached" };
             send(&out, generation, json!({ "type": "term-exit", "reason": reason, "code": code }));
