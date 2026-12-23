@@ -390,7 +390,7 @@ pub fn read_action(source: &str, name: &str) -> bool {
         ("home", "top" | "usage" | "usageInfo" | "usageClear" | "usageReveal" | "netKeep")
         | ("jobs", "detail" | "probe" | "which" | "complete" | "dryrun" | "name")
         | ("machines", "usage" | "portPhone" | "portHealth")
-        | ("storage", "tree" | "clean")
+        | ("storage", "tree" | "large" | "clean")
         | ("k8s", "fetch" | "object" | "namespaces" | "probe"))
 }
 

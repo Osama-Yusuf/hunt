@@ -204,7 +204,7 @@ function dashboard(through) {
   }
   loadDashboardBase(context);
   for (const file of ['appearance', 'runtime-icons', 'live', 'tooltip', 'tabprefs', 'connection', 'terminal', 'view-helpers', 'view-registry', 'views/servers', 'settings', 'dashboard', 'selection', 'rowmenu', ...[
-    'home','vitals','sessions','containers','apps','coding','machines','dupes','uninstall','bin','storage','jobs',
+    'home','vitals','sessions','containers','apps','coding','machines','dupes','uninstall','bin','large','storage','jobs',
   ].map(v => 'views/' + v), 'agents', 'shortcuts', 'keys']) {
     vm.runInContext(read('js/' + file + '.js'), context, { filename: file + '.js' });
     if (file === through) break;
@@ -1818,7 +1818,7 @@ test('Storage volume picker: shown with one disk, boot-only panes hide on anothe
   assert.match(root.querySelector('#stList').firstChild._parentHTML, /Photos/, 'a late reply from the old disk is dropped');
   assert.doesNotMatch(root.querySelector('#stList').firstChild._parentHTML, /old/);
   assert.match(root.querySelector('#stCrumbs').firstChild._parentHTML, /data-path="\/Volumes\/Backup">Backup/, 'the root crumb is the mount path');
-  assert.equal(pane('map').hidden, false);
+  assert.deepEqual([pane('map').hidden, pane('large').hidden], [false, false]);
   assert.ok(asked.some(([a, v]) => a === 'tree' && v === ext.path), 'the tree comes from the picked disk');
   assert.ok(!asked.some(([a]) => a === 'clean'), 'no Clean list for another disk');
   const legend = root.querySelector('#stLegend').firstChild._parentHTML;
@@ -1845,6 +1845,25 @@ test('Storage volume picker: shown with one disk, boot-only panes hide on anothe
   assert.equal(pane('clean').getAttribute('aria-checked'), 'true', 'back to the pane you left');
   assert.ok(!saved.includes('map'), 'switching disks never saves the pane');
   assert.ok(asked.filter(([a]) => a === 'tree').at(-1)[1] == null, 'back on the startup disk');
+});
+
+test('Storage Large files: lists every kind and filters', async () => {
+  const { context, document } = dashboard();
+  const zero = { count: 0, bytes: 0 }, film = { path: '/Users/me/Movies/<film>.mov', name: '<film>.mov', kind: 'video', size: 9e9, mtime: 1 }, locked = { path: '/a/b.zip', name: 'b.zip', kind: 'archive', size: 2e9, mtime: 1, lock: 'Only things in your home folder' };
+  const list = { files: [film, locked], count: 2, bytes: 11e9, limit: 100, kinds: { video: { count: 1, bytes: 9e9 }, audio: zero, image: zero, archive: { count: 1, bytes: 2e9 }, disk: zero, other: zero }, folders: [] };
+  context.Hunt.sourceData.storage = { scan: { at: 1 }, disk: { total: 100, free: 40, data: 50 }, vol: { path: '', scan: {} } };
+  const asked = [];
+  context.sourceAction = async (_, action, body) => { asked.push([action, { ...body }]); return action === 'large' ? list : action === 'freed' ? { log: [] } : action === 'tree' ? { path: '/', s: 9, kids: [] } : {}; };
+  context.setTab('storage');
+  const root = document.getElementById('storageView'), html = () => root.querySelector('#stLarge').firstChild._parentHTML, click = q => root.querySelector('#stLarge').dispatchEvent({ type: 'click', target: root.querySelector(q) });
+  root.dispatchEvent({ type: 'click', target: root.querySelector('#stPanes [data-v="large"]') });
+  await settle();
+  assert.match(html(), /&lt;film&gt;\.mov/);
+  assert.doesNotMatch(html(), /<film>/);
+  assert.equal(root.querySelectorAll('.lf-row').length, 2);
+  click('[data-lf-kind="video"]');
+  await settle();
+  assert.equal(asked.filter(([a]) => a === 'large').at(-1)[1].kind, 'video');
 });
 
 test('Storage Scan a folder: the folder gets its own scan, map and Stop, and goes with its disk', async () => {

@@ -23,7 +23,7 @@ use tokio::time::{sleep, timeout};
 
 // home() and the application context are process-wide. Give each case a fresh
 // process with only fixture binaries on PATH, without changing other tests' env.
-fn in_fixture(test: &str) -> Option<&'static Ctx> {
+pub(super) fn in_fixture(test: &str) -> Option<&'static Ctx> {
     if crate::migration::var("HUNT_CLEAN_TEST").as_deref() == Ok(test) {
         let root = PathBuf::from(crate::migration::var_os("HUNT_STORAGE_ROOT").unwrap());
         assert_eq!(home(), root.join("home"));
@@ -35,7 +35,8 @@ fn in_fixture(test: &str) -> Option<&'static Ctx> {
         ));
     }
     let fixture = std::env::temp_dir().join(format!(
-        "hunt-clean-{test}-{}-{}",
+        "hunt-clean-{}-{}-{}",
+        test.rsplit("::").next().unwrap(),
         std::process::id(),
         now_ms()
     ));
@@ -49,7 +50,7 @@ fn in_fixture(test: &str) -> Option<&'static Ctx> {
     let output = std::process::Command::new(std::env::current_exe().unwrap())
         .args([
             "--exact",
-            &format!("sources::storage::clean_tests::{test}"),
+            &if test.contains("::") { format!("sources::storage::{test}") } else { format!("sources::storage::clean_tests::{test}") },
             "--nocapture",
         ])
         .env_clear()

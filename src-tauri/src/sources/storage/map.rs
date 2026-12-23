@@ -124,7 +124,17 @@ impl Storage {
         let t = Arc::make_mut(t);
         // what it held without freeing: hard links and clones with names elsewhere
         let mut held = 0;
-        if let Some(i) = t.find(path) {
+        let gone = t.find(path);
+        if let Some(mut files) = t.files.take() {
+            // the file itself, or whatever was in the folder
+            files.retain(|b| {
+                let mut i = Some(b.folder).filter(|_| gone.is_some());
+                while let Some(n) = i.filter(|n| *n != 0 && Some(*n) != gone) { i = Some(t.nodes[n as usize].parent); }
+                gone.is_some() && i != gone || gone.is_none() && path.rsplit_once('/').is_none_or(|(d, name)| *b.name != *name || t.find(d) != Some(b.folder))
+            });
+            t.files = Some(files);
+        }
+        if let Some(i) = gone {
             let mut up = t.nodes[i as usize].parent;
             held = t.nodes[i as usize].shared;
             let p = up;
@@ -235,7 +245,7 @@ pub(super) fn demo_tree(v: Value) -> Arc<Tree> {
     }
     let mut nodes = vec![crate::walk::Node { size: v["s"].as_u64().unwrap_or(0), files: v["f"].as_u64().unwrap_or(0), ..Default::default() }];
     for k in v["kids"].as_array().into_iter().flatten() { add(&mut nodes, 0, k); }
-    Arc::new(Tree { nodes, show: String::new(), denied: None })
+    Arc::new(Tree { nodes, show: String::new(), denied: None, files: None })
 }
 
 /// A folder and `depth` levels under it, biggest first, the long tail as one "smaller items"

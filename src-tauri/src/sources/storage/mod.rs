@@ -3,6 +3,7 @@ mod applications;
 mod cleanup;
 mod findings;
 mod hidden;
+mod large;
 mod map;
 mod remove;
 mod scan;
@@ -24,7 +25,7 @@ use volumes::vol_of;
 
 impl Storage {
     pub(super) fn quiet(name: &str) -> bool {
-        matches!(name, "tree" | "clean" | "reveal" | "freed" | "volumes" | "chooseFolder"
+        matches!(name, "tree" | "large" | "clean" | "look" | "reveal" | "freed" | "volumes" | "chooseFolder"
             | "trashCheck" | "dupesLook" | "dupesReveal" | "fdaNow" | "appOpen" | "apps")
     }
 
@@ -47,6 +48,8 @@ impl Storage {
             "scan" => self.start(p["quick"] == true),
             "stop" => self.stop_scan(),
             "tree" => self.tree_view(c, p).await,
+            "look" => self.look(c, decode(p)?).await,
+            "large" => self.large(c, decode(p)?).await,
             "freed" => Ok(freed_log(c, *self.since.get_or_init(now_ms))),
             "clean" => self.clean_list(c).await,
             "run" => self.run_step(c, decode(p)?).await,
@@ -72,7 +75,7 @@ impl Storage {
 
 /// What the demo never does: anything that touches a real path, app, setting or the cleaner
 fn demo_refuses(name: &str) -> bool {
-    matches!(name, "reveal" | "trash" | "trashCheck" | "run" | "stopClean" | "uninstall" | "appOpen" | "apps" | "fdaNow"
+    matches!(name, "look" | "reveal" | "trash" | "trashCheck" | "run" | "stopClean" | "uninstall" | "appOpen" | "apps" | "fdaNow"
         | "dupes" | "dupesTrash" | "dupesReveal" | "dupesLook" | "fda" | "thinSnapshots")
 }
 

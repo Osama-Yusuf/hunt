@@ -88,10 +88,10 @@ pub fn same_bytes(a: &Path, b: &Path) -> bool {
 }
 
 /// Quick Look's own thumbnail (pictures, PDFs, video frames, text), so you can see they match
-pub async fn thumb(path: &str) -> Option<std::path::PathBuf> {
+pub async fn thumb(path: &str, side: u32) -> Option<std::path::PathBuf> {
     // a file changed at the same path is a new picture; one Quick Look can't draw is asked once
     let m = std::fs::metadata(path).ok()?;
-    let key: String = Sha256::digest(format!("{path}\0{}\0{}", m.len(), m.mtime()).as_bytes()).iter().take(8).map(|b| format!("{b:02x}")).collect();
+    let key: String = Sha256::digest(format!("{path}\0{}\0{}\0{side}", m.len(), m.mtime()).as_bytes()).iter().take(8).map(|b| format!("{b:02x}")).collect();
     let dir = std::env::temp_dir().join("hunt-thumbs").join(key);
     let find = |d: &Path| std::fs::read_dir(d).ok()?.flatten().map(|e| e.path()).find(|p| p.extension().is_some_and(|x| x == "png"));
     if dir.exists() { return find(&dir); }
@@ -99,8 +99,9 @@ pub async fn thumb(path: &str) -> Option<std::path::PathBuf> {
     static N: AtomicU64 = AtomicU64::new(0);
     let part = dir.with_extension(format!("part{}", N.fetch_add(1, Ordering::Relaxed)));
     std::fs::create_dir_all(&part).ok()?;
-    crate::util::run("/usr/bin/qlmanage", &["-t", "-s", "240", "-o", &part.to_string_lossy(), path], std::time::Duration::from_secs(10)).await;
-    if std::fs::rename(&part, &dir).is_err() { let _ = std::fs::remove_dir_all(&part); }
+    let drew = crate::util::run("/usr/bin/qlmanage", &["-t", "-s", &side.to_string(), "-o", &part.to_string_lossy(), path], std::time::Duration::from_secs(10)).await;
+    // -1: it ran out of time (a busy Mac), so ask again another day
+    if drew.code == -1 || std::fs::rename(&part, &dir).is_err() { let _ = std::fs::remove_dir_all(&part); }
     find(&dir)
 }
 

@@ -79,7 +79,7 @@ fn disk_pick_only_listed_mounts() {
 #[test]
 fn a_map_nobody_looked_at_goes_at_the_next_check() {
     let s = Storage::default();
-    let map = || Arc::new(Tree { nodes: vec![crate::walk::Node { size: 7, ..Default::default() }], show: "/".into(), denied: None });
+    let map = || Arc::new(Tree { nodes: vec![crate::walk::Node { size: 7, ..Default::default() }], show: "/".into(), denied: None, files: None });
     let data = home().join("empty-data");
     assert!(s.restored(&data, map(), vec![], 1, 2)); // what launch reads back
     s.let_go();
