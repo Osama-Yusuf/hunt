@@ -72,6 +72,11 @@ impl Kind {
     }
 }
 
+/// A video macOS has nothing to open or draw it with
+pub fn foreign(name: &str) -> bool {
+    name.rsplit_once('.').is_some_and(|x| ["mkv", "webm", "avi", "wmv", "flv", "mpg", "mpeg", "ogv", "vob"].contains(&x.1.to_ascii_lowercase().as_str()))
+}
+
 /// One of the disk's biggest files. `shared`: another name or clone holds the same blocks, so
 /// removing this one frees nothing
 #[derive(Clone, Debug, PartialEq)]

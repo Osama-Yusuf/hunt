@@ -428,11 +428,15 @@ async fn dupe_thumb(Path(id): Path<String>) -> Response {
 /// A picture of a file on Storage's largest files list, and of nothing else on disk
 async fn file_thumb(axum::extract::Query(q): axum::extract::Query<std::collections::HashMap<String, String>>) -> Response {
     // Quick Look is a process per picture: a few at a time, however fast the list scrolls
-    static BUSY: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(3);
-    let c = ctx();
-    let _turn = BUSY.acquire().await;
-    let Some(path) = c.sources.storage.listed_file(c, q.get("path").map_or("", |p| p)).await else { return StatusCode::NOT_FOUND.into_response() };
-    match crate::sources::dupes::thumb(&path, if q.contains_key("big") { 800 } else { 120 }).await { Some(f) => file(f).await, None => StatusCode::NOT_FOUND.into_response() }
+    static LIST: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(3);
+    // the picked file's own turn: it doesn't wait for the list
+    static PICKED: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
+    let (c, path, big) = (ctx(), q.get("path").map_or("", |p| p), q.contains_key("big"));
+    // Quick Look hangs on these until it's stopped, holding everyone up
+    if crate::walk::foreign(path) { return StatusCode::NOT_FOUND.into_response(); }
+    let _turn = if big { &PICKED } else { &LIST }.acquire().await;
+    let Some(path) = c.sources.storage.listed_file(c, path).await else { return StatusCode::NOT_FOUND.into_response() };
+    match crate::sources::dupes::thumb(&path, if big { 800 } else { 120 }).await { Some(f) => file(f).await, None => StatusCode::NOT_FOUND.into_response() }
 }
 
 async fn picture(Path(id): Path<String>) -> Response {

@@ -177,6 +177,7 @@ mod tests {
         assert_eq!(package("/Users/me/Movies/Trip.FCPBUNDLE/a.mov"), Some("Trip.FCPBUNDLE"));
         assert_eq!(package("/Users/me/my.app"), None, "the file itself isn't its own package");
         assert_eq!(package("/Users/me/.app/x.mov"), None);
+        assert!(crate::walk::foreign("/a/Film.MKV") && !crate::walk::foreign("/a/mkv") && !crate::walk::foreign("/a.mkv/b.mov"));
     }
 
     #[test]
