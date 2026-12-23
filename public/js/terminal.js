@@ -1,7 +1,7 @@
 // Dashboard globals: $, Terminal, currentSettings, esc, showToast.
 // ── Sessions inside Hunt: xterm.js on a pty the server runs (tmux attach, ...) ──
 const DETACH_KEYS = { tmux: 'Prefix + d', zellij: 'Ctrl+o d', screen: 'Ctrl+a d', herdr: 'Ctrl+b q' };
-let term = null, termGen = 0, termSource;
+let term = null, termGen = 0, termSource, termEnd;
 // Size the terminal to the modal, so the attached client gets the real grid.
 function fitTerm() {
   const cell = term._core._renderService.dimensions.css.cell; // ponytail: private xterm 5.5 API, swap for @xterm/addon-fit if it breaks
@@ -11,12 +11,14 @@ function fitTerm() {
   if (cols !== term.cols || rows !== term.rows) term.resize(cols, rows);
 }
 // params: { mux, id, target? } as the sessions source lists them
+// onEnd: called once, with the exit code, or null when the page closed it first
 // source: which sources/ module turns params into a command (agents runs a step's command)
-function openSession(params, title, source = 'sessions') {
+function openSession(params, title, source = 'sessions', onEnd) {
   if (source === 'sessions' && (currentSettings.tmuxOpen || 'hunt') === 'terminal') return openSessionInTerminal(params, title);
-  if (!connection.isConnected()) return showToast('Not connected', 'warn');
+  if (!connection.isConnected()) { onEnd?.(null); return showToast('Not connected', 'warn'); }
   closeTerm();
   termSource = source;
+  termEnd = onEnd;
   $('termTitle').textContent = title;
   $('termHint').innerHTML = `${DETACH_KEYS[params.mux] ? esc(DETACH_KEYS[params.mux]) + ' to detach, or ' : 'Close with '}<kbd>&#8984;.</kbd>`;
   $('termBox').innerHTML = '';
@@ -41,16 +43,23 @@ function attachTmux(session, target) {
   openSession({ mux: 'tmux', id: session, target: target.slice(session.length + 1) }, `tmux \u00B7 ${session}`);
 }
 window.addEventListener('resize', () => term && fitTerm());
+function endTerm(code) {
+  const done = termEnd;
+  termEnd = null;
+  done?.(code);
+}
 function closeTerm() {
   if ($('termModal').style.display === 'none') return;
   connection.send({ type: 'term-close' });
   term?.dispose(); term = null;
   $('termModal').style.display = 'none';
+  endTerm(null);
 }
 function handleTermMessage(m) {
   if (!term || m.gen !== termGen) return;
   if (m.type === 'term-out') term.write(m.data);
   else if (m.type === 'term-exit') {
+    endTerm(m.code ?? 1);
     if (m.reason === 'Detached') return closeTerm(); // detach key, like a real terminal
     if (m.reason === 'Ended') { // keep what it printed, say how it ended
       term.options.disableStdin = true;
@@ -62,6 +71,14 @@ function handleTermMessage(m) {
     term.dispose(); term = null;
     $('termBox').innerHTML = `<div class="term-status">${esc(m.reason)}</div>`;
   }
+}
+
+// The server ends a terminal with its connection, so say so instead of leaving it frozen
+function handleTermLost() {
+  if (!term || term.options.disableStdin) return;
+  term.options.disableStdin = true;
+  term.write('\r\n\x1b[31m● Hunt lost this terminal.\x1b[0m Close it and try again.\r\n');
+  endTerm(1);
 }
 
 $('termClose').addEventListener('click', closeTerm);

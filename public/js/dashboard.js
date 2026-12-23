@@ -128,6 +128,7 @@
       onPorts: handlePortsData,
       onSource: handleSourceData,
       onTerminal: handleTermMessage,
+      onLost: handleTermLost,
       onUpdate: showUpdate,
     });
 
@@ -413,6 +414,7 @@
       switch (cmd) {
         case 'settings': openSettings(); break;
         case 'back': HuntGallery.back(); break;
+        case 'ask': HuntOrb.toggle(); break;
         case 'find': if (HuntGallery.find()) break; searchInput.focus(); searchInput.select(); break;
         // ⌘n: the nth tab shown, matching the View menu
         case 'group-menu': if (!tabShown('servers')) break; setTab('servers'); setGroupBy(GROUP_MODES[(GROUP_MODES.indexOf(groupBy) + 1) % GROUP_MODES.length]); break;

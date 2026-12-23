@@ -30,6 +30,12 @@ static TRY_ONE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 /// `/bin/sh -c script` in its own process group. At the timeout the whole group is killed; after a normal
 /// exit too, so a backgrounded child holding the pipes can't keep us waiting
+/// Whether it exited, without reaping it (WNOWAIT): the zombie keeps the group id ours until the group is killed
+pub(crate) fn exited(pid: i32) -> bool {
+    let mut i: libc::siginfo_t = unsafe { std::mem::zeroed() };
+    unsafe { libc::waitid(libc::P_PID, pid as libc::id_t, &mut i, libc::WEXITED | libc::WNOHANG | libc::WNOWAIT) == 0 && i.si_pid != 0 }
+}
+
 fn real_try(script: &str, secs: u64) -> Out {
     use std::io::Read;
     use std::os::unix::process::CommandExt;
@@ -50,11 +56,8 @@ fn real_try(script: &str, secs: u64) -> Out {
     };
     let (o, e) = (read(child.stdout.take().map(|x| Box::new(x) as _)), read(child.stderr.take().map(|x| Box::new(x) as _)));
     let end = std::time::Instant::now() + Duration::from_secs(secs);
-    // see the exit without reaping (WNOWAIT): the zombie keeps the group id ours until the group is killed
-    let exited = || { let mut i: libc::siginfo_t = unsafe { std::mem::zeroed() };
-        unsafe { libc::waitid(libc::P_PID, pg as libc::id_t, &mut i, libc::WEXITED | libc::WNOHANG | libc::WNOWAIT) == 0 && i.si_pid != 0 } };
     let late = loop {
-        if exited() { break false; }
+        if exited(pg) { break false; }
         if std::time::Instant::now() >= end { break true; }
         std::thread::sleep(Duration::from_millis(20));
     };

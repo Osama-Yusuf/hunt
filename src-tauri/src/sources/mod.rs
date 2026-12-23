@@ -139,6 +139,7 @@ impl Sources {
             "sessions" => self.sessions.terminal(c, p).await,
             "containers" => self.containers.terminal(c, p).await,
             "agents" => Ok(self.agents.terminal(c, p)),
+            "orb" => Ok(crate::orb::terminal(p)),
             "machines" => self.machines.terminal(c, p),
             "k8s" => self.k8s.terminal(c, p),
             _ => Ok(None),
@@ -159,6 +160,12 @@ impl Sources {
     }
 
     pub fn poke(&self, id: &str) { if let Some(i) = idx(id) { self.pokes[i].notify_one(); } }
+
+    /// What a source last found; null before its first scan
+    pub fn latest_data(&self, id: &str) -> Value {
+        let msg = self.latest.lock().unwrap().get(id).cloned();
+        msg.and_then(|m| serde_json::from_str::<Value>(&m).ok()).map(|mut m| m["data"].take()).unwrap_or(Value::Null)
+    }
 
     /// The latest message of every source, for a page that just connected
     pub fn latest(&self) -> Vec<Arc<str>> { self.latest.lock().unwrap().values().cloned().collect() }
