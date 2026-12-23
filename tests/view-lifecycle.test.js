@@ -204,7 +204,7 @@ function dashboard(through) {
   }
   loadDashboardBase(context);
   for (const file of ['appearance', 'runtime-icons', 'live', 'tooltip', 'tabprefs', 'connection', 'terminal', 'view-helpers', 'view-registry', 'views/servers', 'settings', 'dashboard', 'selection', 'rowmenu', ...[
-    'home','vitals','sessions','containers','apps','coding','machines','dupes','uninstall','bin','large','storage','jobs',
+    'home','vitals','sessions','containers','apps','coding','machines','dupes','uninstall','bin','compress','large','storage','jobs',
   ].map(v => 'views/' + v), 'agents', 'shortcuts', 'keys']) {
     vm.runInContext(read('js/' + file + '.js'), context, { filename: file + '.js' });
     if (file === through) break;
@@ -1847,13 +1847,14 @@ test('Storage volume picker: shown with one disk, boot-only panes hide on anothe
   assert.ok(asked.filter(([a]) => a === 'tree').at(-1)[1] == null, 'back on the startup disk');
 });
 
-test('Storage Large files: lists every kind and filters', async () => {
+test('Storage Large files: lists, picks, filters, and asks before a compressed file replaces its original', async () => {
   const { context, document } = dashboard();
   const zero = { count: 0, bytes: 0 }, film = { path: '/Users/me/Movies/<film>.mov', name: '<film>.mov', kind: 'video', size: 9e9, mtime: 1 }, locked = { path: '/a/b.zip', name: 'b.zip', kind: 'archive', size: 2e9, mtime: 1, lock: 'Only things in your home folder' };
   const list = { files: [film, locked], count: 2, bytes: 11e9, limit: 100, kinds: { video: { count: 1, bytes: 9e9 }, audio: zero, image: zero, archive: { count: 1, bytes: 2e9 }, disk: zero, other: zero }, folders: [] };
-  context.Hunt.sourceData.storage = { scan: { at: 1 }, disk: { total: 100, free: 40, data: 50 }, vol: { path: '', scan: {} } };
+  const job = { id: 7, path: film.path, name: film.name, preset: 'smaller', state: 'done', progress: 1, size: 9e9, made: 3e9, lost: ['subtitles'], note: '' };
+  const storage = context.Hunt.sourceData.storage = { scan: { at: 1 }, disk: { total: 100, free: 40, data: 50 }, vol: { path: '', scan: {} }, compress: [] };
   const asked = [];
-  context.sourceAction = async (_, action, body) => { asked.push([action, { ...body }]); return action === 'large' ? list : action === 'freed' ? { log: [] } : action === 'tree' ? { path: '/', s: 9, kids: [] } : {}; };
+  context.sourceAction = async (_, action, body) => { asked.push([action, { ...body }]); return action === 'large' ? list : action === 'freed' ? { log: [] } : action === 'tree' ? { path: '/', s: 9, kids: [] } : action === 'mediaInfo' ? { codec: 'H.264', duration: 60, width: 3840, height: 2160, presets: { same: {}, smaller: {}, smallest: {}, share: {} } } : {}; };
   context.setTab('storage');
   const root = document.getElementById('storageView'), html = () => root.querySelector('#stLarge').firstChild._parentHTML, click = q => root.querySelector('#stLarge').dispatchEvent({ type: 'click', target: root.querySelector(q) });
   root.dispatchEvent({ type: 'click', target: root.querySelector('#stPanes [data-v="large"]') });
@@ -1864,6 +1865,21 @@ test('Storage Large files: lists every kind and filters', async () => {
   click('[data-lf-kind="video"]');
   await settle();
   assert.equal(asked.filter(([a]) => a === 'large').at(-1)[1].kind, 'video');
+
+  storage.compress = [job];
+  context.HuntViews.storage.render();
+  assert.match(html(), /67% smaller/);
+  assert.match(html(), /Not carried over: subtitles/);
+  let answer = false, said = '';
+  context.confirmDialog = async (title, text) => { said = text; return answer; };
+  click('[data-cx="replace"]');
+  await settle();
+  assert.match(said, /goes to the Trash[^]*subtitles/);
+  assert.ok(!asked.some(([a]) => a === 'compressChoose'), 'no answer, nothing moves');
+  answer = true;
+  click('[data-cx="replace"]'); click('[data-cx="replace"]');
+  await settle();
+  assert.deepEqual(asked.filter(([a]) => a === 'compressChoose').map(x => x[1]), [{ id: 7, choice: 'replace' }], 'once, however often it is clicked');
 });
 
 test('Storage Scan a folder: the folder gets its own scan, map and Stop, and goes with its disk', async () => {
