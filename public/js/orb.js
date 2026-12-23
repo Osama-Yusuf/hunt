@@ -329,6 +329,8 @@ const HuntOrb = (() => {
   }
   function open() {
     if (currentSettings.orb === false) return showToast('Ask Hunt is off. Turn it on in Settings, Agents.', 'info');
+    // the menu's ⌘K still arrives under a dialog, where this panel would open out of sight
+    if ([...document.querySelectorAll('.modal-overlay')].some(m => m.firstElementChild?.offsetParent)) return;
     if (!panel) build();
     if (!isOpen()) returnTo = document.activeElement;
     closeAllMenus(); HuntAgents.minimize?.();

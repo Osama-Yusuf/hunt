@@ -59,7 +59,7 @@ test('an install reports its steps and ends with a link and the login', async ()
   assert.deepEqual(steps, [['Downloading', .2]]);
   assert.match(r.title, /is running/);
   assert.match(r.text, /localhost:3002.*Log in as me\. Hello\./);
-  assert.ok(r.actions.some(a => /^Open/.test(a.label)));
+  assert.deepEqual({ ...r.main }, { label: 'Open Gitea', href: 'http://localhost:3002' });
   assert.ok(!sent.some(([n]) => n === 'appSecrets'), 'the password stays on the server until asked for');
 });
 
@@ -67,7 +67,7 @@ test('an app that has not answered yet gets no Open button', async () => {
   const { end } = await run({ appProgress: { state: 'done', result: { ready: false, url: 'http://localhost:3002', notes: [] } } });
   const r = await end;
   assert.match(r.title, /still starting/);
-  assert.ok(!r.actions.some(a => /^Open/.test(a.label)));
+  assert.ok(!r.main);
 });
 
 test('Cancel stops the server side and waits for it to clean up', async () => {

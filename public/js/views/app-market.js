@@ -232,8 +232,8 @@
       title: r.ready ? `${app.name} is running` : `${app.name} is still starting`,
       text: [r.ready ? `It’s at ${where}.` : `It runs, but hasn’t answered at ${where} yet. Give it a few minutes.`,
         r.user && r.secret ? `Log in as ${r.user}.` : '', ...r.notes].filter(Boolean).join(' '),
+      main: r.ready && r.url && { label: `Open ${app.name}`, href: r.url },
       actions: [
-        r.ready && r.url && { label: `Open ${app.name}`, run: () => { window.open(r.url); } },
         r.connect === true && { label: 'Copy connection string', run: () => copySecret(name, 'connect', 'Connection string') },
         r.secret && { label: `Copy ${r.secret.toLowerCase()}`, run: () => copySecret(name, 'secret', r.secret) },
         { label: 'Details', run: () => open(app.id) },
