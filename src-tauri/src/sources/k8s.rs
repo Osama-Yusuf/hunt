@@ -1,6 +1,8 @@
 //! Kubernetes mode of the Containers tab: one resource type of one context and namespace, via kubectl.
 //! Read-only, and the kubeconfig is never written: the chosen context and namespace live here and go
 //! out as --context / -n by each fetch. kubectl runs only when a page asks: no polling, no shared selection.
+#[allow(dead_code)] // cluster management uses it next
+mod kubeconfig;
 use crate::state::Ctx;
 use crate::util::{find_bin, home, now_ms, run, ApiErr, ApiResult, Get};
 use serde_json::{json, Value};

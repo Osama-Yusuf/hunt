@@ -601,15 +601,15 @@ fn in_repo(dir: &Path, top: &Path) -> bool {
 const TOOLS: [&str; 11] = ["pnpm", "npm", "yarn", "brew", "go", "pip3", "docker", "rsync", "restic", "git", "ditto"];
 
 /// Copy `bytes` to <data>/jobs-backup/<key>.<ns>.bak and keep the newest KEEP for that key
-pub fn backup(data: &Path, key: &str, bytes: &[u8]) -> ApiResult<()> {
-    let dir = data.join("jobs-backup");
-    std::fs::create_dir_all(&dir).map_err(io)?;
+pub fn backup(data: &Path, key: &str, bytes: &[u8]) -> ApiResult<()> { backup_in(&data.join("jobs-backup"), key, bytes) }
+pub fn backup_in(dir: &Path, key: &str, bytes: &[u8]) -> ApiResult<()> {
+    std::fs::create_dir_all(dir).map_err(io)?;
     let mut ns = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos();
     let name = |ns: u128| dir.join(format!("{key}.{ns:020}.bak"));
-    let mut staged = tempfile::NamedTempFile::new_in(&dir).map_err(io)?;
+    let mut staged = tempfile::NamedTempFile::new_in(dir).map_err(io)?;
     std::io::Write::write_all(&mut staged, bytes).map_err(io)?;
     staged.as_file().sync_all().map_err(io)?;
-    if std::fs::read(staged.path()).map_err(io)? != bytes { return Err(ApiErr::bad("Could not verify job backup")); }
+    if std::fs::read(staged.path()).map_err(io)? != bytes { return Err(ApiErr::bad("Could not verify the backup")); }
     loop {
         match staged.persist_noclobber(name(ns)) {
             Ok(_) => break,
@@ -617,8 +617,8 @@ pub fn backup(data: &Path, key: &str, bytes: &[u8]) -> ApiResult<()> {
             Err(e) => return Err(io(e.error)),
         }
     }
-    std::fs::File::open(&dir).and_then(|f| f.sync_all()).map_err(io)?;
-    let mut old: Vec<_> = std::fs::read_dir(&dir).map_err(io)?.flatten().map(|e| e.path())
+    std::fs::File::open(dir).and_then(|f| f.sync_all()).map_err(io)?;
+    let mut old: Vec<_> = std::fs::read_dir(dir).map_err(io)?.flatten().map(|e| e.path())
         .filter(|p| p.file_name().and_then(|n| n.to_str()).and_then(|n| n.strip_prefix(key)?.strip_prefix('.')?.strip_suffix(".bak"))
             .is_some_and(|t| t.len() == 20 && t.bytes().all(|b| b.is_ascii_digit()))).collect();
     old.sort();
