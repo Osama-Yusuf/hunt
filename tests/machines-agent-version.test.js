@@ -190,6 +190,11 @@ test('an agent under the old name is done only once it is reinstalled', async ()
   assert.match(t.state(), /old name, needs a one-time update/);
   t.actions.copyUpdate('test');
   assert.deepEqual(t.calls, [['copy', 'install-agent.sh --reinstall abc']]);
+  const { reinstallCommand } = t.machine;
+  delete t.machine.reinstallCommand; // it went offline: never copy a different command
+  t.actions.copyUpdate('test');
+  assert.equal(t.calls.length, 1);
+  Object.assign(t.machine, { reinstallCommand });
   await t.actions.updateAgent('test');
   t.end(0);
   assert.match(t.state(), /Updating…/);

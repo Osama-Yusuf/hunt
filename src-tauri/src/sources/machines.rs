@@ -31,12 +31,15 @@ const KEEP: i64 = 15 * 60 * 1000;
 // what people compare by eye: the agent prints the same groups when it installs (agent keyCode)
 const INSTALLER_RESOURCE: &str = "agent/migration/v2/install-agent.sh";
 const READY: &str = "hunt-install";
+/// {key} is the paired agent's key: a login that reaches another machine must not update that one instead.
 const UPDATE_COMMAND: &str = concat!(r#"sh -c 'if [ "$(id -u)" = 0 ]; then set --; elif command -v sudo >/dev/null; then set -- sudo; elif command -v doas >/dev/null; then set -- doas; "#,
     r#"else echo "Updating needs root: connect as root, or install sudo or doas, then try again" >&2; exit 1; fi; "#,
-    // root must not run a binary someone else could have put there; the installer leaves it owned by root
+    // The installer leaves the binary owned by root, so one put there by someone else is refused.
+    // Its folders aren't checked: Homebrew owns /usr/local/bin on Intel Macs, and whoever can write there already has sudo.
     r#"b=/usr/local/bin/hunt-agent; if [ -z "$(find "$b" -prune -type f -user root ! -perm -020 ! -perm -002 2>/dev/null)" ]; then "#,
     r#"echo "$b is missing or can be changed by someone other than root, so Hunt did not run it as root. Check it on this machine first." >&2; exit 1; fi; "#,
-    r#"set -- "$@" "$b" update; echo "$ $*"; exec "$@"'"#);
+    r#"echo "$ $* $b update"; exec "$@" sh -c "s=\$(\$0 status) || exit 1; case \$s in *\"\$1\"*) exec \$0 update;; esac; "#,
+    r#"echo This login reaches a different machine than the one paired with Hunt. Check who to connect as. >&2; exit 1" "$b" "{key}"'"#);
 static PORT_CHECKS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(8);
 const SCOPES: [&str; 5] = ["system", "processes", "ports", "containers", "actions"];
 const COLORS: [&str; 6] = ["#60a5fa", "#a78bfa", "#34d399", "#f472b6", "#fbbf24", "#22d3ee"];
@@ -970,7 +973,7 @@ impl Machines {
                 .and_then(|l| l.snap.as_ref()).map(|s| s["legacyInstall"] == true);
             let master = self.master.lock().unwrap().clone();
             let (true, Some(legacy), Some(master)) = (has(m, "agentFp"), legacy, master) else { return Err(bad("This machine isn't online in Hunt right now. Try again once it is.")) };
-            base.push(if legacy { Self::reinstall_command(c, &master, m, true) } else { UPDATE_COMMAND.into() });
+            base.push(if legacy { Self::reinstall_command(c, &master, m, true) } else { UPDATE_COMMAND.replace("{key}", &key_code(m.str_of("agentFp"))) });
             return Ok(Some(TermSpec { keep: true, ..ssh(base) }));
         }
         if has(p, "kind") {
@@ -1457,7 +1460,7 @@ mod tests {
         };
         report(json!({"binary":"hunt-agent"}));
         let spec = ms.terminal(&c, &ask).unwrap().unwrap();
-        assert_eq!(spec.args, ["-t", "--", "me@box", UPDATE_COMMAND]);
+        assert_eq!(spec.args, ["-t", "--", "me@box", &UPDATE_COMMAND.replace("{key}", "AAAA AAAA AAAA AAAA")]);
         assert_eq!(UPDATE_COMMAND.matches('\'').count(), 2);
         assert!(spec.keep && spec.input.is_none());
         report(json!({"binary":crate::migration::OLD_AGENT}));

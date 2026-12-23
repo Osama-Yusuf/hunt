@@ -893,7 +893,7 @@
     return names.map(bin => `sudo /usr/local/bin/${bin} ${action}`);
   }
   // A legacy install has to be reinstalled under Hunt's name, which also brings it up to date.
-  const updateCommand = m => m.snap?.legacyInstall && m.reinstallCommand || agentCommands(m, 'update')[0];
+  const updateCommand = m => m.snap?.legacyInstall ? m.reinstallCommand : agentCommands(m, 'update')[0];
   // Hunt can ask the agent itself, once; if that didn't work, SSH shows why.
   const canSignUpdate = m => m.snap?.updater && !m.snap.legacyInstall && canAct(m) && updateRequests.get(m.id)?.phase !== 'failed'
     && compareAgentVersions(m.snap.version, data().latestAgentVersion) === -1;
@@ -1259,7 +1259,10 @@
       close();
       updateOverSsh(now);
     },
-    copyUpdate(id) { const m = byId(id); if (m) copyText(updateCommand(m), 'Command'); },
+    copyUpdate(id) {
+      const cmd = byId(id) && updateCommand(byId(id));
+      if (cmd) copyText(cmd, 'Command'); else showToast('Bring the machine online first, the command is made for it', 'warn');
+    },
     async customize(id, patch, input) {
       const submitted = input?.value;
       if (await sourceAction('machines', 'customize', { id, ...patch })) { Object.assign(byId(id), patch); if ('ssh' in patch) delete reach[id]; }
