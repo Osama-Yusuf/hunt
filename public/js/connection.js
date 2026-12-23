@@ -22,6 +22,7 @@ function connectWebSocket() {
 
   ws.onclose = () => {
     $('offlineBadge').style.display = '';
+    connection.onLost?.();
     // Reconnect after 2s
     setTimeout(connectWebSocket, 2000);
   };

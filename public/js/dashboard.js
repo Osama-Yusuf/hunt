@@ -128,6 +128,7 @@
       onPorts: handlePortsData,
       onSource: handleSourceData,
       onTerminal: handleTermMessage,
+      onLost: handleTermLost,
       onUpdate: showUpdate,
     });
 
