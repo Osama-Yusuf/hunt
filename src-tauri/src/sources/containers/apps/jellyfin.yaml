@@ -1,0 +1,19 @@
+# Installed by Hunt and yours to edit. Ports, passwords and folders are in .env next to this file.
+services:
+  jellyfin:
+    image: jellyfin/jellyfin:12.4
+    restart: unless-stopped
+    ports:
+      - "${BIND}:${PORT}:8096"
+    environment:
+      TZ: ${TZ}
+    volumes:
+      - config:/config
+      - cache:/cache
+      - type: bind
+        source: ${MEDIA}
+        target: /media
+        read_only: true
+volumes:
+  config:
+  cache:

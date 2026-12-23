@@ -9,6 +9,9 @@
   <script src="/js/appearance.js"></script>
   <link rel="stylesheet" href="/css/dashboard.css" />
   <link rel="stylesheet" href="/css/gallery.css" />
+  <link rel="stylesheet" href="/css/app-market.css" />
+  <link rel="stylesheet" href="/css/recipes.css" />
+  <link rel="stylesheet" href="/css/orb.css" />
   <link rel="stylesheet" href="/css/palettes.css" />
   <link rel="stylesheet" href="/vendor/xterm/xterm.css" />
 </head>
@@ -89,6 +92,7 @@
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
           </button>
           </div>
+          <button class="orb-btn" id="orbBtn" data-kbd="⌘K" title="Ask Hunt  ⌘K" aria-label="Ask Hunt" aria-haspopup="dialog" aria-expanded="false"><span class="moon" aria-hidden="true"><i></i></span></button>
         </div>
       </header>
 
@@ -192,6 +196,7 @@
       </div>
       <div class="help-grid">
         <kbd>&#8984;F</kbd><span>Find</span>
+        <kbd>&#8984;K</kbd><span>Ask Hunt about this Mac, your agents or machines</span>
         <kbd>&#8984;1 &ndash; &#8984;9</kbd><span>The tabs, in the order shown</span>
         <kbd>&#8997;1 &ndash; &#8997;9</kbd><span>Switch within a tab: grouping, multiplexer, Containers/Images, app kind, agent state</span>
         <kbd>&#8963;1 &ndash; &#8963;9</kbd><span>Turn a discovered pattern on or off (Kubernetes: <span data-k8s-groups>a resource group</span>)</span>
@@ -412,6 +417,10 @@
             <h3 class="pane-title">Agents</h3>
             <div class="settings-list">
               <div class="settings-row">
+                <div><label for="orbToggle">Ask Hunt</label><div class="sub">The moon in the header (⌘K) answers questions about this Mac, your agents and machines</div></div>
+                <label class="toggle"><input type="checkbox" id="orbToggle" /><span class="toggle-slider"></span></label>
+              </div>
+              <div class="settings-row">
                 <div><label>Ask agents about what you select</label><div class="sub">Select rows, write a prompt, and a coding agent looks into them in the background, in its own tmux session</div></div>
                 <label class="toggle"><input type="checkbox" id="agentsEnabled" /><span class="toggle-slider"></span></label>
               </div>
@@ -428,7 +437,7 @@
                 <div><label>Effort</label><div class="sub">How hard it thinks before answering. Higher is slower and uses more of your limits</div></div>
                 <select class="refresh-select" id="agentEffort"></select>
               </div>
-              <div class="settings-row agents-dep">
+              <div class="settings-row agents-dep agents-only">
                 <div><label>Access</label><div class="sub">Each run can switch from the prompt without changing this</div></div>
                 <select class="refresh-select" id="agentAccess">
                   <option value="full">Full access</option>
@@ -508,6 +517,7 @@
   <script src="/js/views/sessions.js"></script>
   <script src="/js/rowmenu.js"></script>
   <script src="/js/gallery.js"></script>
+  <script src="/js/views/app-market.js"></script>
   <script src="/js/views/containers.js"></script>
   <script src="/js/views/apps.js"></script>
   <script src="/js/views/coding.js"></script>
@@ -519,9 +529,11 @@
   <script src="/js/views/bin.js"></script>
   <script src="/js/views/storage.js"></script>
   <script src="/js/views/jobs.js"></script>
+  <script src="/js/views/recipes.js"></script>
   <script src="/js/suggest.js"></script>
   <script src="/js/selection.js"></script>
   <script src="/js/keys.js"></script>
   <script src="/js/agents.js"></script>
+  <script src="/js/orb.js"></script>
 </body>
 </html>

@@ -45,7 +45,8 @@
           if (item.id === 'bad') throw new Error('launchctl bootstrap failed: 5: Input/output error\nThe plist was removed again. Nothing was left behind.');
           items.find(i => i.id === item.id).installed = true;
           shop?.update({ items });
-          return { title: 'It’s on the schedule', text: 'Next run: Sunday at 10:00.', actions: [{ label: 'Show in Jobs', run: () => g.HuntGallery.close() }] };
+          return { title: 'It’s on the schedule', text: 'Next run: Sunday at 10:00.', actions: [{ label: 'Show in Jobs', run: () => g.HuntGallery.close() }],
+            ...(item.id === 'site' && { main: { label: 'Open', href: 'https://example.com' } }) };
         } },
         actions: [{ label: 'Try it', run: async (f, ui) => { await wait(300); ui.note('Would move 214 items'); } }].concat(item.installed ? [{ label: 'Remove', danger: true, run: () => { throw new Error('Not in the demo'); } }] : []),
         mount(form, ui) {

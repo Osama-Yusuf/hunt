@@ -13,7 +13,9 @@
 //     onPick(item) returns (or resolves to) what the detail page shows:
 //       html      fields and previews, inside one <form>. Escape what you put in it (esc)
 //       primary   { label, run(form, progress, signal), cancel }. run is async and may resolve to
-//                 { title, text, actions: [{ label, run }] } for the done page; a throw shows its message with Retry.
+//                 { title, text, actions: [{ label, run }], main } for the done page; a throw shows its message with
+//                 Retry. main: { label, href } (http or https, opens in the browser) or { label, run } becomes the
+//                 filled button and Done the plain one. Without it Done is the filled one.
 //                 progress(text, fraction): each new text is a step, a fraction from 0 to 1 fills the ring.
 //                 signal aborts on Cancel: stop, undo, then throw signal.reason. cancel: false hides Cancel
 //       note      a line beside the button
@@ -99,7 +101,7 @@
     ${tile(item)}<span class="gal-row-t"><b>${esc(item.name)}</b><span>${esc(item.blurb)}</span></span>${state(item, verb)}</button>`;
   const heroHTML = (item, verb, big) => `<button type="button" class="gal-hero${big ? ' big' : ''}" data-item="${esc(item.id)}"${tint(item)}>
     <span class="gal-hero-art" aria-hidden="true">${iconHTML(item)}</span>${tile(item)}
-    <span class="gal-hero-t"><b>${esc(item.name)}</b><span>${esc(item.blurb)}</span></span>${big || item.installed ? state(item, verb) : ''}</button>`;
+    <span class="gal-hero-t"><b>${esc(item.name)}</b><span>${esc(item.blurb)}</span>${!big && item.installed ? state(item, verb) : ''}</span>${big ? state(item, verb) : ''}</button>`;
   const listHTML = (items, verb) => `<div class="gal-rows">${items.map(i => rowHTML(i, verb)).join('')}</div>`;
 
   function browseHTML(s) {
@@ -349,6 +351,13 @@
     drop(s);
     s.cleanup = r.mount?.(f, ui);
   }
+  // the done page's buttons. A main that has neither a web address nor a run is left out
+  function doneHTML(main) {
+    const link = /^https?:\/\//i.test(main?.href || '');
+    if (!link && !main?.run) return '<button type="button" class="btn-primary" data-primary data-done>Done</button>';
+    return `<button type="button" class="btn-cancel" data-done>Done</button>${link ? `<a class="btn-primary" data-primary href="${esc(main.href)}" target="_blank" rel="noopener">${esc(main.label)}</a>`
+      : `<button type="button" class="btn-primary" data-primary>${esc(main.label)}</button>`}`;
+  }
   const message = e => String(e?.message || e || 'Something went wrong');
 
   async function run(s, d, f, p) {
@@ -394,10 +403,13 @@
     phase('end');
     d.querySelector('.gal-d-mark').innerHTML = svg(P.tick, 16, 3.4);
     d.querySelector('.gal-end').innerHTML = `<h4>${esc(res?.title || `${item.name} is ready`)}</h4>${res?.text ? `<p>${esc(res.text)}</p>` : ''}`;
-    const acts = res?.actions || [];
-    foot.innerHTML = `<div class="gal-acts">${acts.map((a, i) => `<button type="button" class="gal-act" data-act="${i}">${esc(a.label)}</button>`).join('')}</div><button type="button" class="btn-primary" data-primary>Done</button>`;
-    foot.querySelectorAll('[data-act]').forEach(b => { b.onclick = async () => { try { await acts[+b.dataset.act].run(); } catch (e) { showToast(message(e), 'warn'); } }; });
-    foot.querySelector('[data-primary]').onclick = () => back(s);
+    const acts = res?.actions || [], main = res?.main;
+    foot.innerHTML = `<div class="gal-acts">${acts.map((a, i) => `<button type="button" class="gal-act" data-act="${i}">${esc(a.label)}</button>`).join('')}</div>${doneHTML(main)}`;
+    const press = (b, run) => { let on = false; b.onclick = async () => { if (on) return; on = true; try { await run(); } catch (e) { showToast(message(e), 'warn'); } on = false; }; };
+    foot.querySelectorAll('[data-act]').forEach(b => press(b, () => acts[+b.dataset.act].run()));
+    const own = foot.querySelector('button[data-primary]:not([data-done])');
+    if (own) press(own, () => main.run());
+    foot.querySelector('[data-done]').onclick = () => back(s);
     if (!above(s)) foot.querySelector('[data-primary]').focus({ preventScroll: true });
   }
   function fail(s, d, e, retry, other, otherRun, phase) {
@@ -433,6 +445,6 @@
   }
 
   const api = { open, close: () => close(), find, back: () => { if (cur?.item && !above(cur)) back(cur); } };
-  if (typeof module !== 'undefined') module.exports = { search, sections, addStep, towards, tintOf, browseHTML, navHTML };
+  if (typeof module !== 'undefined') module.exports = { search, sections, addStep, towards, tintOf, browseHTML, navHTML, doneHTML };
   else g.HuntGallery = api;
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -1,0 +1,25 @@
+# Installed by Hunt and yours to edit. Ports, passwords and folders are in .env next to this file.
+services:
+  prometheus:
+    image: prom/prometheus:v3.17.0
+    restart: unless-stopped
+    ports:
+      - "${BIND}:${PORT}:9090"
+    volumes:
+      - data:/prometheus
+    configs:
+      - source: prometheus.yml
+        target: /etc/prometheus/prometheus.yml
+volumes:
+  data:
+configs:
+  prometheus.yml:
+    # Add what you want to watch under scrape_configs, then restart the stack.
+    # Programs on this Mac are at host.docker.internal:<port>.
+    content: |
+      global:
+        scrape_interval: 15s
+      scrape_configs:
+        - job_name: prometheus
+          static_configs:
+            - targets: ["localhost:9090"]

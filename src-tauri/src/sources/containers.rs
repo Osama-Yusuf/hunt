@@ -21,6 +21,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+mod market;
+
 const PINNED_API: f64 = 1.47; // stable /system/df shape; older daemons get their own version
 const SOCKETS: [&str; 5] = ["~/.orbstack/run/docker.sock", "~/.docker/run/docker.sock", "/var/run/docker.sock", "~/.colima/default/docker.sock", "~/.rd/docker.sock"];
 const SHELL: &str = "command -v bash >/dev/null 2>&1 && exec bash || exec sh";
@@ -48,6 +50,7 @@ pub struct Containers {
     usage: Mutex<HashMap<String, Vec<Usage>>>,              // running id -> the last 15 min
     raw: Mutex<HashMap<String, Reading>>,                    // id -> previous reading
     df: Mutex<Option<(i64, Arc<Value>)>>,                    // when /system/df was read, and what it said
+    market: market::Market,
 }
 
 fn err(status: u16, msg: impl Into<String>) -> ApiErr { ApiErr::new(status, msg) }
@@ -310,6 +313,7 @@ impl Containers {
         if c.demo {
             let mut d = c.demo_data.get("containers");
             d["stacks"] = json!(stacks_of(d["containers"].as_array().map_or(&[][..], |v| v), |_| true, &located(c)));
+            self.mark_apps(c, &mut d);
             *self.last.lock().unwrap() = Some(d.clone());
             return Ok(d);
         }
@@ -350,6 +354,7 @@ impl Containers {
         // the whole cluster can be stopped only where its runtime has a CLI for it: OrbStack's orbctl
         out["k8sStop"] = json!(out["k8sContext"] == "orbstack" && containers.iter().any(|c| !c["k8s"].is_null()) && find_bin("orbctl").is_some());
         out["containers"] = json!(containers);
+        self.mark_apps(c, &mut out);
         *self.last.lock().unwrap() = Some(out.clone());
         Ok(out)
     }
@@ -485,8 +490,14 @@ impl Containers {
             "update" => {
                 let s = self.stack(c, p.str_of("stack")).await?;
                 if s["filesFound"].as_array().is_none_or(|f| f.is_empty()) { return Err(err(400, format!("Can't find {}'s compose file", s.str_of("name")))); }
+                if s["app"].is_object() { self.update_compose(c, s.str_of("name"))?; }
                 let mut args = vec!["-c".to_string(), "\"$0\" \"$@\" pull && \"$0\" \"$@\" up -d && echo && echo \"Updated. Close with ⌘.\"".into(), docker()?];
                 args.extend(self.compose(&s, true));
+                if s["app"].is_object() {
+                    let unset = self.env_keys(c, s.str_of("name")).into_iter().flat_map(|k| ["-u".to_string(), k]);
+                    args = unset.chain(["/bin/sh".to_string()]).chain(args).collect();
+                    return Ok(Some(TermSpec { file: "/usr/bin/env".into(), cwd: Some(s.str_of("dir").into()), args, ..Default::default() }));
+                }
                 Ok(Some(TermSpec { file: "/bin/sh".into(), cwd: Some(s.str_of("dir").into()), args, ..Default::default() }))
             }
             _ => Ok(None),
@@ -502,8 +513,16 @@ impl Containers {
         Err(err(if status == 409 { 409 } else { 500 }, msg))
     }
 
+    /// Reading the catalog or an install's progress changes nothing worth a scan
+    pub fn quiet(name: &str) -> bool { matches!(name, "apps" | "appPlan" | "appFolder" | "appProgress" | "appSecrets") }
+
     /// Anything an action changes shows up in the next scan, sizes included
     pub async fn action(&self, c: &Ctx, name: &str, p: &Value) -> ApiResult<Value> {
+        if name.starts_with("app") {
+            let r = self.market_action(c, name, p).await;
+            if !Self::quiet(name) { *self.df.lock().unwrap() = None; }
+            return r;
+        }
         let r = self.act(c, name, p).await;
         *self.df.lock().unwrap() = None;
         r

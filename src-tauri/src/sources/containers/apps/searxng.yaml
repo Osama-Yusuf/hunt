@@ -1,0 +1,16 @@
+# Installed by Hunt and yours to edit. Ports, passwords and folders are in .env next to this file.
+services:
+  searxng:
+    image: searxng/searxng:2026.12.23-83df62b08
+    restart: unless-stopped
+    ports:
+      - "${BIND}:${PORT}:8080"
+    environment:
+      SEARXNG_BASE_URL: http://${APP_HOST}:${PORT}/
+      SEARXNG_SECRET: ${SECRET_KEY}
+    volumes:
+      - config:/etc/searxng
+      - cache:/var/cache/searxng
+volumes:
+  config:
+  cache:
