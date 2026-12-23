@@ -19,7 +19,13 @@ Open **Ports** (⌘2), search for `3000` and group by agent session to see who s
 
 **Already installed?** Update from the app as usual. Your data, settings and schedules carry over. Re-grant Full Disk Access and Automation once when prompted. If a remote machine needs a step, Machines shows the one command to run.
 
-Download the `.dmg` from the [latest release](https://github.com/Osama-Yusuf/hunt/releases/latest) and drag Hunt to Applications. Official releases are signed and notarized.
+With [Homebrew](https://brew.sh):
+
+```sh
+brew install --cask osama-yusuf/tap/hunt
+```
+
+Or download the `.dmg` from the [latest release](https://github.com/Osama-Yusuf/hunt/releases/latest) and drag Hunt to Applications. Official releases are signed and notarized.
 
 Requires macOS 13 or later on Apple Silicon. Hunt checks GitHub for new releases and updates itself.
 

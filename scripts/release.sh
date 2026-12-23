@@ -4,6 +4,7 @@
 #   Hunt-<v>-arm64.app.tar.gz   what the in-app updater downloads, and its .sig
 #   latest.json                    what the updater checks: releases/latest/download/latest.json
 # Upload everything in dist/app (and dist/agent, see agent/release.sh) to the GitHub release v<v>.
+# Then run scripts/update-tap.sh so Homebrew installs the new version.
 #
 # Needs the updater key (~/.config/hunt/updater.key, or $TAURI_SIGNING_PRIVATE_KEY): without
 # it no installed Hunt would accept the update. Keep it off GitHub and backed up.
