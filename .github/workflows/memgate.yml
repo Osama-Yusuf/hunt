@@ -48,8 +48,8 @@ jobs:
             let skip = false;
             try {
               const v = load("package.json").version, lock = load("package-lock.json");
-              skip = /^\d+\.\d+\.\d+$/.test(v) && lock.version === v && lock.packages?.[""]?.version === v
-                && ["package.json", "package-lock.json"].every(f => strip(load(f)) === strip(load("base/" + f)));
+              skip = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(v) && lock.version === v && lock.packages?.[""]?.version === v
+                && ["package.json", "package-lock.json"].every(f => fs.lstatSync(f).isFile() && strip(load(f)) === strip(load("base/" + f)));
             } catch {}
             if (skip) fs.appendFileSync(process.env.GITHUB_OUTPUT, "skip=true\n");'
       - id: rust
