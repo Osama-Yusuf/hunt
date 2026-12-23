@@ -224,6 +224,8 @@
 
   // ── Kubernetes mode: kubectl runs once per ask (POST k8s/fetch): opening it, a pick, a tab, Refresh. No polling. ──
   const kubectl = () => Hunt.sourceData.k8s?.kubectl === true;
+  // without kubectl the mode is there too when Docker is: it's where a first cluster is made
+  const k8sOn = () => kubectl() || Hunt.sourceData.k8s?.kubectl === false && !!Hunt.sourceData.containers?.available;
   const KGROUPS = [['Workloads', ['pods', 'deployments', 'statefulsets', 'daemonsets', 'jobs', 'cronjobs']], ['Network', ['services', 'ingresses']], ['Config', ['configmaps', 'secrets']], ['Cluster', ['nodes', 'events']]];
   // the shortcuts panel (index.html) names the groups ⌃n picks, from here
   for (const el of document.querySelectorAll('[data-k8s-groups]')) el.textContent = KGROUPS.map(g => g[0]).join(', ');
@@ -273,10 +275,16 @@
         if (r.namespaces !== undefined) Object.assign(page, { namespaces: r.namespaces, nsError: r.nsError || null, nsAt: Date.now() });
       }
     }
+    // a cluster that doesn't answer may be one of this Mac's, stopped: worth one look
+    if (['network', 'timeout'].includes(r?.fail?.kind) && window.HuntClusters) HuntClusters.load();
     if (!ss) render(); else if (!pending) view.querySelector?.('.k8s-refresh')?.classList?.remove('spinning');
   }
   // a Retry after a failure also rereads the kubeconfig; a plain Refresh doesn't
-  const refreshK8s = () => fetchK8s({ refresh: true, ...(cur()?.fail || cfgFail || kv().fail ? { retry: true } : {}) });
+  // no kubectl or context yet: look again for both, one may have just been added in a terminal
+  const refreshK8s = async () => {
+    if (kv().kubectl === false || kv().none) await sourceAction('k8s', 'probe', {}, () => {});
+    return fetchK8s({ refresh: true, ...(cur()?.fail || cfgFail || kv().fail ? { retry: true } : {}) });
+  };
   function setKind(k) {
     if (!KLABEL[k] || k === kind) return;
     det = null; // a type shortcut leaves the detail
@@ -299,7 +307,7 @@
     e.preventDefault();
     all[(next + all.length) % all.length].focus();
   });
-  const modeSwitch = () => kubectl() ? `<div class="seg" role="tablist" aria-label="Runtime">${[['docker', 'Docker'], ['k8s', 'Kubernetes']].map(([k, l]) =>
+  const modeSwitch = () => k8sOn() ? `<div class="seg" role="tablist" aria-label="Runtime">${[['docker', 'Docker'], ['k8s', 'Kubernetes']].map(([k, l]) =>
     `<button role="tab" aria-selected="${state.mode === k}" class="${state.mode === k ? 'active' : ''}" onclick="HuntViews.containers.setMode('${k}')">${l}</button>`).join('')}</div>` : '';
   const ago = ts => created(ts && Date.parse(ts));
   const refreshIcon = svg('<path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><polyline points="21 3 21 8 16 8"/>');
@@ -478,9 +486,13 @@
   view.addEventListener('toggle', e => { const d = e.target; if (d.classList?.contains('k8s-fail-raw')) rawOpen = d.open ? d.dataset.sig : ''; }, true);
   function errCard(f, compact = false, busy) {
     const login = !compact && f.kind === 'auth' && (kv().contexts || []).find(c => c.name === page.context)?.login;
-    const title = f.kind === 'forbidden' && !compact ? `You don't have access to ${KLABEL[kind]}${kind === 'nodes' ? '' : ` in ${page.namespace}`}` : f.title;
+    let title = f.kind === 'forbidden' && !compact ? `You don't have access to ${KLABEL[kind]}${kind === 'nodes' ? '' : ` in ${page.namespace}`}` : f.title;
+    // one of this Mac's clusters that is just stopped: say so, and start it from here
+    const down = !compact && ['network', 'timeout'].includes(f.kind) && window.HuntClusters?.down(page.context);
+    if (down) f = { ...f, title: `${down.name} is stopped`, detail: 'It is one of the clusters on this Mac.', hint: '' }, title = f.title;
     const acts = [
-      compact ? retryBtn('bulk-btn', 'data-kd="refresh"', busy) : retryBtn(),
+      down && '<button class="btn-primary" onclick="HuntClusters.start(HuntViews.containers.context())">Start it</button>',
+      compact ? retryBtn('bulk-btn', 'data-kd="refresh"', busy) : retryBtn(down ? 'bulk-btn' : undefined),
       !compact && f.kind !== 'forbidden' && (kv().contexts || []).length > 1 && '<button class="bulk-btn" onclick="HuntViews.containers.pickContext()">Switch context</button>',
       login && copyBtn(login, 'Login command', 'Copy login command', 'bulk-btn'),
     ].filter(Boolean).join('');
@@ -493,12 +505,30 @@
       ${f.raw ? `<details class="k8s-fail-raw" data-sig="${esc(sigOf(f))}"${rawOpen === sigOf(f) ? ' open' : ''}><summary>Show details</summary><pre>${esc(f.raw)}</pre>${copyBtn(f.raw, 'Error', 'Copy', 'link-btn')}</details>` : ''}
     </section>`;
   }
+  // a cluster just made or started, or picked from the list: show it, read fresh
+  function openContext(ctx) {
+    det = null; ssClose(); window.HuntClusters?.leave();
+    state.mode = 'k8s'; save();
+    for (const key of [...cache.keys()]) if (key.includes(`:${ctx}/`)) cache.delete(key);
+    failed.delete(ctx); cfgFail = null; opened = true;
+    Object.assign(page, { context: ctx, namespace: '', namespaces: null, nsError: null, nsAt: 0 });
+    render();
+    return fetchK8s({ retry: true });
+  }
+  // a deleted cluster's context is no longer a pick; a started one is worth reading again
+  function clusterChanged(ctx, op) {
+    if (page.context !== ctx) return;
+    if (op === 'delete') { Object.assign(page, { context: '', namespace: '', namespaces: null, nsError: null, nsAt: 0 }); cache.clear(); }
+    fetchK8s({ retry: true });
+  }
   function pickContext() { const root = view.querySelector?.('[data-ssel="context"]'); if (root) ssOpen(root); }
 
   function renderK8s(stats, tools) {
     const k = kv();
     stats.html = tools.html = '';
     if (det) return renderDetail();
+    const local = window.HuntClusters?.page();
+    if (local) { setViewResult(0, 0); view.html = local; return; }
     const c = cur();
     if (c) c.prepped ||= c.rows.map((r, n) => prep(kind, r, n)); // once per fetch, not per render
     lastIn[groupOf(kind)] = kind;
@@ -508,14 +538,18 @@
       ${c?.truncated ? '<span class="subbar-count">Showing the first 500</span>' : ''}
       <span class="k8s-hidden">${k.context ? hidden.control('k8s', k8sScope(kind, page), c?.prepped?.map(p => p.hk)) : ''}</span>
       <span class="k8s-right">${c ? `<span class="subbar-count k8s-at" title="${new Date(c.at).toLocaleString()}">Updated ${new Date(c.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}</span>` : ''}
-      <button class="icon-btn k8s-refresh ${pending ? 'spinning' : ''}" title="Refresh" aria-label="Refresh" onclick="HuntViews.containers.refreshK8s()">${refreshIcon}</button></span></div>
-      ${k.context ? tabsHtml() : ''}`;
+      <button class="icon-btn k8s-refresh ${pending ? 'spinning' : ''}" title="Refresh" aria-label="Refresh" onclick="HuntViews.containers.refreshK8s()">${refreshIcon}</button>
+      ${window.HuntClusters ? `<button class="icon-btn k8s-refresh" title="Clusters on this Mac" aria-label="Clusters on this Mac" onclick="HuntClusters.open()">${HuntClusters.icons.stack}</button><button class="bulk-btn kc-new" title="New cluster" onclick="HuntClusters.create()">${HuntClusters.icons.plus}<span>New cluster</span></button>` : ''}</span></div>
+      ${window.HuntClusters?.strip() || ''}${k.context && !k.none ? tabsHtml() : ''}`;
     // an open picker stays as it is: only the table below it changes
     const keep = ss && view.querySelector?.('.k8s-body');
     const show = body => { if (keep) { keep.html = body; const h = view.querySelector('.k8s-hidden'); if (h && k.context) h.html = hidden.control('k8s', k8sScope(kind, page), c?.prepped?.map(p => p.hk)); } else view.html = `${bar}<div class="k8s-body" aria-live="polite">${body}</div>`; };
+    // no kubectl or no context at all: the way to a first cluster, not an error
+    if (window.HuntClusters && (k.kubectl === false || k.none)) { setViewResult(0, 0); return show(HuntClusters.hero()); }
     if (cfgFail && !c) { setViewResult(0, 0); return show(errCard(cfgFail)); }
     if (k.fail && !k.contexts?.length && !c) { setViewResult(0, 0); return show(errCard(k.fail)); }
-    if (!c) return show(skeleton());
+    // known to be stopped: no need to wait for kubectl to give up on it
+    if (!c) return show(window.HuntClusters?.down(page.context) ? errCard({ kind: 'network', title: '', detail: '' }) : skeleton());
     if (c.fail && !c.rows.length) { setViewResult(0, 0); return show(errCard(c.fail)); }
     const q = searchInput.value.trim().toLowerCase();
     const scope = k8sScope(kind, page);
@@ -533,10 +567,10 @@
   function render() {
     if (Hunt.tab !== 'containers') return;
     if (!probed) { probed = true; sourceAction('k8s', 'probe', {}, () => {}); }
-    if (state.mode === 'k8s' && kubectl() && !opened) { opened = true; fetchIfStale(); } // opening Kubernetes mode: one scan
+    if (state.mode === 'k8s' && k8sOn() && !opened) { opened = true; if (kubectl()) fetchIfStale(); window.HuntClusters?.load(); } // opening Kubernetes mode: one scan
     const raw = Hunt.sourceData.containers, d = visible(raw);
     const stats = document.getElementById('viewStats'), tools = document.getElementById('viewTools');
-    if (state.mode === 'k8s' && kubectl()) return renderK8s(stats, tools);
+    if (state.mode === 'k8s' && k8sOn()) return renderK8s(stats, tools);
     if (!d?.available) {
       stats.html = tools.html = '';
       view.html = (d && modeSwitch() ? `<div class="subbar">${modeSwitch()}</div>` : '') + (!d ? '<div class="empty-view">Looking for Docker…</div>' : emptyHero({ title: d.reason,
@@ -935,9 +969,10 @@
   HuntViews.containers = {
     // the headline's "running" (onboarding shows it too); 0 while Docker is unavailable
     running: d => d.available ? d.containers.filter(c => !stopped(c)).length : 0,
+    openContext, clusterChanged, context: () => page.context,
     stopK8s, k8sLogs, kMenu, openDetail, closeDetail, detailOpen: () => det,
-    leave() { det = null; cleanupOpen = false; probed = false; opened = false; ssClose(); },
-    setMode(m) { ssClose(); det = null; state.mode = m; save(); if (m !== 'k8s') opened = false; render(); },
+    leave() { det = null; window.HuntClusters?.leave(); cleanupOpen = false; probed = false; opened = false; ssClose(); },
+    setMode(m) { ssClose(); det = null; window.HuntClusters?.leave(); state.mode = m; save(); if (m !== 'k8s') opened = false; render(); },
     k8sMode: () => state.mode === 'k8s',
     refreshK8s, pickContext, comboFilter, setKind, setGroup,
     render, act, prune, toggleCleanup, removeMatching, pick, bulk, stack, openCompose, shell, locate,
