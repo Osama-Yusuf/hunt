@@ -64,3 +64,17 @@ test('an unlisted category still shows and a tint is only ever a colour', () => 
   assert.equal(G.tintOf({ tint: 'red;display:none' }), 'var(--accent)');
   assert.equal(G.tintOf({ tint: 'var(--green)' }), 'var(--green)');
 });
+
+test('a done page’s own main button takes the lead from Done, and only a web address becomes a link', () => {
+  const lead = html => html.match(/class="btn-primary"[^>]*>([^<]*)</)[1];
+  assert.equal(lead(G.doneHTML()), 'Done');
+  const open = G.doneHTML({ label: '<b>Open', href: 'http://localhost:8080/?a="b' });
+  assert.ok(lead(open) === '&#60;b&#62;Open' && open.includes('<a ') && open.includes('a=&#34;b"') && open.includes('btn-cancel" data-done>Done'));
+  assert.ok(G.doneHTML({ label: 'Show', run() {} }).includes('<button type="button" class="btn-primary" data-primary>Show'));
+  assert.equal(G.doneHTML({ label: 'x', href: 'javascript:alert(1)' }), G.doneHTML());
+});
+
+test('a small featured card says Installed under its text', () => {
+  const html = page({ items: items.map(i => ({ ...i, installed: true })) });
+  assert.match(html.slice(html.indexOf('data-item="site"')), /^[^]*?gal-hero-t">[^]*?gal-on[^]*?<\/span><\/span><\/button>/);
+});
