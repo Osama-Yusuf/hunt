@@ -44,6 +44,13 @@ pub struct Scanner {
 /// What the scan produced: every listener, and the confirmed ones the page shows
 pub struct Snapshot { pub timestamp: String, pub ports: Vec<Value> }
 
+#[cfg(not(target_os = "macos"))]
+use crate::{other::libc, procs::left_behind, sys::user_name};
+
+#[cfg(target_os = "macos")]
+fn left_behind(p: &Proc) -> bool { p.ppid == 1 }
+
+#[cfg(target_os = "macos")]
 fn user_name(uid: u32) -> String {
     let mut pw: libc::passwd = unsafe { std::mem::zeroed() };
     let mut buf = vec![0 as libc::c_char; 1024];
@@ -108,7 +115,7 @@ impl Scanner {
     /// The runtime's version, asked once per binary in the background; None until it answers
     fn version(&self, rt: &str, exe: Option<&str>) -> Option<String> {
         let flag = VERSION_FLAGS.iter().find(|(k, _)| *k == rt)?.1;
-        let exe = exe.filter(|e| e.starts_with('/'))?.to_string();
+        let exe = exe.filter(|e| std::path::Path::new(e).is_absolute())?.to_string();
         let mut v = self.versions.lock().unwrap();
         if let Some(x) = v.get(&exe) { return x.clone(); }
         v.insert(exe.clone(), None);
@@ -205,7 +212,7 @@ impl Scanner {
             // app that owns a process with no project dir (oMLX, Raycast, ...)
             "appName": if has_project { Value::Null } else { match &launcher { Some(l) if l["kind"] == "app" => l["name"].clone(), _ => json!(self_app) } },
             // parent exited: typically a dev server left behind by a closed terminal/agent session
-            "orphan": p.ppid == 1 && has_project && self_app.is_none(),
+            "orphan": left_behind(p) && has_project && self_app.is_none(),
             "branch": if has_project { json!(git_branch(cwd.as_deref().unwrap())) } else { Value::Null },
             "github": if has_project { json!(github_url(cwd.as_deref().unwrap())) } else { Value::Null },
             "tmux": tmux,

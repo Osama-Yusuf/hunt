@@ -1,0 +1,111 @@
+//! The app around the page on Linux and Windows: one window with the system's own title bar.
+//! Closing it quits: there's no tray icon yet to bring it back from. There's no Touch ID to ask
+//! either, so the window opens unlocked; the API's key still goes to this window alone (auth.rs).
+use std::path::{Path, PathBuf};
+use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder};
+
+fn demo_mode() -> bool { crate::migration::var("HUNT_DEMO").as_deref() == Ok("1") }
+
+/// 127.0.0.1, never localhost, which may resolve to ::1, where any local process could listen
+fn url(path: &str) -> tauri::Url { format!("http://127.0.0.1:{}{path}", crate::server::port()).parse().unwrap() }
+
+/// The app menu lists the tabs on a Mac; there's none here
+pub fn refresh_menu() {}
+
+fn show(app: &AppHandle) {
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.unminimize();
+        let _ = w.show();
+        let _ = w.set_focus();
+        return;
+    }
+    let handle = app.clone();
+    let built = WebviewWindowBuilder::new(app, "main", WebviewUrl::External(url(&format!("/__auth/{}", crate::auth::issue()))))
+        .incognito(demo_mode())
+        .title("Hunt")
+        .inner_size(1400.0, 850.0)
+        .min_inner_size(800.0, 500.0)
+        .background_color(tauri::window::Color(12, 13, 15, 255))
+        .initialization_script("window.__HUNT_APP__ = true;")
+        .on_navigation(move |u| {
+            // links away from Hunt open in the browser, not in this window
+            let ours = matches!(u.host_str(), Some("localhost" | "127.0.0.1")) && u.port() == Some(crate::server::port());
+            if !ours { open_in_browser(u); return false; }
+            // the page lost its cookie and the server sent it to /lock: its button gets the key again
+            if u.path() == "/__unlock" {
+                if let (Some(w), Some(k)) = (handle.get_webview_window("main"), crate::auth::current()) {
+                    std::thread::spawn(move || { let _ = w.navigate(url(&format!("/__auth/{k}"))); });
+                }
+                return false;
+            }
+            true
+        })
+        .on_new_window(|u, _| { open_in_browser(&u); tauri::webview::NewWindowResponse::Deny })
+        .build();
+    if let Err(e) = built { stop(&format!("Hunt couldn't open its window: {e}")); }
+}
+
+/// http(s) only: a page can't make Hunt open files or other programs' addresses. The address is
+/// one argument to a program, never text for a shell.
+fn open_in_browser(u: &tauri::Url) {
+    if !matches!(u.scheme(), "http" | "https") { return; }
+    let _ = if cfg!(windows) { std::process::Command::new("rundll32").args(["url.dll,FileProtocolHandler", u.as_str()]).spawn() }
+        else { std::process::Command::new("xdg-open").arg(u.as_str()).spawn() };
+}
+
+/// Say why Hunt can't run, and end. Started from a menu, nobody sees stderr.
+fn stop(msg: &str) -> ! {
+    eprintln!("{msg}");
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONERROR};
+        let wide = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<u16>>();
+        unsafe { MessageBoxW(std::ptr::null_mut(), wide(msg).as_ptr(), wide("Hunt").as_ptr(), MB_ICONERROR) };
+    }
+    std::process::exit(1)
+}
+
+/// Where public/ and views/ live: beside the program once it's installed, or the repo in development
+fn resources(app: Option<&AppHandle>) -> PathBuf {
+    if let Some(p) = crate::migration::var_os("HUNT_RES") { return p.into(); }
+    app.and_then(|a| a.path().resource_dir().ok()).filter(|r| r.join("public/index.html").exists())
+        .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().to_path_buf())
+}
+
+fn start(res: PathBuf) {
+    let home = crate::util::home();
+    let (data, settings) = if demo_mode() { crate::migration::demo_paths(&home).unwrap_or_else(|e| stop(&format!("Invalid demo directory: {e}"))) }
+        else { crate::migration::paths(&home) };
+    if let Err(e) = std::fs::create_dir_all(&data) { stop(&format!("Hunt can't use {}: {e}", data.display())); }
+    let c = crate::state::init(res, data, settings, demo_mode());
+    tauri::async_runtime::spawn(c.ports_loop());
+    tauri::async_runtime::spawn(c.housekeeping());
+    tauri::async_runtime::spawn(c.sources.run(c, "home"));
+}
+
+fn bind() -> std::net::TcpListener {
+    let port = crate::server::port();
+    crate::server::bind().unwrap_or_else(|e| stop(&format!("Port {port} is in use ({e}). Quit the copy already running on this port and reopen Hunt.")))
+}
+
+/// `Hunt serve`: the backend alone, no window. Whoever started it gets the key on stdout.
+fn serve() {
+    let l = bind();
+    println!("Hunt: open http://127.0.0.1:{}/__auth/{}", crate::server::port(), crate::auth::issue());
+    tauri::async_runtime::block_on(async move { start(resources(None)); crate::server::serve(l).await });
+}
+
+pub fn run() {
+    if std::env::args().nth(1).as_deref() == Some("serve") { return serve(); }
+    tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, _, _| show(app)))
+        .setup(|app| {
+            let listener = bind();
+            start(resources(Some(app.handle())));
+            tauri::async_runtime::spawn(crate::server::serve(listener));
+            show(app.handle());
+            Ok(())
+        })
+        .run(tauri::generate_context!())
+        .unwrap_or_else(|e| stop(&format!("Hunt couldn't start: {e}")));
+}

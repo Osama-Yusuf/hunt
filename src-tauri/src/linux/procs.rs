@@ -1,0 +1,192 @@
+//! The process table on Linux, read from /proc: nothing is spawned.
+//!
+//! What each field matches, checked against the tools in the tests below:
+//!   `comm`      argv[0], `ps -o args`' first word
+//!   `cpu_ns`    `ps -o time` (user + system CPU time, in the kernel's 10 ms ticks)
+//!   `footprint` resident minus shared pages: System Monitor's Memory column
+//!   `rss`       `ps -o rss`
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::OnceLock;
+
+pub use crate::other::identity::{ps, signal_selected, Proc};
+
+/// The parts of /proc/<pid>/stat Hunt reads
+struct Stat { name: String, ppid: i32, ticks: u64, start: u64 }
+
+/// "<pid> (<name>) <state> <ppid> ..." The name may hold spaces and brackets, so fields count from its last one.
+fn parse_stat(line: &str) -> Option<Stat> {
+    let (open, close) = (line.find('(')?, line.rfind(')')?);
+    let f: Vec<&str> = line.get(close + 1..)?.split_whitespace().collect();
+    let n = |i: usize| f.get(i)?.parse::<u64>().ok();
+    Some(Stat { name: line.get(open + 1..close)?.into(), ppid: f.get(1)?.parse().ok()?, ticks: n(11)? + n(12)?, start: n(19)? })
+}
+
+fn text(path: String) -> Option<String> { std::fs::read(path).ok().map(|b| String::from_utf8_lossy(&b).into_owned()) }
+
+fn stat(pid: i32) -> Option<Stat> { parse_stat(&text(format!("/proc/{pid}/stat"))?) }
+
+fn conf(name: i32) -> u64 { (unsafe { libc::sysconf(name) }).max(1) as u64 }
+fn page() -> u64 { static P: OnceLock<u64> = OnceLock::new(); *P.get_or_init(|| conf(libc::_SC_PAGESIZE)) }
+fn hz() -> u64 { static H: OnceLock<u64> = OnceLock::new(); *H.get_or_init(|| conf(libc::_SC_CLK_TCK)) }
+
+/// When the machine started, seconds since the epoch. Read each time: a clock set after boot moves it.
+fn boot() -> Option<u64> { text("/proc/stat".into())?.lines().find_map(|l| l.strip_prefix("btime ")?.trim().parse().ok()) }
+
+pub fn all_pids() -> Vec<i32> {
+    std::fs::read_dir("/proc").into_iter().flatten().flatten().filter_map(|e| e.file_name().to_str()?.parse().ok()).collect()
+}
+
+/// Every argument. A process that retitled itself ("nginx: master process ...") has one.
+pub fn argv(pid: i32) -> Option<Vec<String>> {
+    let b = std::fs::read(format!("/proc/{pid}/cmdline")).ok()?;
+    let b = b.strip_suffix(&[0]).unwrap_or(&b);
+    (!b.is_empty()).then(|| b.split(|&c| c == 0).map(|a| String::from_utf8_lossy(a).into_owned()).collect())
+}
+
+/// Only our own processes' are readable. An upgraded binary still running reads "<path> (deleted)".
+pub fn exe_path(pid: i32) -> Option<String> {
+    let p = std::fs::read_link(format!("/proc/{pid}/exe")).ok()?.to_string_lossy().into_owned();
+    Some(p.strip_suffix(" (deleted)").map(String::from).unwrap_or(p))
+}
+
+pub fn cwd(pid: i32) -> Option<PathBuf> { std::fs::read_link(format!("/proc/{pid}/cwd")).ok() }
+
+pub fn read(pid: i32) -> Option<Proc> { Reader::default().read(pid) }
+
+/// Its parent exited and nothing manages it: what a closed terminal leaves. Such a process goes to
+/// pid 1 or the user's systemd. A service has the same parent, but lives in a cgroup of its own.
+pub fn left_behind(p: &crate::table::Proc) -> bool {
+    let adopted = p.ppid == 1 || stat(p.ppid).is_some_and(|s| s.name == "systemd");
+    adopted && !text(format!("/proc/{}/cgroup", p.pid)).is_some_and(|c| c.lines().any(|l| l.trim_end().ends_with(".service")))
+}
+
+/// What doesn't change while a process lives
+struct Fixed { start: u64, uid: u32, comm: String, name: String }
+
+/// Reads the table, remembering each process's fixed parts between reads. A process younger than a
+/// minute is always read fresh: Node servers retitle themselves just after starting.
+#[derive(Default)]
+pub struct Reader { fixed: HashMap<i32, Fixed>, boot: Option<u64> }
+
+const SETTLED: u64 = 60;
+
+impl Reader {
+    pub fn read(&mut self, pid: i32) -> Option<Proc> {
+        if self.boot.is_none() { self.boot = boot(); }
+        let s = stat(pid)?;
+        let started = self.boot.map(|b| b + s.start / hz());
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+        let young = started.is_none_or(|t| now.saturating_sub(t) < SETTLED);
+        if young || self.fixed.get(&pid).is_none_or(|f| f.start != s.start) {
+            let uid = text(format!("/proc/{pid}/status"))?.lines().find_map(|l| l.strip_prefix("Uid:")?.split_whitespace().next()?.parse().ok())?;
+            // Node names its main thread, and the kernel cuts names at 15 bytes: the executable's name then
+            let name = if s.name.ends_with("MainThread") || s.name.len() == 15 { exe_path(pid).map(|e| crate::util::basename(&e).to_string()) } else { None };
+            let name = name.unwrap_or_else(|| s.name.clone());
+            let comm = argv(pid).and_then(|a| a.into_iter().next()).filter(|a| !a.is_empty()).unwrap_or_else(|| name.clone());
+            self.fixed.insert(pid, Fixed { start: s.start, uid, comm, name });
+        }
+        let f = &self.fixed[&pid];
+        let mine = f.uid == unsafe { libc::getuid() };
+        let pages: Vec<u64> = text(format!("/proc/{pid}/statm"))?.split_whitespace().filter_map(|n| n.parse().ok()).collect();
+        let (rss, shared) = (*pages.get(1)?, *pages.get(2)?);
+        Some(Proc {
+            pid, ppid: s.ppid, uid: f.uid, comm: f.comm.clone(), name: f.name.clone(), nfiles: mine as u32, started,
+            cpu_ns: Some(s.ticks * (1_000_000_000 / hz())),
+            footprint: Some(rss.saturating_sub(shared) * page()), rss: Some(rss * page()),
+            disk: if mine { disk(pid) } else { None },
+        })
+    }
+
+    /// Every process, keyed by pid; forgets the ones that are gone
+    pub fn snapshot(&mut self) -> HashMap<i32, Proc> {
+        self.boot = boot();
+        let out: HashMap<i32, Proc> = all_pids().into_iter().filter_map(|p| self.read(p)).map(|p| (p.pid, p)).collect();
+        self.fixed.retain(|pid, _| out.contains_key(pid));
+        out
+    }
+}
+
+/// Bytes that reached a disk, not the page cache. The kernel shows it for our own processes only.
+fn disk(pid: i32) -> Option<(u64, u64)> {
+    let t = text(format!("/proc/{pid}/io"))?;
+    let n = |k: &str| t.lines().find_map(|l| l.strip_prefix(k)?.trim().parse().ok());
+    Some((n("read_bytes:")?, n("write_bytes:")?))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::process::Command;
+
+    fn sh(cmd: &str) -> String { String::from_utf8(Command::new("sh").args(["-c", cmd]).env("LC_ALL", "C").output().unwrap().stdout).unwrap() }
+
+    #[test]
+    fn stat_names_may_hold_brackets_and_spaces() {
+        let s = parse_stat("42 (a) b (c) S 7 1 1 0 -1 0 0 0 0 0 30 12 0 0 20 0 1 0 9000 0 0 0").unwrap();
+        assert_eq!((s.name.as_str(), s.ppid, s.ticks, s.start), ("a) b (c", 7, 42, 9000));
+        assert!(parse_stat("42 (gone").is_none());
+    }
+
+    #[test]
+    fn one_process_matches_ps() {
+        let mut child = crate::other::sleeper();
+        let pid = child.id() as i32;
+        let p = read(pid).unwrap();
+        let line = sh(&format!("ps -o ppid=,uid=,rss=,etimes=,comm= -p {pid}"));
+        let f: Vec<&str> = line.split_whitespace().collect();
+        let n = |i: usize| f[i].parse::<i64>().unwrap();
+        assert_eq!((p.ppid as i64, p.uid as i64, p.name.as_str()), (n(0), n(1), f[4]));
+        assert_eq!(p.rss.unwrap() / 1024, n(2) as u64, "resident KB, idle process");
+        let started = crate::util::now_ms() / 1000 - n(3);
+        assert!((p.started.unwrap() as i64 - started).abs() <= 1, "{} and {started}", p.started.unwrap());
+        assert_eq!(argv(pid).unwrap(), ["sleep", "60"]);
+        assert_eq!(cwd(pid).unwrap(), std::env::current_dir().unwrap());
+        assert_eq!(exe_path(pid).unwrap(), std::fs::canonicalize(sh("command -v sleep").trim()).unwrap().to_string_lossy());
+        child.kill().unwrap();
+        child.wait().unwrap();
+        assert!(read(pid).is_none());
+    }
+
+    #[test]
+    fn private_memory_matches_the_kernels_exact_count() {
+        let mut v = vec![0u8; 64 << 20];
+        for i in (0..v.len()).step_by(4096) { v[i] = 1; }
+        let ours = read(std::process::id() as i32).unwrap().footprint.unwrap() / 1024;
+        let kb = |k: &str| text("/proc/self/smaps_rollup".into()).unwrap().lines().find_map(|l| l.strip_prefix(k)?.trim().strip_suffix(" kB")?.parse::<u64>().ok()).unwrap();
+        let exact = kb("Anonymous:");
+        println!("private memory: Hunt {ours} KB, smaps_rollup {exact} KB");
+        assert!(ours.abs_diff(exact) < 2048, "{ours} and {exact} KB");
+        assert!(v[4096] == 1 && ours > 64 << 10);
+    }
+
+    #[test]
+    fn the_table_holds_what_ps_lists() {
+        let ours = Reader::default().snapshot();
+        let list = sh("ps -eo pid=,uid=,comm=");
+        let theirs: Vec<(i32, u32)> = list.lines().filter(|l| !l.ends_with(" ps") && !l.ends_with(" sh")).filter_map(|l| { let mut f = l.split_whitespace(); Some((f.next()?.parse().ok()?, f.next()?.parse().ok()?)) }).collect();
+        let missing = theirs.iter().filter(|(pid, uid)| ours.get(pid).is_none_or(|p| p.uid != *uid)).count();
+        println!("processes: Hunt {}, ps {}, only in ps {missing}", ours.len(), theirs.len());
+        assert!(missing <= 3, "{missing} of {} missing", theirs.len()); // other tests start and end processes meanwhile
+    }
+
+    #[test]
+    fn total_cpu_time_matches_ps() {
+        let t = std::time::Instant::now();
+        let mut x = 0u64;
+        while t.elapsed().as_millis() < 1500 { x = x.wrapping_mul(31).wrapping_add(7); }
+        let pid = std::process::id() as i32;
+        let ours = read(pid).unwrap().cpu_ns.unwrap() as f64 / 1e9;
+        let theirs: f64 = sh(&format!("ps -o cputimes= -p {pid}")).trim().parse().unwrap(); // whole seconds, cut
+        println!("CPU time: Hunt {ours:.2} s, ps {theirs} s ({})", x % 2);
+        assert!(ours >= 1.3 && ours - theirs < 1.5 && theirs - ours < 0.5);
+    }
+
+    #[test]
+    fn a_managed_service_is_not_left_behind() {
+        let child = |ppid| crate::table::Proc { pid: std::process::id() as i32, ppid, ..Default::default() };
+        assert!(!left_behind(&child(std::process::id() as i32)), "its parent is there");
+        let service = text("/proc/self/cgroup".into()).unwrap().lines().any(|l| l.ends_with(".service"));
+        assert_eq!(left_behind(&child(1)), !service);
+    }
+}
