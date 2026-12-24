@@ -56,82 +56,120 @@ impl Config {
 
 type Told = BTreeMap<Key, Problem>;
 
-/// What a channel has heard of, and how the last try went. A problem it hasn't heard of waits for as
-/// long as it goes on; an all-clear waits an hour, and only goes where the problem went.
+/// One problem a channel knows of
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+struct Heard {
+    /// when it was told: the same thing going wrong again is another problem
+    at: i64,
+    cleared: String,
+    /// when it ended: the all-clear is due
+    over: Option<i64>,
+    /// times the last word on it may or may not have arrived; 0 is certain
+    maybe: u32,
+}
+/// A message that may have arrived is sent this many times and then counts as told
+const MAYBE: u32 = 3;
+
+/// Each minute what a channel has heard is held against what's true, and the difference is its next
+/// message. `heard` changes only once a message has an outcome, so no failure or restart loses news.
 #[derive(Default)]
-struct Outbox { heard: BTreeSet<Key>, cleared: Vec<Event>, tries: u32, tried: i64, wait: i64, busy: bool, error: Option<String>, sent: Option<i64> }
+struct Outbox { heard: BTreeMap<Key, Heard>, flying: BTreeMap<Key, Heard>, tries: u32, tried: i64, wait: i64, busy: bool, error: Option<String>, sent: Option<i64> }
 
 impl Outbox {
     /// The minute's news: what's over, and what this channel no longer asks for
-    fn note(&mut self, events: &[Event], told: &Told, kinds: &BTreeSet<Kind>, now: i64) {
-        for e in events.iter().filter(|e| e.cleared) { if self.heard.remove(&e.key) { self.cleared.push(e.clone()); } }
-        self.heard.retain(|k| kinds.contains(&k.0) && told.contains_key(k));
-        self.cleared.retain(|e| kinds.contains(&e.key.0) && now - e.at < HOUR);
+    fn note(&mut self, events: &[Event], told: &Told, kinds: &BTreeSet<Kind>) {
+        for heard in [&mut self.heard, &mut self.flying] {
+            heard.retain(|k, h| {
+                let on = told.get(k).is_some_and(|p| p.at == h.at);
+                if !on && h.over.is_none() { (h.over, h.maybe) = (events.iter().find(|e| e.cleared && e.key == *k).map(|e| e.at), 0); }
+                // over without an all-clear: unpinned or unpaired
+                kinds.contains(&k.0) && (on || h.over.is_some())
+            });
+        }
     }
 
     /// The next message's events, unless one is on its way or it isn't time to try again
     fn take(&mut self, told: &Told, kinds: &BTreeSet<Kind>, now: i64) -> Vec<Event> {
         if self.busy { return vec![]; }
-        let new = told.iter().filter(|(k, _)| kinds.contains(&k.0) && !self.heard.contains(k));
-        let mut batch: Vec<Event> = new.map(|(k, p)| Event { key: k.clone(), cleared: false, title: p.title.clone(), body: p.body.clone(), at: p.at }).chain(self.cleared.iter().cloned()).collect();
+        let mut batch: Vec<Event> = self.heard.iter().filter_map(|(k, h)| Some(Event { key: k.clone(), cleared: true, title: h.cleared.clone(), body: String::new(), at: h.over? })).collect();
+        let mut flying = BTreeMap::new();
+        for (k, p) in told.iter().filter(|(k, _)| kinds.contains(&k.0)) {
+            let maybe = self.heard.get(k).filter(|h| h.at == p.at).map(|h| h.maybe);
+            if maybe.is_some_and(|n| n == 0 || n >= MAYBE) { continue; }
+            batch.push(Event { key: k.clone(), cleared: false, title: p.title.clone(), body: p.body.clone(), at: p.at });
+            flying.insert(k.clone(), Heard { at: p.at, cleared: p.cleared.clone(), over: None, maybe: maybe.unwrap_or(0) });
+        }
         if batch.is_empty() { (self.tries, self.wait) = (0, 0); return batch; }
         // a clock set back is outside the wait too
         if (0..self.wait).contains(&(now - self.tried)) { return vec![]; }
-        batch.sort_by_key(|e| e.at);
-        self.cleared.clear();
-        self.heard.extend(batch.iter().filter(|e| !e.cleared).map(|e| e.key.clone()));
-        (self.busy, self.tried) = (true, now);
+        (self.busy, self.tried, self.flying) = (true, now, flying);
         batch
     }
 
     fn done(&mut self, events: Vec<Event>, r: Result<(), send::Fail>, now: i64) {
         self.busy = false;
-        let f = match r { Ok(()) => { (self.tries, self.wait, self.error, self.sent) = (0, 0, None, Some(now)); return; } Err(f) => f };
-        self.error = Some(f.msg);
-        // again in 1, 2, 4 minutes and so on up to half an hour; hourly when it was turned down
-        self.wait = if f.again { (30_000 << self.tries.min(6)).max(50_000) } else { HOUR };
-        self.tries += 1;
-        for e in events {
-            if e.cleared { self.cleared.push(e); continue; }
-            self.heard.remove(&e.key);
-            self.cleared.retain(|c| c.key != e.key); // over before it was heard of
+        let flying = std::mem::take(&mut self.flying);
+        let maybe = r.as_ref().is_err_and(|f| f.maybe);
+        let arrived = r.is_ok() || maybe;
+        match r {
+            Ok(()) => (self.tries, self.wait, self.error, self.sent) = (0, 0, None, Some(now)),
+            Err(f) => {
+                self.error = Some(f.msg);
+                // again in 1, 2, 4 minutes and so on up to half an hour; hourly when it was turned down
+                self.wait = if f.again { (30_000 << self.tries.min(6)).max(50_000) } else { HOUR };
+                self.tries += 1;
+            }
         }
+        if !arrived { return; }
+        for e in events.iter().filter(|e| e.cleared) {
+            let Some(h) = self.heard.get_mut(&e.key) else { continue };
+            h.maybe += 1;
+            if !maybe || h.maybe >= MAYBE { self.heard.remove(&e.key); }
+        }
+        self.heard.extend(flying.into_iter().map(|(k, h)| (k, Heard { maybe: if maybe { h.maybe + 1 } else { 0 }, ..h })));
     }
 }
 
 /// What a restart must not forget
 #[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
-struct Saved { told: Vec<(Key, Problem)>, heard: BTreeMap<String, Vec<Key>> }
+struct Saved { told: Vec<(Key, Problem)>, heard: BTreeMap<String, Vec<(Key, Heard)>> }
 
 #[derive(Default)]
-struct Live { engine: Option<Engine>, told: Told, out: HashMap<String, Outbox>, saved: Saved }
+struct Live { engine: Option<Engine>, told: Told, out: HashMap<String, Outbox>, saved: Saved, forgotten: bool }
 
 impl Live {
-    fn load(&mut self, dir: &Path) -> Engine {
-        self.saved = read(dir, TOLD).unwrap_or_default();
-        for (id, keys) in self.saved.heard.clone() { self.out.entry(id).or_default().heard.extend(keys); }
-        Engine::new(self.saved.told.iter().cloned().collect())
+    fn load(&mut self, saved: Saved) -> Engine {
+        for (id, heard) in saved.heard.clone() { self.out.entry(id).or_default().heard = heard.into_iter().collect(); }
+        let engine = Engine::new(saved.told.iter().cloned().collect());
+        (self.saved, self.forgotten) = (saved, false);
+        engine
     }
 
-    /// Written only when something changed. A pid means nothing after a restart: those aren't kept
-    fn save(&mut self, dir: &Path) {
-        let kept = |k: &&Key| k.0 != Kind::Cpu;
-        let now = Saved {
+    /// A pid means nothing after a restart, so what is still wrong with one isn't kept
+    fn state(&self) -> Saved {
+        let kept = |k: &Key| k.0 != Kind::Cpu;
+        Saved {
             told: self.told.iter().filter(|(k, _)| kept(k)).map(|(k, p)| (k.clone(), p.clone())).collect(),
-            heard: self.out.iter().map(|(id, o)| (id.clone(), o.heard.iter().filter(kept).cloned().collect::<Vec<_>>())).filter(|(_, h)| !h.is_empty()).collect(),
-        };
+            heard: self.out.iter().map(|(id, o)| (id.clone(), o.heard.iter().filter(|(k, h)| kept(k) || h.over.is_some()).map(|(k, h)| (k.clone(), h.clone())).collect::<Vec<_>>())).filter(|(_, h)| !h.is_empty()).collect(),
+        }
+    }
+
+    /// Written only when something changed
+    fn save(&mut self, dir: &Path) {
+        let now = self.state();
         if now == self.saved { return; }
         match save(dir, TOLD, &now) { Ok(()) => self.saved = now, Err(e) => eprintln!("Alerts: {e}") }
     }
 
-    /// Turned off: what was told is forgotten, so turning alerts on later starts fresh
+    /// Turned off: what was told is forgotten, so turning alerts on later starts fresh. The file goes
+    /// even when nothing was read from it yet, and once is enough
     fn forget(&mut self, dir: &Path) {
-        if self.engine.take().is_none() && self.told.is_empty() { return; }
+        if self.forgotten && self.engine.is_none() && self.told.is_empty() { return; }
+        (self.engine, self.saved) = (None, Saved::default());
         self.told.clear();
-        self.saved = Saved::default();
-        for o in self.out.values_mut() { o.heard.clear(); o.cleared.clear(); }
-        let _ = std::fs::remove_file(dir.join(TOLD));
+        for o in self.out.values_mut() { o.heard.clear(); o.flying.clear(); }
+        self.forgotten = match std::fs::remove_file(dir.join(TOLD)) { Err(e) => e.kind() == std::io::ErrorKind::NotFound, Ok(()) => true };
     }
 }
 
@@ -210,7 +248,7 @@ impl Alerts {
         f(&mut next)?;
         if next.other.channels.is_empty() { next.unread = None; } // the file makes sense from here on
         if !c.demo { save(&c.data, FILE, &next.file()).map_err(|e| ApiErr::new(500, format!("Could not save your alerts: {e}")))?; }
-        if next.off() { self.live.lock().unwrap().forget(&c.data); }
+        if next.off() || cur.as_ref().is_some_and(Config::off) { self.live.lock().unwrap().forget(&c.data); }
         *cur = Some(next);
         Ok(())
     }
@@ -304,7 +342,7 @@ impl Alerts {
         let cfg = self.config(c);
         if cfg.off() { if self.cfg.lock().unwrap().is_some() { self.live.lock().unwrap().forget(&c.data); } return; }
         let want = cfg.wanted();
-        let mut engine = { let mut l = self.live.lock().unwrap(); l.engine.take().unwrap_or_else(|| l.load(&c.data)) };
+        let mut engine = { let mut l = self.live.lock().unwrap(); l.engine.take().unwrap_or_else(|| l.load(read(&c.data, TOLD).unwrap_or_default())) };
         let Readings { found, online, tools } = Readings::take(c, &want, &engine, now).await;
         let events = engine.step(now, found, |k| if want.contains(&k.0) { absent(k, &online, &tools) } else { Now::Gone });
         let cfg = self.config(c);
@@ -314,7 +352,7 @@ impl Alerts {
         let Live { told, out, .. } = &mut *live;
 
         let mac = out.entry(MAC.into()).or_default();
-        mac.note(&events, told, &cfg.mac, now);
+        mac.note(&events, told, &cfg.mac);
         let news = mac.take(told, &cfg.mac, now);
         // what Hunt already shows a notification for doesn't get a second one here
         let s = c.settings.get();
@@ -330,7 +368,7 @@ impl Alerts {
                 tokio::spawn(async move { let r = send::heartbeat(&c.local_http, &ch.url, &bad).await; self.finish(c, &ch.id, vec![], r, now); });
                 continue;
             }
-            o.note(&events, told, &ch.events, now);
+            o.note(&events, told, &ch.events);
             let batch = o.take(told, &ch.events, now);
             if batch.is_empty() { continue; }
             tokio::spawn(async move {
@@ -531,7 +569,7 @@ mod tests {
     use std::sync::{atomic::{AtomicU16, Ordering}, Arc};
 
     fn event(key: Key, cleared: bool) -> Event { Event { key, cleared, title: "t".into(), body: String::new(), at: 0 } }
-    fn down(msg: &str, again: bool) -> Result<(), send::Fail> { Err(send::Fail { msg: msg.into(), again }) }
+    fn down(msg: &str, again: bool) -> Result<(), send::Fail> { Err(send::Fail { msg: msg.into(), again, maybe: false }) }
 
     #[tokio::test]
     async fn channels_are_saved_for_you_alone_and_shown_without_their_secrets() {
@@ -638,6 +676,20 @@ mod tests {
             }
         }
     }
+    impl Run {
+        /// Hunt starts again with the files it left
+        fn restart(&mut self) { self.c = Box::leak(Box::new(crate::state::test_ctx(self._dir.path()))); }
+        /// A channel that has heard of a full disk
+        async fn heard(at: &str) -> Run {
+            let mut r = Run::new();
+            r.full(true);
+            r.webhook(at).await;
+            r.minutes(4).await;
+            r
+        }
+    }
+    const FULL: &str = "Disk almost full";
+    const ROOM: &str = "The disk has room again";
     fn titles(seen: &send::tests::Seen) -> Vec<String> { seen.lock().unwrap().iter().map(|s| s.1.str_of("title").into()).collect() }
 
     #[tokio::test]
@@ -725,6 +777,81 @@ mod tests {
         assert_eq!(titles(&seen).len(), tried + 1);
     }
 
+    #[tokio::test]
+    async fn a_message_cut_off_by_a_restart_goes_out_again() {
+        let mood = Arc::new(AtomicU16::new(0));
+        let (at, seen) = send::tests::moody(mood.clone(), "").await;
+        let mut r = Run::new();
+        r.full(true);
+        r.webhook(&at).await;
+        for n in 1..4 { r.c.alerts.tick_at(r.c, r.start + n * 60_000).await; }
+        while titles(&seen).is_empty() { tokio::time::sleep(Duration::from_millis(1)).await; }
+        r.minute = 3;
+        r.restart();
+        r.full(true);
+        mood.store(200, Ordering::Relaxed);
+        r.minutes(5).await;
+        assert_eq!(titles(&seen), [FULL, FULL]);
+    }
+
+    #[tokio::test]
+    async fn an_all_clear_outlasts_a_long_outage_and_a_restart() {
+        for restart in [false, true] {
+            let mood = Arc::new(AtomicU16::new(200));
+            let (at, seen) = send::tests::moody(mood.clone(), "").await;
+            let mut r = Run::heard(&at).await;
+            mood.store(503, Ordering::Relaxed);
+            r.full(false);
+            r.minutes(90).await;
+            if restart { r.restart(); r.full(false); }
+            let tried = titles(&seen).len();
+            mood.store(200, Ordering::Relaxed);
+            r.minutes(70).await;
+            assert_eq!(titles(&seen)[tried..], [ROOM], "restart: {restart}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_problem_that_came_back_during_an_outage_still_gets_its_end() {
+        let mood = Arc::new(AtomicU16::new(200));
+        let (at, seen) = send::tests::moody(mood.clone(), "").await;
+        let mut r = Run::heard(&at).await;
+        mood.store(503, Ordering::Relaxed);
+        for full in [false, true, false] { r.full(full); r.minutes(12).await; }
+        let tried = titles(&seen).len();
+        mood.store(200, Ordering::Relaxed);
+        r.minutes(70).await;
+        assert_eq!(titles(&seen)[tried..], [ROOM]);
+    }
+
+    #[tokio::test]
+    async fn a_channel_that_may_have_it_is_not_told_for_ever() {
+        let mood = Arc::new(AtomicU16::new(302));
+        let (at, seen) = send::tests::moody(mood.clone(), "").await;
+        let mut r = Run::new();
+        r.full(true);
+        r.webhook(&at).await;
+        r.minutes(600).await;
+        assert_eq!(titles(&seen), [FULL; 3]);
+        assert!(r.c.alerts.list(r.c)["channels"][0]["error"].is_string(), "and the card still says so");
+        mood.store(200, Ordering::Relaxed);
+        r.full(false);
+        r.minutes(8).await;
+        assert_eq!(titles(&seen)[3..], [ROOM]);
+    }
+
+    #[tokio::test]
+    async fn turned_off_before_the_first_minute_forgets_too() {
+        let (at, seen) = send::tests::fake(200, "").await;
+        let mut r = Run::heard(&at).await;
+        r.restart();
+        r.full(true);
+        let ch = r.c.alerts.config(r.c).channels.remove(0);
+        for events in [json!([]), json!(["disk"])] { r.act("set", json!({ "id": ch.id, "events": events })).await; }
+        r.minutes(4).await;
+        assert_eq!(titles(&seen), [FULL, FULL]);
+    }
+
     #[test]
     fn channels_not_understood_are_kept_and_stop_nobody_else() {
         let dir = tempfile::tempdir().unwrap();
@@ -782,7 +909,7 @@ mod tests {
         assert_eq!(tried, [0, 1, 2, 4, 8, 16, 32, 64]);
         assert_eq!(o.error.as_deref(), Some("Couldn't reach it"));
 
-        o.note(&[event(a.clone(), true)], &told(&[]), &kinds, 90 * min);
+        o.note(&[event(a.clone(), true)], &told(&[]), &kinds);
         assert!(o.take(&told(&[]), &kinds, 90 * min).is_empty(), "it never heard of that one");
         let t = 100 * min;
         let batch = o.take(&told(&[&b]), &kinds, t);
@@ -793,9 +920,92 @@ mod tests {
         for (sent, then) in [(Ok(()), 1), (down("x", true), 0)] {
             let mut o = Outbox::default();
             let batch = o.take(&told(&[&b]), &kinds, t);
-            o.note(&[Event { at: t, ..event(b.clone(), true) }], &told(&[]), &kinds, t);
+            o.note(&[Event { at: t, ..event(b.clone(), true) }], &told(&[]), &kinds);
             o.done(batch, sent, t);
             assert_eq!(o.take(&told(&[]), &kinds, t + min).len(), then, "its end is news only to who heard of it");
+        }
+    }
+
+    /// Problems, ends, failures, lost and late answers, restarts and unticking in any order, against
+    /// a channel that remembers the last thing it was told of each
+    #[test]
+    fn whatever_happens_the_last_word_is_true() {
+        #[derive(Clone, Copy, PartialEq, Debug)]
+        enum Word { Down, Up }
+        for seed in 1..=1000u64 {
+            let mut x = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15);
+            let mut roll = |n: u64| { x ^= x << 13; x ^= x >> 7; x ^= x << 17; (x >> 20) % n };
+            let keys = [(Kind::Offline, "a"), (Kind::Offline, "b"), (Kind::Ports, "3000")].map(|(k, id)| -> Key { (k, id.into()) });
+            let mut kinds = BTreeSet::from([Kind::Offline, Kind::Ports]);
+            let (mut l, mut now, mut disk, mut air) = (Live::default(), 0i64, Saved::default(), None::<Vec<Event>>);
+            let mut word: HashMap<Key, Word> = HashMap::new();
+            let mut may_know: BTreeSet<Key> = BTreeSet::new(); // a problem that came or may have come since its last certain all-clear
+            let mut certain: BTreeSet<(Key, i64)> = BTreeSet::new(); // told, and Hunt knows it
+            let mut excused: BTreeSet<Key> = BTreeSet::new(); // nobody owes it an all-clear
+            let mut midair: BTreeSet<Key> = BTreeSet::new(); // unpinned or unticked while its message was on its way
+            for step in 0..260 {
+                let calm = step >= 200; // the last hour or more: nothing new, and the channel works
+                now += 60_000;
+                let mut events = vec![];
+                if !calm { for k in &keys { match roll(12) {
+                    0 | 1 => { l.told.entry(k.clone()).or_insert(Problem { title: "down".into(), body: String::new(), cleared: "up".into(), at: now }); }
+                    2 | 3 => if l.told.remove(k).is_some() { events.push(Event { key: k.clone(), cleared: true, title: "up".into(), body: String::new(), at: now }); },
+                    4 => if roll(4) == 0 && l.told.remove(k).is_some() { excused.insert(k.clone()); if air.is_some() { midair.insert(k.clone()); } }, // unpinned
+                    _ => {}
+                } } }
+                if calm { kinds.insert(Kind::Ports); }
+                else if roll(25) == 0 && !kinds.remove(&Kind::Ports) { kinds.insert(Kind::Ports); }
+                let told = l.told.clone();
+                let o = l.out.entry("ch".into()).or_default();
+                o.note(&events, &told, &kinds);
+                if !kinds.contains(&Kind::Ports) { excused.insert(keys[2].clone()); if air.is_some() { midair.insert(keys[2].clone()); } certain.retain(|(k, _)| k.0 != Kind::Ports); }
+                let batch = o.take(&told, &kinds, now);
+                if !batch.is_empty() { assert!(air.is_none(), "one at a time"); air = Some(batch); }
+                disk = l.state();
+
+                let mut receive = |batch: &[Event]| for e in batch {
+                    if e.cleared { assert!(may_know.contains(&e.key), "seed {seed}: an all-clear for what was never told"); }
+                    else { may_know.insert(e.key.clone()); }
+                    excused.remove(&e.key);
+                    word.insert(e.key.clone(), if e.cleared { Word::Up } else { Word::Down });
+                };
+                if !calm && roll(20) == 0 { // Hunt stops, maybe with a message on its way
+                    if let Some(batch) = air.take() { if roll(2) == 0 { receive(&batch); excused.extend(batch.into_iter().map(|e| e.key)); } }
+                    midair.clear();
+                    l = Live::default();
+                    let e = l.load(disk.clone());
+                    l.told = e.told;
+                    continue;
+                }
+                if !calm && roll(5) == 0 { continue; } // still on its way
+                let Some(batch) = air.take() else { continue };
+                for e in &batch { assert!(e.cleared || !certain.contains(&(e.key.clone(), e.at)), "seed {seed}: told twice"); }
+                let how = if calm { 0 } else { roll(6) };
+                let (got, r) = match how {
+                    0 | 1 => (true, Ok(())),
+                    2 | 3 => (false, down("no", how == 2)),
+                    _ => (how == 4, Err(send::Fail { msg: "late".into(), again: true, maybe: true })),
+                };
+                let dropped = std::mem::take(&mut midair);
+                if got { receive(&batch); excused.extend(dropped.clone()); }
+                if r.is_ok() { for e in &batch { if e.cleared { may_know.remove(&e.key); } else { may_know.insert(e.key.clone()); } } }
+                if r.is_ok() { certain.extend(batch.iter().filter(|e| !e.cleared && !dropped.contains(&e.key)).map(|e| (e.key.clone(), e.at))); }
+                if how == 5 { may_know.extend(batch.iter().filter(|e| !e.cleared).map(|e| e.key.clone())); }
+                let o = l.out.get_mut("ch").unwrap();
+                o.done(batch.clone(), r, now);
+                // three all-clears lost in a row: given up
+                if how == 5 { excused.extend(batch.into_iter().filter(|e| e.cleared && !o.heard.contains_key(&e.key)).map(|e| e.key)); }
+                disk = l.state();
+            }
+            let o = &l.out["ch"];
+            assert!(!o.busy && o.heard.len() <= keys.len() && disk == l.state());
+            for k in &keys {
+                match l.told.get(k) {
+                    // three tries that all got lost count as told
+                    Some(p) => assert!(word.get(k) == Some(&Word::Down) || o.heard[k].maybe >= MAYBE, "seed {seed}: {k:?} since {} was never told", p.at),
+                    None => assert!(word.get(k) != Some(&Word::Down) || excused.contains(k), "seed {seed}: {k:?} is over and it never heard"),
+                }
+            }
         }
     }
 
@@ -804,12 +1014,12 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let keys = [(Kind::Offline, "a".to_string()), (Kind::Cpu, "cpu:p123".to_string())];
         let mut l = Live { told: keys.iter().map(|k| (k.clone(), Problem::default())).collect(), ..Default::default() };
-        l.out.entry("ch".into()).or_default().heard.extend(keys.clone());
+        l.out.entry("ch".into()).or_default().heard.extend(keys.clone().map(|k| (k, Heard { at: 0, cleared: String::new(), over: None, maybe: 0 })));
         l.save(dir.path());
         let mut l = Live::default();
-        let e = l.load(dir.path());
+        let e = l.load(read(dir.path(), TOLD).unwrap());
         assert_eq!(e.told.keys().collect::<Vec<_>>(), [&keys[0]]);
-        assert_eq!(l.out["ch"].heard, [keys[0].clone()].into(), "and it isn't told there again");
+        assert_eq!(l.out["ch"].heard.keys().collect::<Vec<_>>(), [&keys[0]], "and it isn't told there again");
     }
 
     #[test]

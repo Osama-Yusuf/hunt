@@ -185,7 +185,8 @@ fn build_ctx(res: PathBuf, data: PathBuf, settings_file: PathBuf, demo: bool) ->
         ports_poke: Notify::new(),
         claude: Default::default(),
         hub: Hub::new(),
-        local_http: reqwest::Client::builder().no_proxy().redirect(reqwest::redirect::Policy::none()).build().expect("http client"),
+        // its own limit on connecting tells an alert that never left from one that may have arrived
+        local_http: reqwest::Client::builder().no_proxy().connect_timeout(Duration::from_secs(5)).redirect(reqwest::redirect::Policy::none()).build().expect("http client"),
         http: reqwest::Client::builder().user_agent("Hunt").timeout(Duration::from_secs(10)).build().expect("https client"),
         sources: crate::sources::Sources::default(),
         usage: Default::default(),

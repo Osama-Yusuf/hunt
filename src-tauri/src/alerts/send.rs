@@ -14,10 +14,11 @@ pub enum Service { Ntfy, Discord, Slack, Webhook, Kuma }
 
 pub struct Message { pub title: String, pub body: String, pub events: Vec<Event>, pub at: i64 }
 
-/// What went wrong, in words for the page, and whether trying again later may work
+/// What went wrong, in words for the page, whether trying again later may work, and whether the
+/// message may have arrived all the same
 #[derive(Debug, PartialEq)]
-pub struct Fail { pub msg: String, pub again: bool }
-fn fail(msg: impl Into<String>, again: bool) -> Fail { Fail { msg: msg.into(), again } }
+pub struct Fail { pub msg: String, pub again: bool, pub maybe: bool }
+fn fail(msg: impl Into<String>, again: bool) -> Fail { Fail { msg: msg.into(), again, maybe: false } }
 
 const LAN_ONLY: &str = "http only works for addresses on your own network. Use https for this one";
 /// Lines in one message; Discord takes 2000 characters
@@ -147,13 +148,15 @@ fn unreachable(e: &reqwest::Error, host: &str) -> Fail {
     let mut why: Option<&dyn std::error::Error> = std::error::Error::source(e);
     let mut cert = false;
     while let Some(s) = why { cert |= s.to_string().to_lowercase().contains("certificate"); why = s.source(); }
-    fail(if e.is_timeout() { format!("{host} didn't answer in time") } else if cert { format!("{host}'s certificate isn't trusted by this Mac") } else { format!("Couldn't reach {host}") }, true)
+    let f = fail(if e.is_timeout() { format!("{host} didn't answer in time") } else if cert { format!("{host}'s certificate isn't trusted by this Mac") } else { format!("Couldn't reach {host}") }, true);
+    Fail { maybe: !e.is_connect(), ..f } // once connected, the message was on its way
 }
 
 fn refused(s: Service, status: u16, host: &str) -> Fail {
     let hook = matches!(s, Service::Discord | Service::Slack);
     match status {
-        300..=399 => fail(format!("{host} sends messages on to another address. Use that address here"), false),
+        300..=399 => Fail { maybe: true, ..fail(format!("{host} sends messages on to another address. Use that address here"), false) },
+        504 => Fail { maybe: true, ..fail(format!("{host} had a problem (504)"), true) }, // what's behind it was slow, and may have it
         401 | 403 if !hook => fail(format!("{host} didn't let Hunt in. Check the access token"), false),
         400 | 401 | 403 | 404 | 410 if hook => fail(format!("{host} didn't accept it. The webhook may have been deleted"), false),
         404 | 410 => fail(if s == Service::Kuma { "No active Push monitor has this address".into() } else { format!("{host} has nothing at this address") }, false),
@@ -189,7 +192,7 @@ async fn deliver(http: &reqwest::Client, s: Service, u: Url, token: &str, body: 
         let mut target = u.clone();
         let _ = target.set_ip_host(a.ip());
         last = post(http, s, target, &name, Some(name.clone()), token, body).await;
-        if !matches!(&last, Err(f) if f.msg.starts_with("Couldn't reach")) { break; }
+        if !matches!(&last, Err(f) if !f.maybe && f.msg.starts_with("Couldn't reach")) { break; }
     }
     last
 }
@@ -282,7 +285,7 @@ pub(super) mod tests {
     pub(in super::super) type Seen = Arc<Mutex<Vec<(String, Value)>>>;
     /// A server on this Mac standing in for the services: answers `status`, remembers what came
     pub(in super::super) async fn fake(status: u16, answer: &'static str) -> (String, Seen) { moody(Arc::new(AtomicU16::new(status)), answer).await }
-    /// The same, with a status that can change meanwhile
+    /// The same, with a status that can change meanwhile; 0 takes the message and never answers
     pub(in super::super) async fn moody(status: Arc<AtomicU16>, answer: &'static str) -> (String, Seen) {
         let seen: Seen = Default::default();
         let s = seen.clone();
@@ -290,6 +293,7 @@ pub(super) mod tests {
             let head = format!("{} {} host={} auth={}", req.method(), req.uri(), req.headers()["host"].to_str().unwrap(), req.headers().get("authorization").map_or("", |v| v.to_str().unwrap()));
             let body = axum::body::to_bytes(req.into_body(), 1 << 20).await.unwrap();
             s.lock().unwrap().push((head, serde_json::from_slice(&body).unwrap_or(Value::Null)));
+            if status == 0 { std::future::pending::<()>().await; }
             (axum::http::StatusCode::from_u16(status).unwrap(), [("location", "/elsewhere")], answer)
         } });
         let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -326,6 +330,31 @@ pub(super) mod tests {
         assert_eq!(s[1].1["events"][0], json!({ "event": "offline", "state": "problem", "title": "nas is offline", "message": "No answer", "at": "1970-01-01T00:00:00.000Z" }));
         assert!(s[2].0.starts_with("GET /api/push/abc?status=up&msg=OK&ping= "), "{}", s[2].0);
         assert!(s[3].0.starts_with("GET /api/push/abc?status=down&msg=a+%26+b+is+offline%2C+c&ping= "), "{}", s[3].0);
+    }
+
+    /// A server that takes a connection and does `then` with it, and how a message to it failed
+    async fn cut(scheme: &str, then: impl AsyncFn(tokio::net::TcpStream) + 'static) -> Fail {
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("{scheme}://127.0.0.1:{}/in", l.local_addr().unwrap().port());
+        let (h, m) = (http(), test_message(0));
+        let serve = async { loop { then(l.accept().await.unwrap().0).await } };
+        tokio::select! { r = message(&h, Service::Webhook, &url, "", &m) => r.unwrap_err(), _ = serve => unreachable!() }
+    }
+    async fn read(s: &mut tokio::net::TcpStream) { tokio::io::AsyncReadExt::read(s, &mut [0; 4096]).await.unwrap(); }
+
+    #[tokio::test]
+    async fn only_a_message_that_was_sent_may_have_arrived() {
+        let hung_up = cut("http", async |mut s| read(&mut s).await).await;
+        assert!(hung_up.maybe && hung_up.again, "{hung_up:?}");
+        // the clock jumps to the timeout once the message is there
+        let slow = cut("http", async |mut s| { read(&mut s).await; tokio::time::pause(); std::future::pending::<()>().await }).await;
+        assert!(slow.maybe && slow.again && slow.msg.contains("in time"), "{slow:?}");
+        tokio::time::resume();
+        let never_open = cut("https", async |mut s| { read(&mut s).await; tokio::time::pause(); std::future::pending::<()>().await }).await;
+        assert!(!never_open.maybe && never_open.again && never_open.msg.contains("in time"), "{never_open:?}");
+        tokio::time::resume();
+        assert!(!message(&http(), Service::Webhook, "http://127.0.0.1:1/x", "", &test_message(0)).await.unwrap_err().maybe);
+        for (status, maybe) in [(302, true), (504, true), (403, false), (429, false), (503, false)] { assert_eq!(refused(Service::Webhook, status, "h").maybe, maybe, "{status}"); }
     }
 
     #[tokio::test]
