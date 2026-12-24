@@ -1391,6 +1391,18 @@ async fn an_ide_cache_goes_without_its_local_history() {
     assert_eq!(names("Library/Caches/JetBrains"), ["IntelliJIdea2026.1"]);
 }
 
+#[test]
+fn a_cache_that_became_a_link_loses_only_the_link() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (other, cache) = (tmp.path().join("other"), tmp.path().join("JetBrains"));
+    fs::create_dir_all(other.join("ide/LocalHistory")).unwrap();
+    fs::write(other.join("ide/work"), "x").unwrap();
+    std::os::unix::fs::symlink(&other, &cache).unwrap();
+    let kept = super::remove::histories(&cache).unwrap();
+    super::remove::delete_around(&cache, &kept, &mut vec![]).unwrap();
+    assert!(cache.symlink_metadata().is_err() && other.join("ide/work").exists());
+}
+
 async fn find_dupes(c: &'static Ctx) -> Value {
     map_now(c);
     ask(c, "dupes", json!({ "start": true })).await.unwrap();
