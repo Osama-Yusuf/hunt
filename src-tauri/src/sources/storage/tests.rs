@@ -167,6 +167,16 @@ fn a_build_folder_inside_another_counts_once() {
     settle(&mut items);
     assert_eq!(items.iter().map(|i| i.id.clone()).collect::<Vec<_>>(), [format!("{h}/app/build")]);
     assert_eq!(Some(items[0].size), tree.size(&format!("{h}/app/build")));
+    // what an interrupted clean left in there is to be inspected: still listed, and its parent not picked for you
+    let leftover = inner.join(".node_modules.hunt-deleting");
+    fs::rename(inner.join("node_modules"), &leftover).unwrap();
+    let tree = walk::walk(&h, &[], &Progress::default());
+    let mut items = findings(&tree, &h, now_ms() + 400 * 86_400_000, &[], |_| true);
+    assert!(items.iter().any(|i| i.group == "builds" && i.pick), "old enough to be picked: {items:?}");
+    settle(&mut items);
+    let mut got: Vec<_> = items.iter().map(|i| (i.group, i.pick, i.path.clone().unwrap())).collect();
+    got.sort();
+    assert_eq!(got, [("builds", false, format!("{h}/app/build")), ("leftovers", false, leftover.to_string_lossy().into_owned())]);
     fs::remove_dir_all(&t).unwrap();
 }
 

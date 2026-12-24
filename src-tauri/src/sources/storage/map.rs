@@ -194,8 +194,7 @@ impl Storage {
         }
         // a listed folder it was in holds that much less
         for i in st.items.iter_mut().filter(|i| i.path.as_deref().is_some_and(|p| Path::new(path).starts_with(p))) {
-            i.size = i.size.saturating_sub(size);
-            i.shared = i.shared.saturating_sub(held);
+            i.size = i.size.saturating_sub(size); // `shared` stays: it's what makes it ask for a rescan below
         }
         // Its partners elsewhere may now be the only names left, so what any shared item frees may
         // have grown, and which ones is only known from a scan: until then they say so

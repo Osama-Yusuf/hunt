@@ -826,6 +826,30 @@ async fn cleaning_shared_blocks_marks_partners_for_rescan() {
     assert_eq!(rescan_marks(&c.data).unwrap().get(&p("b/node_modules")), Some(&7));
 }
 
+/// Part of a listed folder going to the Trash: what the rest frees is only known from a scan,
+/// also when the part's bytes were shared inside that folder
+#[tokio::test]
+async fn removing_part_of_a_shared_folder_asks_for_a_rescan() {
+    let Some(c) = in_fixture("removing_part_of_a_shared_folder_asks_for_a_rescan") else { return };
+    let h = home();
+    let p = |s: &str| format!("{}/{s}", h.display());
+    for d in ["app/target/deps", "app/target/lib", "wt"] { fs::create_dir_all(h.join(d)).unwrap(); }
+    fs::write(h.join("app/target/deps/bin"), vec![1u8; 30 << 20]).unwrap();
+    fs::hard_link(h.join("app/target/deps/bin"), h.join("app/target/bin")).unwrap();
+    fs::write(h.join("app/target/lib/l"), vec![2u8; 25 << 20]).unwrap();
+    fs::hard_link(h.join("app/target/lib/l"), h.join("wt/l")).unwrap();
+    let tree = walk::walk(h.to_str().unwrap(), &[], &Progress::default());
+    let n = &tree.nodes[tree.find(&p("app/target")).unwrap() as usize];
+    let item = Item { id: "t".into(), group: "builds", title: "t".into(), path: Some(p("app/target")), size: n.size, shared: n.shared, how: How::Delete, after: String::new(), pick: true, age: None, blocked: None };
+    assert!(item.shared >= 25 << 20);
+    let storage = &c.sources.storage;
+    { let mut st = storage.st.lock().unwrap(); (st.tree, st.items, st.at) = (Some(Arc::new(tree)), vec![item], 7); }
+    storage.forget(&p("app/target/deps"), storage.size_of(&p("app/target/deps")));
+    assert_eq!(storage.st.lock().unwrap().items[0].blocked.as_deref(), Some("Scan again to measure what remains"));
+    assert!(storage.clean_item(c, "t", "", || Some(0)).await.is_err());
+    assert!(h.join("app/target/bin").exists());
+}
+
 /// What goes from the map leaves the same map, counts and list a new scan would give
 #[tokio::test]
 async fn forgetting_matches_a_new_scan() {
@@ -877,6 +901,16 @@ async fn a_delete_reports_what_the_folder_held() {
     }
     let log = freed_log(c, 0);
     assert_eq!(log["log"].as_array().unwrap().iter().map(|v| v[1].as_u64().unwrap()).collect::<Vec<_>>(), [5 << 20]);
+    // a file another folder also names stays on the disk: not freed
+    for d in ["linked", "keeps"] { fs::create_dir_all(h.join(d)).unwrap(); }
+    fs::write(h.join("linked/own"), vec![1u8; 2 << 20]).unwrap();
+    fs::write(h.join("linked/both"), vec![1u8; 4 << 20]).unwrap();
+    fs::hard_link(h.join("linked/both"), h.join("keeps/both")).unwrap();
+    map_now(c);
+    let path = h.join("linked").to_string_lossy().into_owned();
+    storage.st.lock().unwrap().items.push(Item { id: "linked".into(), group: "caches", title: "linked".into(), size: 2 << 20, shared: 4 << 20, path: Some(path), how: How::Delete, after: String::new(), pick: true, age: None, blocked: None });
+    assert_eq!(storage.clean_item(c, "linked", "", || Some(0)).await.unwrap()["freed"], 2u64 << 20);
+    assert!(h.join("keeps/both").exists());
 }
 
 #[tokio::test]
