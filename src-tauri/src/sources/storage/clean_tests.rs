@@ -826,6 +826,36 @@ async fn cleaning_shared_blocks_marks_partners_for_rescan() {
     assert_eq!(rescan_marks(&c.data).unwrap().get(&p("b/node_modules")), Some(&7));
 }
 
+/// What goes from the map leaves the same map, counts and list a new scan would give
+#[tokio::test]
+async fn forgetting_matches_a_new_scan() {
+    let Some(c) = in_fixture("forgetting_matches_a_new_scan") else { return };
+    let h = home();
+    let p = |s: &str| format!("{}/{s}", h.display());
+    fs::create_dir_all(h.join("Library/Caches/Big/sub")).unwrap();
+    for (f, mb) in [("one.bin", 60), ("two.bin", 70), ("sub/three.bin", 50)] { fs::write(h.join("Library/Caches/Big").join(f), vec![1u8; mb << 20]).unwrap(); }
+    for i in 0..9 { fs::write(h.join(format!("Library/Caches/Big/sub/{i}")), "x").unwrap(); }
+    let storage = &c.sources.storage;
+    let look = || { let t = walk::walk(h.to_str().unwrap(), &[], &Progress::default()); let i = findings(&t, h.to_str().unwrap(), now_ms(), &[], |_| true); (t, i) };
+    let (tree, items) = look();
+    { let mut st = storage.st.lock().unwrap(); (st.tree, st.items, st.at) = (Some(Arc::new(tree)), items, 7); }
+    let seen = |t: &Tree, items: &[Item]| (["", "/Library/Caches", "/Library/Caches/Big"].map(|d| { let n = &t.nodes[t.find(&format!("{}{d}", h.display())).unwrap() as usize]; (n.size, n.files) }), items.iter().map(|i| (i.id.clone(), i.size)).collect::<Vec<_>>());
+    for gone in ["Library/Caches/Big/one.bin", "Library/Caches/Big/sub"] {
+        let size = storage.size_of(&p(gone));
+        if h.join(gone).is_dir() { fs::remove_dir_all(h.join(gone)).unwrap() } else { fs::remove_file(h.join(gone)).unwrap() }
+        storage.forget(&p(gone), size);
+        let (tree, mut items) = look();
+        // under the 100 MB a scan lists at, but on the list until then: its size is still the folder's
+        if items.is_empty() { items = storage.st.lock().unwrap().items.clone(); items[0].size = tree.size(&p("Library/Caches/Big")).unwrap(); }
+        let st = storage.st.lock().unwrap();
+        assert_eq!(seen(st.tree.as_ref().unwrap(), &st.items), seen(&tree, &items), "{gone}");
+    }
+    fs::write(h.join("Library/Caches/Big/new.bin"), vec![1u8; 2 << 20]).unwrap();
+    storage.remember(&p("Library/Caches/Big/new.bin"), 2 << 20, 1);
+    let st = storage.st.lock().unwrap();
+    assert_eq!(st.tree.as_ref().unwrap().nodes[0].files, look().0.nodes[0].files);
+}
+
 #[tokio::test]
 async fn quick_look_restarted_runs_once_and_skips_symlinks() {
     let Some(c) = in_fixture("quick_look_restarted_runs_once_and_skips_symlinks") else { return };
