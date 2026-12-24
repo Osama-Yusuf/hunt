@@ -733,14 +733,20 @@ impl Jobs {
     /// The shared write: every plist write (Some) or removal (None) goes through here
     fn write(&self, scope: &str, path: &Path, bytes: Option<&[u8]>) -> ApiResult<()> {
         let real = self.guard(scope, path)?;
-        match bytes { Some(b) => std::fs::write(&real, b), None => std::fs::remove_file(&real) }.map_err(io)
+        let Some(b) = bytes else { return std::fs::remove_file(&real).map_err(io) };
+        // whole or not at all: a full disk or a crash must not leave launchd half a job. The name keeps launchd from reading it
+        let tmp = real.with_extension("plist.hunt-tmp");
+        let mode = std::fs::metadata(&real).map_or_else(|_| std::os::unix::fs::PermissionsExt::from_mode(0o644), |m| m.permissions());
+        super::machines::write_private(&tmp, b).and_then(|_| std::fs::set_permissions(&tmp, mode)).and_then(|_| std::fs::rename(&tmp, &real))
+            .map_err(|e| { let _ = std::fs::remove_file(&tmp); io(e) })
     }
 
     /// A plist dict written as XML by `plutil -convert xml1`, through the same guard
     fn write_plist(&self, path: &Path, d: &serde_json::Map<String, Value>) -> ApiResult<()> {
-        let real = self.guard("user", path)?;
         let text = serde_json::to_string(d).map_err(|e| ApiErr::new(500, e.to_string()))?;
-        self.call(PLUTIL, &["-convert", "xml1", "-o", &real.to_string_lossy(), "-"], Some(&text)).map(|_| ())
+        let xml = self.call(PLUTIL, &["-convert", "xml1", "-o", "-", "-"], Some(&text))?.stdout;
+        if xml.is_empty() { return Err(ApiErr::new(500, "plutil gave no plist back")); }
+        self.write("user", path, Some(xml.as_bytes()))
     }
 
     fn call(&self, file: &str, args: &[&str], stdin: Option<&str>) -> ApiResult<Out> { checked(file, args, (self.runner)(file, args, stdin)) }
@@ -1673,7 +1679,7 @@ mod tests {
             match (file, args.first().copied()) {
                 (CRONTAB, Some("-l")) => ok(&t.lock().unwrap()),
                 (CRONTAB, Some("-")) => { *t.lock().unwrap() = stdin.unwrap().into(); ok("") }
-                (PLUTIL, Some("-convert")) if args[1] == "xml1" => { std::fs::write(args[3], stdin.unwrap()).unwrap(); ok("") }
+                (PLUTIL, Some("-convert")) if args[1] == "xml1" => ok(stdin.unwrap()),
                 (PLUTIL, Some("-convert")) => ok(&plist),
                 // launchd as a flag: bootstrap loads, bootout unloads, print sees it
                 (LAUNCHCTL, Some("list")) => ok(&format!("PID\tStatus\tLabel\n-\t0\t{OLD_PREFIX}sync\n")),
@@ -1711,7 +1717,7 @@ mod tests {
         j.create(&data, &json!({ "scheduler": "launchd", "label": "com.t.a", "command": "echo hi", "schedule": { "StartInterval": 300 } })).unwrap();
         let on_disk = || serde_json::from_str::<Value>(&std::fs::read_to_string(&path).unwrap()).unwrap();
         assert_eq!(on_disk(), json!({ "Label": "com.t.a", "ProgramArguments": ["/bin/sh", "-c", "echo hi"], "StartInterval": 300 }));
-        let xml1 = format!("{PLUTIL} -convert xml1 -o {ps} -");
+        let xml1 = format!("{PLUTIL} -convert xml1 -o - -");
         assert_eq!(*calls.lock().unwrap(), [xml1.clone(), format!("{LAUNCHCTL} enable {d}/com.t.a"), format!("{PLUTIL} -lint {ps}"), format!("{LAUNCHCTL} bootstrap {d} {ps}")]);
         assert!(j.create(&data, &json!({ "scheduler": "launchd", "label": "com.t.a", "command": "x", "schedule": { "RunAtLoad": true } })).is_err(), "no overwrite");
 
@@ -1721,6 +1727,7 @@ mod tests {
         *j.last.lock().unwrap() = vec![row];
         calls.lock().unwrap().clear();
         j.save(&data, &json!({ "id": id, "command": "echo bye", "schedule": { "RunAtLoad": true } })).unwrap();
+        assert_eq!(std::fs::read_dir(path.parent().unwrap()).unwrap().count(), 1, "nothing left beside it");
         assert_eq!(on_disk(), json!({ "Label": "com.t.a", "ProgramArguments": ["/bin/sh", "-c", "echo bye"], "RunAtLoad": true, "EnvironmentVariables": { "A": "1" } }));
         assert_eq!(*calls.lock().unwrap(), [format!("{PLUTIL} -convert json -o - {ps}"), format!("{LAUNCHCTL} print {d}/com.t.a"), format!("{LAUNCHCTL} bootout {d}/com.t.a"), format!("{LAUNCHCTL} print {d}/com.t.a"), xml1.clone(), format!("{PLUTIL} -lint {ps}"), format!("{LAUNCHCTL} bootstrap {d} {ps}")]);
         assert_eq!(backups(&data), 1);
@@ -1755,7 +1762,7 @@ mod tests {
             let ok = |s: String| Out { code: 0, stdout: s, stderr: String::new() };
             let mut st = st.lock().unwrap();
             match (file, args[0]) {
-                (PLUTIL, "-convert") if args[1] == "xml1" => { std::fs::write(args[3], stdin.unwrap()).unwrap(); ok(String::new()) }
+                (PLUTIL, "-convert") if args[1] == "xml1" => ok(stdin.unwrap().into()),
                 (PLUTIL, "-convert") => ok(std::fs::read_to_string(args[4]).unwrap()),
                 (LAUNCHCTL, "print") if st.mute => Out { code: -1, stdout: String::new(), stderr: "timed out after 10s".into() },
                 (LAUNCHCTL, "bootout") => { st.dying = true; if st.lingers == 0 { st.from = None; } ok(String::new()) }
@@ -1959,6 +1966,17 @@ mod tests {
         std::fs::write(&outside, "keep").unwrap();
         std::os::unix::fs::symlink(&outside, la.join("link.plist")).unwrap();
         assert!(j.write("user", &la.join("link.plist"), Some(b"x")).is_err(), "a symlink out is refused");
+        // a write that fails leaves the job as it was, and one that works keeps who may read it
+        use std::os::unix::fs::PermissionsExt;
+        let own = la.join("own.plist");
+        std::fs::write(&own, "whole").unwrap();
+        std::fs::set_permissions(&own, std::fs::Permissions::from_mode(0o600)).unwrap();
+        std::fs::create_dir(la.join("own.plist.hunt-tmp")).unwrap();
+        assert!(j.write("user", &own, Some(b"half")).is_err());
+        assert_eq!(std::fs::read_to_string(&own).unwrap(), "whole");
+        std::fs::remove_dir(la.join("own.plist.hunt-tmp")).unwrap();
+        j.write("user", &own, Some(b"new")).unwrap();
+        assert_eq!((std::fs::read_to_string(&own).unwrap().as_str(), own.metadata().unwrap().permissions().mode() & 0o777), ("new", 0o600));
         assert_eq!(std::fs::read_to_string(&outside).unwrap(), "keep");
         // a row pointing outside, a system row and a bad label never reach the runner
         let list = HashMap::new();
