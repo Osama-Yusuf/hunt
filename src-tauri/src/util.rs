@@ -130,7 +130,8 @@ pub fn pid_of(v: &serde_json::Value) -> Option<i32> {
 
 pub fn round1(x: f64) -> f64 { (x * 10.0).round() / 10.0 }
 
-#[cfg(all(test, unix))]
+#[cfg(unix)]
+#[cfg(test)]
 mod tests {
     use super::*;
     #[tokio::test]

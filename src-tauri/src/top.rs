@@ -162,9 +162,13 @@ impl Net {
         if on { self.start(); }
     }
 
+    /// nettop is the Mac's
+    #[cfg(not(target_os = "macos"))]
+    pub fn start(&self) {}
+
+    #[cfg(target_os = "macos")]
     /// Starts nettop if it isn't running, unless it failed in the last 30 s
     pub fn start(&self) {
-        if cfg!(not(target_os = "macos")) { return; } // nettop is the Mac's
         let mut st = self.st.lock().unwrap();
         st.asked = Some(Instant::now());
         if st.running || st.failed.is_some_and(|f| f.elapsed() < Duration::from_secs(30)) { return; }

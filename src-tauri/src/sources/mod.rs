@@ -251,7 +251,8 @@ mod tests {
     }
 }
 
-#[cfg(all(test, target_os = "macos"))]
+#[cfg(target_os = "macos")]
+#[cfg(test)]
 #[test]
 fn refresh_notifications_for_each_source_action() {
     use futures_util::FutureExt;
@@ -283,7 +284,8 @@ fn refresh_notifications_for_each_source_action() {
     }
 }
 
-#[cfg(all(test, target_os = "macos"))]
+#[cfg(target_os = "macos")]
+#[cfg(test)]
 #[tokio::test]
 async fn failed_dispatch_uses_the_same_refresh_policy() {
     use futures_util::FutureExt;

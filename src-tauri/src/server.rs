@@ -200,7 +200,8 @@ async fn static_file(root: Option<std::path::PathBuf>, req: Request) -> Response
     read_file(path, Some(&root)).await
 }
 
-#[cfg(all(test, unix))]
+#[cfg(unix)]
+#[cfg(test)]
 #[tokio::test]
 async fn static_fallback_confines_plain_and_compressed_assets() {
     use tower::ServiceExt;
@@ -225,7 +226,8 @@ async fn static_fallback_confines_plain_and_compressed_assets() {
     assert_eq!(response.headers()[header::CONTENT_ENCODING], "gzip");
 }
 
-#[cfg(all(test, unix))]
+#[cfg(unix)]
+#[cfg(test)]
 #[tokio::test]
 async fn static_root_is_resolved_at_router_build() {
     use tower::ServiceExt;
@@ -460,11 +462,6 @@ async fn picture(Path(id): Path<String>) -> Response {
 // ── logs ─────────────────────────────────────────────────────────────
 /// stdout/stderr of a process when they go to files (agents' background tasks do).
 /// Terminal-attached processes only report their tty: their output isn't readable from outside.
-#[cfg(target_os = "macos")]
-const TTY: &str = "/dev/tty";
-#[cfg(not(target_os = "macos"))]
-const TTY: &str = "/dev/pts/";
-
 async fn logs(Path(pid): Path<String>) -> R {
     let n = pid_param(&pid)?;
     // in tmux the output is the pane itself
@@ -478,7 +475,10 @@ async fn logs(Path(pid): Path<String>) -> R {
     let fds = crate::fds::describe(n, &[1, 2]);
     let mut files: Vec<String> = vec![];
     for f in &fds { if f.kind == "REG" { if let Some(p) = &f.path { if p.starts_with('/') && !files.contains(p) { files.push(p.clone()); } } } }
-    let tty = fds.iter().find(|f| f.kind == "CHR" && f.path.as_deref().is_some_and(|p| p.starts_with(TTY))).and_then(|f| f.path.clone());
+    #[cfg(target_os = "macos")]
+    let tty = fds.iter().find(|f| f.kind == "CHR" && f.path.as_deref().is_some_and(|p| p.starts_with("/dev/tty"))).and_then(|f| f.path.clone());
+    #[cfg(not(target_os = "macos"))]
+    let tty = fds.iter().find(|f| f.kind == "CHR" && f.path.as_deref().is_some_and(|p| p.starts_with("/dev/pts/"))).and_then(|f| f.path.clone());
     const MAX: u64 = 64 * 1024;
     let logs: Vec<Value> = files.iter().map(|f| match tail(f, MAX) {
         Ok((size, text)) => json!({ "file": f, "size": size, "text": text }),
