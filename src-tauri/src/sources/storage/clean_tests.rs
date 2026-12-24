@@ -1222,6 +1222,8 @@ esac
     let waiting = job(c, "open.wav", "waiting").await;
     ask(c, "compressChoose", json!({ "id": waiting["id"], "choice": "cancel" })).await.unwrap();
     timeout(Duration::from_secs(20), async { while fs::read_dir(c.data.join("compress")).unwrap().next().is_none() { sleep(Duration::from_millis(10)).await; } }).await.unwrap();
+    let made = fs::read_dir(c.data.join("compress")).unwrap().next().unwrap().unwrap();
+    assert_eq!(made.metadata().unwrap().permissions().mode() & 0o777, 0o700, "a private file's copy stays private");
     ask(c, "compressChoose", json!({ "id": j["id"], "choice": "cancel" })).await.unwrap();
     job(c, "a.wav", "cancelled").await;
     assert!(fs::read_dir(c.data.join("compress")).unwrap().next().is_none(), "no half file");
