@@ -349,6 +349,8 @@ impl Apps {
         // -1743: the user said no to Hunt controlling it; -128: it asked to save and was cancelled
         if r.stderr.contains("-1743") { return Err(ApiErr::new(403, format!("Hunt isn't allowed to control {name}. Allow it in System Settings > Privacy & Security > Automation, or force quit."))); }
         if r.stderr.contains("-128") { return Err(ApiErr::new(409, format!("{name} didn't quit"))); }
+        // it got the event and hasn't answered: a SIGTERM now would throw away what it's asking to save
+        if r.stderr == "timed out" { return Err(ApiErr::new(409, format!("{name} is still open. It may be asking to save, or macOS may be asking to let Hunt control it."))); }
         signal_selected(n, started, libc::SIGTERM) // no scripting support: the same as `kill`
     }
 
@@ -442,6 +444,23 @@ pub async fn png_icon(src: &str) -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn an_app_still_asking_to_save_is_left_running() {
+        let mut child = std::process::Command::new("/bin/sleep").arg("30").spawn().unwrap();
+        let pid = child.id() as i32;
+        let started = crate::procs::start_time(pid).map(|s| s as i64 * 1000);
+        let app = json!({ "bundleId": "test.editor", "name": "Editor", "startedAt": started });
+        // stands in for osascript waiting on the app
+        let event = async |_: &str| run("/bin/sleep", &["5"], std::time::Duration::from_millis(100)).await;
+        let quit = Apps::quit(&app, pid, started, event).await;
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        let running = child.try_wait().unwrap().is_none();
+        let _ = child.kill();
+        let _ = child.wait();
+        assert!(running, "signalled");
+        assert_eq!(quit.unwrap_err().status, 409);
+    }
 
     #[tokio::test]
     async fn stale_app_selection_leaves_the_process_running() {

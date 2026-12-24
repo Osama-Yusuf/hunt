@@ -567,18 +567,25 @@ async fn remove_favorite(Path(port): Path<String>) -> R {
 
 async fn clear_history() -> Json<Value> {
     ctx().settings.update(|s| s["history"] = json!([]));
+    ctx().scanner.history_cleared();
     ctx().broadcast_ports(true);
     Json(json!({ "success": true }))
 }
 
-async fn forget_history(Path(port): Path<String>) -> R {
+#[derive(serde::Deserialize)]
+struct Folder { path: String }
+
+/// One row of History: a port and the folder it ran from ("" for none)
+async fn forget_history(Path(port): Path<String>, axum::extract::Query(at): axum::extract::Query<Folder>) -> R {
     let port = port_param(&port)?;
-    ctx().settings.update(|s| {
-        let h: Vec<Value> = s["history"].as_array().cloned().unwrap_or_default().into_iter().filter(|x| x["port"] != json!(port)).collect();
-        s["history"] = json!(h);
-    });
+    ctx().settings.update(|s| forget(s, port, &at.path));
+    ctx().scanner.history_cleared();
     ctx().broadcast_ports(true);
     Ok(Json(json!({ "success": true })))
+}
+
+fn forget(settings: &mut Value, port: u64, path: &str) {
+    if let Some(h) = settings["history"].as_array_mut() { h.retain(|x| x["port"] != json!(port) || x.str_of("scriptPath") != path); }
 }
 
 async fn runtimes() -> Json<Value> {
@@ -675,6 +682,13 @@ mod tests {
     fn decodes_paths() {
         assert_eq!(percent_decode("vendor/xterm/x%20y.js"), "vendor/xterm/x y.js");
         assert_eq!(percent_decode("a%2"), "a%2");
+    }
+    #[test]
+    fn forgetting_a_port_keeps_its_other_folders() {
+        let mut s = json!({ "history": [{ "port": 3000, "scriptPath": "/shop" }, { "port": 3000, "scriptPath": "/blog" }, { "port": 3000, "scriptPath": null }] });
+        super::forget(&mut s, 3000, "/blog");
+        super::forget(&mut s, 3000, "");
+        assert_eq!(s["history"], json!([{ "port": 3000, "scriptPath": "/shop" }]));
     }
 }
 

@@ -68,9 +68,9 @@ async function startServer(port, dir) {
   else showToast((await res?.json().catch(() => null))?.error || 'Failed to start server', 'warn');
 }
 
-async function removeFromHistory(port) {
-  if (!await confirmDialog(`Remove port ${port} from history?`, '', 'Remove')) return;
-  await fetch(`/api/history/${port}`, { method: 'DELETE' });
+async function removeFromHistory(port, dir) {
+  if (!await confirmDialog(`Remove port ${port} from history?`, tildify(dir), 'Remove')) return;
+  await fetch(`/api/history/${port}?path=${encodeURIComponent(dir)}`, { method: 'DELETE' });
   showToast(`Port ${port} removed`);
   loadHistory();
 }
@@ -133,7 +133,7 @@ const ICON = {
 };
 
 function rowHTML(e) {
-  const id = `${e.port}-${e.stopped ? 's' : 'r'}`;
+  const id = allEntries.indexOf(e); // two folders may have used the same port
   const gone = e.stopped && e.pathExists === false;
   const path = e.appName && (!e.scriptPath || e.scriptPath === '/')
     ? `<span class="app-name trunc" title="No project directory, owned by ${esc(e.appName)}">${esc(e.appName)}</span>`
@@ -161,7 +161,7 @@ function rowHTML(e) {
         ${e.scriptPath && !gone ? `<button onclick="openTerminal(this.dataset.path)" data-path="${esc(e.scriptPath)}">${ICON.term} Open terminal</button>
         <button onclick="copyText(this.dataset.path, 'Path')" data-path="${esc(e.scriptPath)}">${ICON.copy} Copy path</button>` : ''}
         ${e.stopped ? `<div class="actions-divider"></div>
-        <button class="danger" onclick="removeFromHistory(${e.port})">${ICON.trash} Remove from history</button>` : ''}
+        <button class="danger" data-path="${esc(e.scriptPath)}" onclick="removeFromHistory(${e.port}, this.dataset.path)">${ICON.trash} Remove from history</button>` : ''}
         ${!e.stopped && !e.scriptPath ? '<button disabled style="opacity:0.5;cursor:default;">Running, nothing to do here</button>' : ''}
       </div>
     </td>`;

@@ -255,7 +255,7 @@ fn attach_args(m: Mux, bin: &str, s: &Raw, target: &str) -> Vec<String> {
     match m {
         // target: "window.pane" inside this session, only if it exists
         Mux::Tmux => {
-            let mut a = vec!["attach-session".into(), "-t".into(), format!("={id}")];
+            let mut a = vec!["-u".into(), "attach-session".into(), "-t".into(), format!("={id}")]; // the page draws UTF-8
             if s.targets.iter().any(|t| t == target) {
                 append_tmux_selection(&mut a, &id, target);
             }
@@ -314,8 +314,9 @@ fn enrich(c: &Ctx, s: &Raw, t: &crate::table::Table, kids: &HashMap<i32, Vec<i32
 // Targets use "=name": a bare name also matches other sessions by prefix.
 // Fields are tab-separated because session names may contain spaces.
 async fn tmux_list(bin: &str) -> Result<Vec<Raw>, String> {
+    // -u: opened from Finder there's no UTF-8 locale, and tmux would print tabs and é as _
     // one command for both lists, told apart by their first letter
-    let r = run(bin, &["list-sessions", "-F", "s#{session_name}\t#{session_created}\t#{session_activity}\t#{session_attached}\t#{session_windows}", ";",
+    let r = run(bin, &["-u", "list-sessions", "-F", "s#{session_name}\t#{session_created}\t#{session_activity}\t#{session_attached}\t#{session_windows}", ";",
         "list-panes", "-a", "-F", "p#{session_name}\t#{window_index}.#{pane_index}\t#{pane_pid}\t#{pane_current_path}\t#{window_active}\t#{pane_active}"], secs(10)).await;
     if r.code != 0 { return Ok(vec![]); } // no tmux server running
     let of = |kind: char| lines(&r.stdout).filter_map(|l| l.strip_prefix(kind)).collect::<Vec<_>>().join("\n");
@@ -604,6 +605,22 @@ mod tests {
         s.screen_list(&bin).await;
         assert_eq!(starts(), 4, "a missing folder says nothing, so ask");
     }
+    /// The real tmux on a socket of its own, with no locale, as when Hunt is opened from Finder
+    #[tokio::test]
+    async fn tmux_names_survive_a_missing_locale() {
+        use std::os::unix::fs::PermissionsExt;
+        let Some(real) = crate::util::find_bin("tmux") else { return };
+        let dir = tempfile::tempdir().unwrap();
+        let bin = dir.path().join("tmux");
+        std::fs::write(&bin, format!("#!/bin/sh\nexec env -i PATH=/usr/bin:/bin HOME='{0}' '{real}' -S '{0}/s' -f /dev/null \"$@\"\n", dir.path().display())).unwrap();
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let bin = bin.to_string_lossy();
+        let made = run(&bin, &["new-session", "-d", "-s", "café", "sleep 30"], secs(10)).await;
+        let list = tmux_list(&bin).await.unwrap();
+        run(&bin, &["kill-server"], secs(10)).await;
+        assert_eq!(made.code, 0, "{}", made.stderr);
+        assert_eq!(list.iter().map(|s| (s.name.as_str(), s.root_pids.len())).collect::<Vec<_>>(), [("café", 1)]);
+    }
     #[tokio::test]
     async fn tmux_lists_sessions_and_panes_in_one_start() {
         let dir = tempfile::tempdir().unwrap();
@@ -638,7 +655,7 @@ mod tests {
     #[test]
     fn tmux_attach_picks_a_pane_only_if_it_exists() {
         let s = Raw { id: "api".into(), targets: vec!["1.0".into()], ..Default::default() };
-        assert_eq!(attach_args(Mux::Tmux, "tmux", &s, "1.0"), ["attach-session", "-t", "=api", ";", "select-window", "-t", "=api:1", ";", "select-pane", "-t", "=api:1.0"]);
-        assert_eq!(attach_args(Mux::Tmux, "tmux", &s, "9.9; kill-server"), ["attach-session", "-t", "=api"]);
+        assert_eq!(attach_args(Mux::Tmux, "tmux", &s, "1.0"), ["-u", "attach-session", "-t", "=api", ";", "select-window", "-t", "=api:1", ";", "select-pane", "-t", "=api:1.0"]);
+        assert_eq!(attach_args(Mux::Tmux, "tmux", &s, "9.9; kill-server"), ["-u", "attach-session", "-t", "=api"]);
     }
 }
