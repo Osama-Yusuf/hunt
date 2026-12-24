@@ -158,15 +158,18 @@ fn shell_env(dir: &Path, token: &str, tx: &Sender<Event>, rx: &Receiver<Event>, 
     let clean = |v: Vec<(String, String)>| v.into_iter().filter(|(k, _)| !ours(k)).collect::<Vec<_>>();
     let shell = std::env::var("SHELL").ok().filter(|s| s.starts_with('/') && Path::new(s).is_file()).unwrap_or_else(|| "/bin/zsh".into());
     let mark = format!("hunt-env-{token}");
-    let mut c = Command::new(&shell);
     // csh takes -l only alone
-    if matches!(crate::util::basename(&shell), "csh" | "tcsh") { c.arg("-ic"); } else { c.args(["-i", "-l", "-c"]); }
-    // `npm start` in a terminal hands Hunt settings of its own; the shell adds back what your files set
-    for (k, _) in std::env::vars_os().filter(|(k, _)| k.to_str().is_some_and(|k| ours(k) || k.starts_with("npm_"))) { c.env_remove(k); }
-    let child = printer(&mark).and_then(|p| c.arg(p).current_dir(dir).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).process_group(0).spawn().ok());
-    let mut got = None;
-    if let Some(mut child) = child {
-        let (mut out, tx) = (child.stdout.take().unwrap(), tx.clone());
+    let csh = matches!(crate::util::basename(&shell), "csh" | "tcsh");
+    let (mut got, limit) = (None, Instant::now() + SHELL_WAIT);
+    // a .zshrc that hands over to another shell (`exec fish`) never gets to the command; the login files alone do
+    for args in if csh { [&["-ic"][..], &["-c"]] } else { [&["-i", "-l", "-c"][..], &["-l", "-c"]] } {
+        if got.is_some() || Instant::now() >= limit { break; }
+        let mut c = Command::new(&shell);
+        c.args(args);
+        // `npm start` in a terminal hands Hunt settings of its own; the shell adds back what your files set
+        for (k, _) in std::env::vars_os().filter(|(k, _)| k.to_str().is_some_and(|k| ours(k) || k.starts_with("npm_"))) { c.env_remove(k); }
+        let Some(mut child) = printer(&mark).and_then(|p| c.arg(p).current_dir(dir).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).process_group(0).spawn().ok()) else { break };
+        let (mut out, tx, mark) = (child.stdout.take().unwrap(), tx.clone(), mark.clone());
         std::thread::spawn(move || {
             let (mut all, mut buf) = (vec![], [0u8; 8192]);
             // not to the end: something the shell's files left running may hold the pipe open
@@ -176,7 +179,7 @@ fn shell_env(dir: &Path, token: &str, tx: &Sender<Event>, rx: &Receiver<Event>, 
                 if n == 0 || env.is_some() || all.len() > 8 << 20 { let _ = tx.send(Event::Env(env.unwrap_or_default())); return; }
             }
         });
-        let answer = rx.recv_timeout(SHELL_WAIT);
+        let answer = rx.recv_timeout(limit.saturating_duration_since(Instant::now()));
         let pid = child.id() as i32;
         let until = Instant::now() + if answer.is_ok() { ms(500) } else { ms(0) };
         while matches!(child.try_wait(), Ok(None)) && Instant::now() < until { std::thread::sleep(ms(10)); }

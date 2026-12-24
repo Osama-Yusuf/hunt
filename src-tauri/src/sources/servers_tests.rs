@@ -209,6 +209,18 @@ async fn stopping_ends_every_process_it_started_and_nothing_else() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn shell_files_that_hand_over_to_another_shell_keep_the_login_environment() {
+    let p = place();
+    let cmd = "echo \"[$MARK]\"; exec sleep 60";
+    let dir = root(&p.c).join(id_of(&p.project, cmd));
+    private_dir(&dir).unwrap();
+    write(dir.join(".profile"), "export MARK=login\ncase $- in *i*) exec /usr/bin/true;; esac\n").unwrap();
+    let id = p.start(cmd, false).await;
+    p.until(&id, |_| p.log(&id).contains("[login]")).await;
+    assert!(!p.log(&id).contains("didn't answer"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_server_that_keeps_crashing_is_given_up_on() {
     let p = place();
     let id = p.start("echo run >> runs; echo boom; exit 3", true).await;
