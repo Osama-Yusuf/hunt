@@ -104,6 +104,11 @@ pub fn run() {
             start(resources(Some(app.handle())));
             tauri::async_runtime::spawn(crate::server::serve(listener));
             show(app.handle());
+            // only this window has the key, so the first socket is its page's (scripts/cross-platform/window.sh waits for this)
+            tauri::async_runtime::spawn(async {
+                while crate::state::ctx().hub.clients() == 0 { tokio::time::sleep(std::time::Duration::from_millis(250)).await; }
+                println!("Hunt: the page is connected");
+            });
             Ok(())
         })
         .run(tauri::generate_context!())

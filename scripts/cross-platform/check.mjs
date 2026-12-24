@@ -10,13 +10,14 @@ import { openPage } from './browser.mjs';
 const win = process.platform === 'win32';
 if (!win && process.platform !== 'linux') throw new Error('For Linux and Windows');
 const [bin, shots = 'shots'] = process.argv.slice(2).map(p => resolve(p));
-const PORT = 4603, OURS = 45871;
+const PORT = 4603, OURS = 45871, TITLED = 45872;
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const sh = c => (win ? execFileSync('powershell', ['-NoProfile', '-Command', c]) : execFileSync('sh', ['-c', c], { env: { ...process.env, LC_ALL: 'C' } })).toString().trim();
 const num = c => { const s = sh(c), n = parseFloat(s); if (Number.isNaN(n)) throw new Error(`${c}: ${s}`); return n; };
 
 const rows = [];
 const check = (what, hunt, theirs, tool, ok) => { rows.push([ok ? 'ok' : 'MISS', what, hunt, theirs, tool]); if (!ok) process.exitCode = 1; };
+const socket = headers => new Promise(r => { const w = new WebSocket(`ws://127.0.0.1:${PORT}/`, { headers }); w.onopen = () => { w.close(); r('open'); }; w.onerror = () => r('refused'); });
 const near = (what, hunt, theirs, tool, slack) => check(what, hunt == null ? 'nothing' : hunt.toFixed(1), theirs.toFixed(1), tool, hunt != null && Math.abs(hunt - theirs) <= slack);
 
 // a project server that holds 120 MB and keeps about 60% of one core busy (Windows' paths are long names here)
@@ -31,6 +32,8 @@ const child = spawn(process.execPath, ['server.js'], { cwd: project, stdio: ['ig
 let exited = false;
 child.on('exit', () => { exited = true; });
 const pid = child.pid;
+// what `ng serve` and webpack do: on Linux the title replaces the process's name
+const titled = spawn(process.execPath, ['-e', `process.title = 'ng serve'; require('http').createServer((q, r) => r.end()).listen(${TITLED}, '127.0.0.1')`], { cwd: project, stdio: 'ignore' });
 await sleep(1500);
 
 const hunt = spawn(bin, ['serve'], { env: { ...process.env, HUNT_DATA: data, HUNT_PORT: String(PORT) } });
@@ -47,8 +50,17 @@ try {
   const cookie = (await fetch(link, { redirect: 'manual' })).headers.getSetCookie().map(c => c.split(';')[0]).join('; ');
   const headers = { cookie, origin: base, 'content-type': 'application/json' };
   const api = async (path, body) => { const r = await fetch(base + path, { headers, ...(body && { method: 'POST', body: JSON.stringify(body) }) }); if (!r.ok) throw new Error(`${path}: ${r.status} ${await r.text()}`); return r.json(); };
-  check('answers', JSON.stringify(await api('/api/ping')), '{"ok":true}', 'expected', true);
-  check('a request without the key', String((await fetch(`${base}/api/ports`)).status), '401', 'expected', (await fetch(`${base}/api/ports`)).status === 401);
+  const ping = JSON.stringify(await api('/api/ping'));
+  check('answers', ping, '{"ok":true}', 'expected', ping === '{"ok":true}');
+  // nothing on the API or the socket answers without the key, or with a wrong one
+  const wrong = cookie.replace(/=.*/, `=${'0'.repeat(64)}`);
+  for (const [who, h] of [['no key', { origin: base }], ['a wrong key', { origin: base, cookie: wrong }]]) {
+    const got = [];
+    for (const [method, path] of [['GET', '/api/ping'], ['GET', '/api/ports'], ['GET', '/api/settings'], ['PUT', '/api/settings'], ['POST', '/api/sources/home/top'], ['POST', `/api/kill/${pid}`]]) got.push((await fetch(base + path, { method, headers: h, ...(method !== 'GET' && { body: '{}' }) })).status);
+    check(`API with ${who}`, got.join(' '), '401 each', 'expected', got.every(s => s === 401));
+    check(`WebSocket with ${who}`, await socket(h), 'refused', 'expected', await socket(h) === 'refused');
+  }
+  check('WebSocket with the key', await socket(headers), 'open', 'expected', await socket(headers) === 'open');
 
   // a page on the socket is what makes Hunt scan
   const home = [];
@@ -60,6 +72,8 @@ try {
   await sleep(3000);
 
   // ports
+  const renamed = (await api('/api/ports')).ports.find(p => p.port === TITLED);
+  check('a Node server that renamed itself', renamed ? `${renamed.runtime}, ${renamed.pid}` : 'not listed', `node, ${titled.pid}`, 'how it was started', renamed?.runtime === 'node' && renamed.pid === String(titled.pid));
   const listed = win ? num(`(Get-NetTCPConnection -State Listen -LocalPort ${OURS}).OwningProcess`) : num(`ss -Hltnp 'sport = :${OURS}' | sed 's/.*pid=//;s/,.*//'`);
   check(`port ${OURS}: process`, row.pid, String(listed), win ? 'Get-NetTCPConnection' : 'ss', row.pid === String(listed) && listed === pid);
   check('its folder', row.scriptPath === project.replaceAll('\\', '/') ? 'right' : row.scriptPath, 'right', 'where it was started', row.scriptPath === project.replaceAll('\\', '/'));
@@ -123,6 +137,7 @@ try {
   ws.close();
 } finally {
   child.kill();
+  titled.kill();
   hunt.removeAllListeners('exit');
   const gone = new Promise(r => hunt.on('exit', r));
   hunt.kill();

@@ -1,5 +1,6 @@
 #!/bin/sh
-# CI on Linux and Windows: open the app's window for 25 s on the runner's screen and take its picture.
+# CI on Linux and Windows: open the app's window on the runner's screen, wait until the page
+# in it has its socket to Hunt, and take its picture. An error dialog or a blank page never connects.
 #   sh scripts/cross-platform/window.sh <hunt binary> <folder for the picture>
 set -eu
 bin=$1 out=$2
@@ -17,7 +18,12 @@ if [ "$(uname)" = Linux ]; then
 fi
 "$bin" > "$HUNT_DATA/out.txt" 2>&1 &
 app=$!
-sleep 25
+connected=
+for _ in $(seq 60); do
+  if grep -q "the page is connected" "$HUNT_DATA/out.txt"; then connected=1; break; fi
+  sleep 1
+done
+sleep 5 # first scans
 if [ "$(uname)" = Linux ]; then
   import -window root "$out/window.png"
 else
@@ -32,4 +38,5 @@ fi
 if ! kill -0 "$app" 2>/dev/null; then echo "Hunt ended by itself:"; cat "$HUNT_DATA/out.txt"; exit 1; fi
 cat "$HUNT_DATA/out.txt"
 kill "$app"
-echo "The window stayed open"
+if [ -z "$connected" ]; then echo "The page in the window never connected"; exit 1; fi
+echo "The window opened and its page connected"

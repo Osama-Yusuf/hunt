@@ -178,6 +178,74 @@ mod tests {
     }
 
     #[test]
+    fn names_that_hold_a_slash_stay_whole() {
+        use std::os::unix::process::CommandExt;
+        let mut child = Command::new("sleep").arg0("sshd: me@pts/0").arg("60").spawn().unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        let ps = crate::other::identity::ps();
+        let rows = crate::top::others(&ps, &HashMap::new(), u32::MAX, &[]);
+        let me = child.id() as i32;
+        child.kill().unwrap();
+        child.wait().unwrap();
+        assert_eq!(rows.iter().find(|r| r.pid == me).unwrap().name, "sshd: me@pts/0");
+        for l in sh("ps -eo pid=,comm=").lines().filter(|l| l.contains(" ksoftirqd/") || l.contains(" cpuhp/")) {
+            let (pid, name) = l.trim().split_once(' ').unwrap();
+            assert_eq!(rows.iter().find(|r| r.pid.to_string() == pid).unwrap().name, name);
+        }
+        assert!(rows.iter().any(|r| r.name == "ksoftirqd/0"), "this computer shows its kernel threads");
+        assert!(rows.iter().any(|r| r.name == "systemd-journald") && !rows.iter().any(|r| r.name.starts_with('/')), "a path is still cut to its last part");
+    }
+
+    /// Writes on command: `own n` itself, `thread n` in a thread that ends, `child n` in a child it waits for (MB)
+    const WRITER: &str = r#"
+import os, subprocess, sys, threading
+W = "import os,sys\nf=open(sys.argv[1],'wb');f.write(b'x'*(int(sys.argv[2])<<20));f.flush();os.fsync(f.fileno())"
+def write(name, mb):
+    sys.argv = ['', name, mb]; exec(W, {})
+n = 0
+print('ready', flush=True)
+for line in sys.stdin:
+    for job in line.strip().split(','):
+        kind, mb = job.split(); n += 1; name = f'{kind}{n}'
+        if kind == 'own': write(name, mb)
+        if kind == 'thread': t = threading.Thread(target=write, args=(name, mb)); t.start(); t.join()
+        if kind == 'child': subprocess.run([sys.executable, '-c', W, name, mb], check=True)
+    print('done', flush=True)
+"#;
+
+    #[test]
+    fn disk_use_of_a_finished_child_is_not_its_parents() {
+        use std::io::{BufRead, Write};
+        let dir = tempfile::tempdir_in("/var/tmp").unwrap(); // a disk: memory-backed folders aren't counted
+        let mut p = Command::new("python3").args(["-c", WRITER]).current_dir(dir.path()).stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).spawn().unwrap();
+        let (pid, mut to, mut from) = (p.id() as i32, p.stdin.take().unwrap(), std::io::BufReader::new(p.stdout.take().unwrap()).lines());
+        assert_eq!(from.next().unwrap().unwrap(), "ready");
+        let mut r = Reader::default();
+        let kernel = || text(format!("/proc/{pid}/io")).unwrap().lines().find_map(|l| l.strip_prefix("write_bytes: ")?.parse::<u64>().ok()).unwrap();
+        let (mut ours, mut theirs) = (r.read(pid).unwrap().disk.unwrap().1, kernel());
+        let mut step = |job: &str| {
+            writeln!(to, "{job}").unwrap();
+            assert_eq!(from.next().unwrap().unwrap(), "done");
+            let (o, k) = (r.read(pid).unwrap().disk.unwrap().1, kernel());
+            assert!(o >= ours, "the total fell, which table.rs reads as another process");
+            let moved = ((o - ours) as f64 / 1048576.0, (k - theirs) as f64 / 1048576.0);
+            (ours, theirs) = (o, k);
+            println!("{job}: Hunt {:.1} MB more, the kernel's own total {:.1} MB more", moved.0, moved.1);
+            moved
+        };
+        let steps = [("own 8", 8.0, 8.0), ("thread 4", 4.0, 4.0), ("child 32", 0.0, 32.0), ("own 8,child 32", 8.0, 40.0), ("own 2,thread 4", 6.0, 6.0), ("child 16", 0.0, 16.0)]
+            .map(|(job, own, all)| (job, own, all, step(job)));
+        let first_sight = Reader::default().read(pid).unwrap().disk.unwrap().1 as f64 / 1048576.0;
+        drop(to);
+        p.wait().unwrap();
+        for (job, own, all, (o, k)) in steps {
+            assert!((k - all).abs() < 1.0, "{job}: the kernel adds a finished child's bytes to its parent's: {k}");
+            assert!((o - own).abs() < 1.0, "{job}: {o} MB, not {own}");
+        }
+        assert!(first_sight < 27.0, "seen late, a parent still doesn't hold its children's 80 MB: {first_sight}");
+    }
+
+    #[test]
     fn private_memory_matches_the_kernels_exact_count() {
         let mut v = vec![0u8; 64 << 20];
         for i in (0..v.len()).step_by(4096) { v[i] = 1; }
