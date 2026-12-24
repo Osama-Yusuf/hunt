@@ -51,7 +51,7 @@ pub fn info(port: &Value) -> Value {
     let n = port["port"].as_u64().unwrap_or(0) as u16;
     // bound to one address: that's the only one that answers
     let only = port["boundIp"].as_str().map(String::from);
-    let ip = only.clone().or_else(lan_ip);
+    let ip = only.clone().or_else(|| if crate::state::ctx().demo { Some("192.168.1.20".into()) } else { lan_ip() });
     let url = ip.as_ref().map(|ip| if ip.contains(':') { format!("http://[{ip}]:{n}") } else { format!("http://{ip}:{n}") });
     let local = port["localOnly"] == true;
     let fix = local.then(|| {
