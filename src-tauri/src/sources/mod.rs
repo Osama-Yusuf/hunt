@@ -166,8 +166,9 @@ impl Sources {
         }
     }
 
-    fn interval(&self, id: &str) -> Duration {
+    fn interval(&self, id: &str, watched: bool) -> Duration {
         Duration::from_millis(match id {
+            "coding" if !watched => 5000, // Home's alerts read it, every 5 s
             "sessions" | "coding" => 2000,
             "apps" | "machines" => 3000,
             "home" => if self.home.warming() { 1000 } else { 5000 },
@@ -215,20 +216,24 @@ impl Sources {
         loop {
             // k8s publishes only kubectl and the contexts, when a probe asks: rows go back in each fetch's own answer
             if id == "k8s" { self.pokes[i].notified().await; }
-            else if c.hub.clients() == 0 || TAB_GATED.contains(&id) && c.settings.tab_hidden(id) {
+            else if asleep(id, c.hub.clients(), c.hub.watched()) || TAB_GATED.contains(&id) && c.settings.tab_hidden(id) {
                 tokio::select! { _ = c.hub.joined.notified() => {}, _ = self.pokes[i].notified() => {} }
                 continue;
             }
             self.poll(c, id).await;
             if id == "k8s" { continue; }
             tokio::select! {
-                _ = tokio::time::sleep(self.interval(id)) => {}
+                _ = tokio::time::sleep(self.interval(id, c.hub.watched())) => {}
                 _ = self.pokes[i].notified() => {}
                 _ = c.hub.joined.notified() => {}
             }
         }
     }
 }
+
+/// Nobody needs this source now. A covered page still tells of finished agents and plan limits, and
+/// Home's alerts and the charts need their readings; these two only fill lists, read again on return.
+fn asleep(id: &str, clients: usize, watched: bool) -> bool { clients == 0 || !watched && matches!(id, "sessions" | "apps") }
 
 /// The error sources return for an id that isn't in their last scan
 pub fn gone(msg: &str) -> ApiErr { ApiErr::gone(msg) }
@@ -238,6 +243,15 @@ pub fn unknown() -> ApiErr { ApiErr::gone("Unknown action") }
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_covered_page_pauses_only_the_lists() {
+        for id in IDS {
+            assert!(asleep(id, 0, false), "{id} with no page");
+            assert!(!asleep(id, 1, true), "{id} in view");
+            assert_eq!(asleep(id, 1, false), ["sessions", "apps"].contains(&id), "{id} covered");
+        }
+    }
 
     #[test]
     fn only_changed_messages_are_sent_and_the_latest_is_kept() {

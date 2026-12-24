@@ -618,6 +618,7 @@ async fn socket(ws: WebSocket) {
         }
     });
     let mut term: Option<crate::term::Term> = None;
+    let mut hidden = false;
     loop {
         let m = tokio::select! {
             m = rx.next() => match m { Some(Ok(m)) => m, _ => break },
@@ -630,12 +631,13 @@ async fn socket(ws: WebSocket) {
             "term-in" => if let (Some(t), Some(d)) = (&term, m["data"].as_str()) { t.write(d); },
             "term-resize" => if let Some(t) = &term { t.resize(m["cols"].as_u64().unwrap_or(80) as u16, m["rows"].as_u64().unwrap_or(24) as u16); },
             "term-close" => { term.take(); }
+            "hidden" => if let Some(h) = m["hidden"].as_bool().filter(|h| *h != hidden) { hidden = h; c.hub.set_hidden(h); },
             _ => {}
         }
     }
     drop(term);
     writer.abort();
-    c.hub.disconnect();
+    c.hub.disconnect(hidden);
 }
 
 #[cfg(test)]

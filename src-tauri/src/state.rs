@@ -17,17 +17,54 @@ use tokio::sync::{broadcast, Notify};
 pub struct Hub {
     tx: broadcast::Sender<Arc<str>>,
     clients: AtomicUsize,
-    /// a page connected while nobody was: refresh everything now
+    /// the ones whose window is covered, minimised or on another space
+    hidden: AtomicUsize,
+    /// a page connected or came back into view while nobody was looking: refresh everything now
     pub joined: Notify,
 }
 
 impl Hub {
-    fn new() -> Self { Hub { tx: broadcast::channel(256).0, clients: AtomicUsize::new(0), joined: Notify::new() } }
+    fn new() -> Self { Hub { tx: broadcast::channel(256).0, clients: AtomicUsize::new(0), hidden: AtomicUsize::new(0), joined: Notify::new() } }
     pub fn send(&self, msg: impl Into<Arc<str>>) { let _ = self.tx.send(msg.into()); }
     pub fn subscribe(&self) -> broadcast::Receiver<Arc<str>> { self.tx.subscribe() }
     pub fn clients(&self) -> usize { self.clients.load(Ordering::SeqCst) }
-    pub fn connect(&self) { if self.clients.fetch_add(1, Ordering::SeqCst) == 0 { self.joined.notify_waiters(); } }
-    pub fn disconnect(&self) { self.clients.fetch_sub(1, Ordering::SeqCst); }
+    pub fn connect(&self) {
+        let watched = self.watched();
+        self.clients.fetch_add(1, Ordering::SeqCst);
+        if !watched { self.joined.notify_waiters(); }
+    }
+    pub fn disconnect(&self, hidden: bool) {
+        self.clients.fetch_sub(1, Ordering::SeqCst);
+        if hidden { self.hidden.fetch_sub(1, Ordering::SeqCst); }
+    }
+    /// Someone can see a page: what only fills the screen is worth reading
+    pub fn watched(&self) -> bool { self.clients() > self.hidden.load(Ordering::SeqCst) }
+    /// A connected page was covered, or came back; coming back refreshes everything now
+    pub fn set_hidden(&self, hidden: bool) {
+        if hidden { self.hidden.fetch_add(1, Ordering::SeqCst); return; }
+        self.hidden.fetch_sub(1, Ordering::SeqCst);
+        self.joined.notify_waiters();
+    }
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn a_covered_page_is_connected_but_not_watched() {
+    use futures_util::FutureExt;
+    let h = Hub::new();
+    let woken = |act: &dyn Fn()| { let mut n = Box::pin(h.joined.notified()); n.as_mut().enable(); act(); n.now_or_never().is_some() };
+    assert!(woken(&|| h.connect()) && h.watched());
+    assert!(!woken(&|| h.set_hidden(true)));
+    assert_eq!((h.clients(), h.watched()), (1, false));
+    assert!(woken(&|| h.connect()) && h.watched(), "a second page, in view");
+    h.disconnect(false);
+    assert!(!h.watched());
+    assert!(woken(&|| h.set_hidden(false)) && h.watched());
+    h.set_hidden(true);
+    h.disconnect(true); // closed while covered: the next page starts clean
+    assert!(!h.watched());
+    h.connect();
+    assert!(h.watched());
 }
 
 pub struct Ctx {
@@ -141,7 +178,7 @@ impl Ctx {
             let (snap, health) = crate::demo::ports(self.demo_data.get("ports"));
             self.scanner.seed(health, crate::demo::get("transient").as_array().cloned().unwrap_or_default());
             snap
-        } else { self.scanner.scan(&table, &self.settings).await };
+        } else { self.scanner.scan(&table, &self.settings, self.hub.watched()).await };
         let before = self.snapshot.read().unwrap().as_ref().map(|s| s.ports.clone());
         if let Some(before) = before {
             if !self.demo && self.settings.get()["notifications"] == json!(true) {

@@ -152,8 +152,8 @@ impl Usage {
             at: now_ms(), up: Instant::now(), ps, ticks: sys::cpu_ticks(), iface,
             disk: t.values().filter_map(|p| Some((p.pid, (p.started_at, p.disk_total?)))).collect(),
         };
-        // with no page open the app and agent lists aren't kept up: refresh them for the grouping
-        if c.hub.clients() == 0 { for id in ["apps", "coding"] { c.sources.poll(c, id).await; } }
+        // with no page in view the app and agent lists aren't kept up: refresh them for the grouping
+        if !c.hub.watched() { for id in ["apps", "coding"] { c.sources.poll(c, id).await; } }
         let current = self.generation.lock().unwrap();
         if *current != generation { return None; }
         let mut g = self.prev.lock().unwrap();
