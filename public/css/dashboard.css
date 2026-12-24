@@ -237,7 +237,7 @@
     .btn-icon.active { background: color-mix(in srgb, var(--accent) 18%, transparent); border-color: color-mix(in srgb, var(--accent) 50%, transparent); color: var(--accent); }
 
     /* ── Confirm dialog ─────────────────────── */
-    .confirm-overlay { z-index: 300; }
+    .modal-overlay.confirm-overlay { z-index: 300; }
     .confirm-modal { max-width: 420px; padding: 22px; }
     .confirm-msg { font-size: 0.95rem; font-weight: 600; color: var(--text); word-break: break-word; }
     .confirm-detail {
