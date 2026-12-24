@@ -200,6 +200,10 @@ func installService(p Paths, u svcUser, reinstall bool) error {
 	if err := startService(p, u, manager, p.unitPath(manager), reinstall); err != nil {
 		return err
 	}
+	return staysUp(p)
+}
+
+func staysUp(p Paths) error {
 	for i := 0; i < 6; i++ {
 		time.Sleep(500 * time.Millisecond)
 		if !serviceRunning(p) {
@@ -448,7 +452,7 @@ func removeInstall(p Paths, system, managed bool) error {
 			}
 		}
 	}
-	if err := removeUnit(p.Bin); err != nil {
+	if err := errors.Join(removeUnit(p.Bin), removeUnit(p.oldBin())); err != nil {
 		return err
 	}
 	fmt.Printf("Removed %s, its config and keys.\n", p.serviceName())

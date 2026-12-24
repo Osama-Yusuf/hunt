@@ -119,7 +119,11 @@ func update(args []string) error {
 	}
 	if !newer(m.Version, version) {
 		if !*check && os.Geteuid() == 0 {
-			if err := installUpdater(paths()); err != nil {
+			p := paths()
+			if err := resumeUpdate(p, restartAndCheck); err != nil {
+				return err
+			}
+			if err := installUpdater(p); err != nil {
 				return err
 			}
 		}
@@ -168,16 +172,53 @@ func update(args []string) error {
 		}
 	}
 	hasUpdater := managed && (manager == "systemd" || manager == "launchd")
+	restarts := managed && manager != "none"
+	if restarts {
+		// one already there is the last that ran: an interrupted update left it
+		waiting, err := present(p.oldBin())
+		if err == nil && !waiting {
+			err = copyProgram(p.Bin, p.oldBin())
+		}
+		if err != nil {
+			return fmt.Errorf("keeping the current version: %w", err)
+		}
+	}
 	if err := os.Rename(tmp, p.Bin); err != nil {
 		return err
 	}
+	if restarts {
+		if err := resumeUpdate(p, restartAndCheck); err != nil {
+			return err
+		}
+	}
 	fmt.Printf("Updated %s → %s\n", version, m.Version)
-	var restartErr error
-	if managed && manager != "none" {
-		restartErr = restartService(p)
-	}
 	if hasUpdater && p.serviceName() != oldAgent {
-		return errors.Join(restartErr, sh(p.Bin, "install-updater"))
+		return sh(p.Bin, "install-updater")
 	}
-	return restartErr
+	return nil
+}
+
+func (p Paths) oldBin() string { return p.Bin + ".old" }
+
+func restartAndCheck(p Paths) error {
+	if err := restartService(p); err != nil {
+		return err
+	}
+	return staysUp(p)
+}
+
+// resumeUpdate restarts into the binary just put in place. The one it replaced waits beside it until
+// the service has stayed up, so finding it means a restart is still due, after a crash too.
+func resumeUpdate(p Paths, restart func(Paths) error) error {
+	if waiting, err := present(p.oldBin()); err != nil || !waiting {
+		return err
+	}
+	err := restart(p)
+	if err == nil {
+		return os.Remove(p.oldBin())
+	}
+	if back := os.Rename(p.oldBin(), p.Bin); back != nil {
+		return errors.Join(err, back)
+	}
+	return errors.Join(fmt.Errorf("the new version didn't start, so the previous one is back: %w", err), restart(p))
 }
