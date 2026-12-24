@@ -2222,6 +2222,23 @@ test('copied kubectl commands hold a hostile pod name as one word', async () => 
   assert.ok(copied[0].includes(`'app$(id)'`), copied[0]);
 });
 
+test('the server hears when the window is covered, and again on a new socket', () => {
+  const { context, document } = dashboard();
+  const sockets = connectDashboard(context);
+  const says = hidden => ({ type: 'hidden', hidden });
+  sockets[0].onopen();
+  assert.deepEqual(sockets[0].sent, [], 'in view is the default');
+  document.hidden = true;
+  document.dispatchEvent(new context.CustomEvent('visibilitychange'));
+  document.hidden = false;
+  document.dispatchEvent(new context.CustomEvent('visibilitychange'));
+  assert.deepEqual(sockets[0].sent, [says(true), says(false)]);
+  document.hidden = true;
+  context.connectWebSocket();
+  sockets[1].onopen();
+  assert.deepEqual(sockets[1].sent, [says(true)]);
+});
+
 test('socket routes snapshots and updates, shows disconnect and reconnects after 2s', () => {
   const { context, document, timers } = dashboard();
   const sockets = connectDashboard(context), socket = sockets[0];

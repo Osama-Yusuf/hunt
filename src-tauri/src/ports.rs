@@ -33,6 +33,15 @@ struct Tracking {
     scanned: bool,
 }
 
+/// tmux's panes by their shell's pid, as last read: when, and for which listeners
+#[derive(Default)]
+struct Panes { at: i64, of: Vec<i32>, by_pid: HashMap<i32, Value> }
+
+impl Panes {
+    /// A covered page's 1 s scans ask tmux again only for other listeners or after 5 s, as with the window closed
+    fn fresh(&self, of: &[i32], now: i64, watched: bool) -> bool { !watched && self.of == of && (0..5000).contains(&(now - self.at)) }
+}
+
 #[derive(Default)]
 pub struct Scanner {
     activity: Mutex<HashMap<i32, Activity>>,
@@ -41,6 +50,7 @@ pub struct Scanner {
     health: Mutex<HashMap<u16, String>>,
     probing: Mutex<HashSet<u16>>,
     users: Mutex<HashMap<u32, String>>,
+    panes: Mutex<Panes>,
     history: Mutex<(Vec<String>, i64)>, // the running ports' keys at the last write, and when
 }
 
@@ -132,7 +142,7 @@ impl Scanner {
     }
 
     /// Every listener with everything the page shows about it
-    async fn listeners(&self, t: &Table, settings: &Settings) -> Vec<Value> {
+    async fn listeners(&self, t: &Table, settings: &Settings, watched: bool) -> Vec<Value> {
         let me = unsafe { libc::getuid() };
         let mut found: Vec<(i32, u16, bool, Option<std::net::IpAddr>)> = t.values()
             .filter(|p| p.uid == me && p.nfiles > 0)
@@ -147,7 +157,9 @@ impl Scanner {
         // the shell pid of each tmux pane -> where it lives
         let mut panes: HashMap<i32, Value> = HashMap::new();
         // a spawn per scan otherwise: only when a listener runs inside tmux
-        if found.iter().any(|(pid, _, _, _)| under_tmux(*pid, t)) {
+        let of: Vec<i32> = found.iter().map(|f| f.0).filter(|pid| under_tmux(*pid, t)).collect();
+        let kept = { let p = self.panes.lock().unwrap(); p.fresh(&of, now_ms(), watched).then(|| p.by_pid.clone()) };
+        if let Some(p) = kept { panes = p; } else if !of.is_empty() {
             if let Some(tmux) = find_bin("tmux") {
                 let o = run(&tmux, &["list-panes", "-a", "-F", "#{pane_pid}:#{window_index}:#{pane_index}:#{session_name}"], secs(3)).await;
                 for l in o.stdout.lines() {
@@ -156,6 +168,7 @@ impl Scanner {
                     if let Ok(pid) = pid.parse() { panes.insert(pid, json!({ "session": name, "target": format!("{name}:{w}.{p}") })); }
                 }
             }
+            *self.panes.lock().unwrap() = Panes { at: now_ms(), of, by_pid: panes.clone() };
         }
 
         let now = now_ms();
@@ -230,8 +243,8 @@ impl Scanner {
     }
 
     /// One scan: listeners, the 2-scan rule, health; returns the confirmed ports
-    pub async fn scan(&self, t: &Table, settings: &Settings) -> Snapshot {
-        let results = self.listeners(t, settings).await;
+    pub async fn scan(&self, t: &Table, settings: &Settings, watched: bool) -> Snapshot {
+        let results = self.listeners(t, settings, watched).await;
         let now = now_ms();
         let pid_alive = |pid: i32| unsafe { libc::kill(pid, 0) == 0 || *libc::__error() == libc::EPERM };
         let health = self.health.lock().unwrap().clone();
@@ -374,6 +387,16 @@ pub fn iso(ms: i64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_page_in_view_always_reads_tmux_again() {
+        let p = Panes { at: 10_000, of: vec![7], ..Default::default() };
+        assert!(p.fresh(&[7], 14_999, false));
+        assert!(!p.fresh(&[7], 14_999, true), "in view");
+        assert!(!p.fresh(&[7], 15_000, false), "old");
+        assert!(!p.fresh(&[7], 9_000, false), "the clock went back");
+        assert!(!p.fresh(&[7, 8], 11_000, false), "a new listener");
+    }
 
     #[test]
     fn versions_from_banners() {

@@ -601,7 +601,7 @@ async fn socket(ws: WebSocket) {
     let mut sub = c.hub.subscribe();
     let mut revoked = crate::auth::revoked();
     if crate::auth::current().is_none() { return; } // locked between the check and here
-    c.hub.connect();
+    let mut page = c.hub.connect();
     if c.hub.clients() == 1 { c.scanner.reprobe(&c.live(), true); } // health went unchecked while nobody looked
     // what's known right now, so the page doesn't wait for a change
     if !c.ports().is_empty() || !c.table().is_empty() { let mut p = c.payload(); p["type"] = json!("ports"); let _ = out.send(p.to_string()); }
@@ -635,12 +635,12 @@ async fn socket(ws: WebSocket) {
             "term-in" => if let (Some(t), Some(d)) = (&term, m["data"].as_str()) { t.write(d); },
             "term-resize" => if let Some(t) = &term { t.resize(m["cols"].as_u64().unwrap_or(80) as u16, m["rows"].as_u64().unwrap_or(24) as u16); },
             "term-close" => { term.take(); }
+            "hidden" => page.hidden(m["hidden"].as_bool()),
             _ => {}
         }
     }
     drop(term);
     writer.abort();
-    c.hub.disconnect();
 }
 
 #[cfg(test)]
