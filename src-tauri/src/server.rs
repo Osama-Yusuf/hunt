@@ -60,7 +60,12 @@ fn body(b: &Bytes) -> Value {
 }
 
 pub fn router() -> Router {
-    Router::new()
+    let r = Router::new();
+    #[cfg(target_os = "macos")]
+    let r = r
+        .route("/api/alerts", get(|| async { Json(ctx().alerts.list(ctx())) }))
+        .route("/api/alerts/{action}", post(|Path(a): Path<String>, b: Bytes| async move { ctx().alerts.action(ctx(), &a, &body(&b)).await.map(Json) }));
+    r
         .route("/", get(root))
         .route("/index.html", get(|| appearance_page("public/index.html")))
         .route("/history", get(|| appearance_page("views/history.html")))

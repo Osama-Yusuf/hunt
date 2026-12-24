@@ -13,7 +13,7 @@ type Swaps = &'static [(&'static str, &'static [(&'static str, &'static str)])];
 const DROP: Drops = &[
     ("public/index.html", &[
         r#"data-tab="sessions""#, r#"data-tab="containers""#, r#"data-tab="apps""#, r#"data-tab="coding""#, r#"data-tab="machines""#, r#"data-tab="storage""#, r#"data-tab="jobs""#,
-        r#"<button data-pane="disk">"#, r#"<button data-pane="editor">"#, r#"<button data-pane="agents">"#,
+        r#"<button data-pane="disk">"#, r#"<button data-pane="alerts">"#, r#"src="/js/alerts.js""#, r#"<button data-pane="editor">"#, r#"<button data-pane="agents">"#,
         "document.documentElement.classList.add('app')", // room for the Mac's window buttons
         "0.05% CPU", // measured on a Mac
         "Ask Hunt about this Mac", "Turn a discovered pattern", "Kubernetes: ", "Ask an agent about the selection", "Click a <b>session</b>",

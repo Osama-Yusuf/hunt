@@ -3,7 +3,7 @@ use crate::usage::{self, Usage};
 
 pub(super) fn paired(list: &[Value]) -> Arc<[Value]> {
     list.iter().filter(|m| has(m, "agentFp") && m["confirmed"] != false)
-        .map(|m| json!({"id":m["id"],"host":m["host"],"port":m["port"],"agentFp":m["agentFp"],"portPins":m["portPins"]})).collect()
+        .map(|m| json!({"id":m["id"],"name":m["name"],"host":m["host"],"port":m["port"],"agentFp":m["agentFp"],"portPins":m["portPins"]})).collect()
 }
 
 fn still_paired(list: &[Value], machine: &Value) -> bool {
@@ -48,8 +48,40 @@ fn minute(s: &Value, prev: i64, at: i64) -> Option<Value> {
 
 fn stale(at: Option<i64>, now: i64) -> bool { at.is_none_or(|at| now - at > 60_000) }
 
-async fn fallback(at: Option<i64>, now: i64, on: bool, clients: usize, fetch: impl std::future::Future<Output = Option<Value>>) -> Option<Value> {
+async fn fallback<T>(at: Option<i64>, now: i64, on: bool, clients: usize, fetch: impl std::future::Future<Output = Option<T>>) -> Option<T> {
     if on && clients == 0 && stale(at, now) { fetch.await } else { None }
+}
+
+pub(crate) enum Answer { Online, Offline, KeyChanged }
+
+/// What alerts need to know of a machine, once a minute
+pub(crate) struct Reading {
+    pub at: i64,
+    pub answer: Answer,
+    /// what the Machines tab would show for it
+    pub items: Vec<Value>,
+    /// "3000/tcp" for each open port; None when it doesn't share them or couldn't read them all
+    pub ports: Option<HashSet<String>>,
+}
+
+/// `got` is this minute's own request; None means a page already read the machine a moment ago
+fn reading(m: &Value, st: &mut Live, got: Option<&Result<Value, String>>, now: i64) -> Reading {
+    let changed = |e: &str| e.to_lowercase().contains("key changed");
+    let none = |answer| Reading { at: now, answer, items: vec![], ports: None };
+    match got {
+        Some(Err(e)) => { st.client = None; return none(if changed(e) { Answer::KeyChanged } else { Answer::Offline }); }
+        None if st.error.as_deref().is_some_and(changed) => return none(Answer::KeyChanged),
+        _ => {}
+    }
+    // the rules read st.snap, which stays the page's: when it was last there decides what it shows
+    let page = got.and_then(|g| g.as_ref().ok()).map(|s| st.snap.replace(s.clone()));
+    let items = attention(m, st, "online", now);
+    let list = |k: &str| st.snap.as_ref().and_then(|s| s[k].as_array()).cloned().unwrap_or_default();
+    let (open, shared) = (list("ports"), st.snap.as_ref().is_some_and(|s| s["scope"]["ports"] == true));
+    let unread = open.len() >= 256 || open.is_empty() && !list("errors").is_empty();
+    let ports = (shared && !unread).then(|| open.iter().map(|p| format!("{}/{}", p["port"], p.str_of("proto"))).collect());
+    if let Some(page) = page { st.snap = page; }
+    Reading { at: now, answer: Answer::Online, items, ports }
 }
 
 // Release the snapshot lock before the file work.
@@ -88,20 +120,22 @@ impl Machines {
         };
         let st = c.settings.get();
         let on = st["usageHistory"] != false;
+        let watch = c.alerts.watches_machines(c);
         let days = st["usageDays"].as_u64().unwrap_or(1).clamp(1, 7);
         let now = now_ms();
         futures_util::future::join_all(machines.iter().map(|m| async move {
             let id = m.str_of("id");
             let at = self.live.lock().unwrap().get(id).and_then(|s| s.at);
-            let fetched = fallback(at, now, on, c.hub.clients(), async {
+            let fetched = fallback(at, now, on || watch, if watch { 0 } else { c.hub.clients() }, async {
                 let master = self.master(c).await.ok()?;
                 let client = {
                     let paired = self.paired.lock().unwrap();
                     if !still_paired(paired.as_deref()?, m) { return None; }
                     self.client(&master, m).ok()?
                 };
-                Self::snapshot(&client, m).await.ok()
+                Some(Self::snapshot(&client, m).await)
             }).await;
+            let read = fetched.is_some() || !stale(at, now);
             let machine = m.clone();
             let id = id.to_owned();
             let result = tokio::task::spawn_blocking(move || -> std::io::Result<()> {
@@ -113,12 +147,23 @@ impl Machines {
                 let path = file(&c.data, &id);
                 let mut live = self.live.lock().unwrap();
                 let st = live.entry(id).or_default();
-                let sample = entry(st, fetched.as_ref(), now, days, on);
+                let sample = entry(st, fetched.as_ref().and_then(|f| f.as_ref().ok()), now, days, on);
+                st.reading = (watch && read).then(|| reading(&machine, st, fetched.as_ref(), now));
                 drop(live);
                 store(&path, sample, now, days)
             }).await;
             if let Ok(Err(e)) = result { eprintln!("machine usage: {e}"); }
         })).await;
+    }
+
+    /// Every paired machine with what this minute found, for alerts
+    pub(crate) fn readings(&self, now: i64) -> Vec<(Value, Option<Reading>)> {
+        let paired = self.paired.lock().unwrap().clone();
+        let mut live = self.live.lock().unwrap();
+        paired.iter().flat_map(|p| p.iter()).map(|m| {
+            let r = live.get_mut(m.str_of("id")).and_then(|s| s.reading.take()).filter(|r| now - r.at < 60_000);
+            (m.clone(), r)
+        }).collect()
     }
 
     pub(super) async fn usage(&self, c: &Ctx, p: &Value) -> ApiResult<Value> {
@@ -209,6 +254,38 @@ mod tests {
         }
         entry(&mut st, None, 240_000, 1, true);
         assert_eq!(st.hist.len(), 3, "nothing answered");
+    }
+
+    #[test]
+    fn a_reading_for_alerts_leaves_the_page_its_own() {
+        let m = json!({"id":"aabbccddeeff"});
+        let snap = |disk: u64| json!({"scope":{"ports":true},"ports":[{"port":5432,"proto":"tcp"}],"disks":[{"mount":"/","total":100,"used":disk}]});
+        let mut st = Live { snap: Some(snap(10)), at: Some(1), ..Default::default() };
+        let r = reading(&m, &mut st, Some(&Ok(snap(97))), 90_000);
+        assert!(matches!(r.answer, Answer::Online) && r.ports.unwrap().contains("5432/tcp"));
+        assert_eq!(r.items[0]["id"], "aabbccddeeff:disk:/");
+        assert_eq!((st.at, st.snap.as_ref().unwrap()["disks"][0]["used"].as_i64()), (Some(1), Some(10)), "the page still says when it last looked");
+        assert!(matches!(reading(&m, &mut st, Some(&Err("No answer".into())), 0).answer, Answer::Offline));
+        assert!(matches!(reading(&m, &mut st, Some(&Err(pin::KEY_CHANGED.into())), 0).answer, Answer::KeyChanged));
+        let hidden = json!({"scope":{"ports":true},"errors":["ports: denied"]});
+        assert!(reading(&m, &mut st, Some(&Ok(hidden)), 0).ports.is_none(), "couldn't be read isn't closed");
+    }
+
+    #[tokio::test]
+    async fn alerts_have_every_machine_asked_once_a_minute() {
+        let dir = tempfile::tempdir().unwrap();
+        let c: &'static Ctx = Box::leak(Box::new(crate::state::test_ctx(dir.path())));
+        std::fs::write(dir.path().join("machines.json"), json!([{"id":"aabbccddeeff","name":"nas","host":"127.0.0.1","port":1,"agentFp":"00"}]).to_string()).unwrap();
+        c.settings.patch(&json!({"usageHistory":false}));
+        c.hub.connect(); // a page is open, and the Machines tab may be turned off
+        c.sources.machines.record_minutes(c).await;
+        assert!(c.sources.machines.readings(now_ms())[0].1.is_none(), "alerts are off: it isn't asked");
+        c.alerts.action(c, "set", &json!({"id":"mac","events":["offline"]})).await.unwrap();
+        c.sources.machines.record_minutes(c).await;
+        let r = c.sources.machines.readings(now_ms());
+        assert_eq!(r[0].0["name"], "nas");
+        assert!(matches!(r[0].1.as_ref().unwrap().answer, Answer::Offline));
+        assert!(c.sources.machines.live.lock().unwrap()["aabbccddeeff"].at.is_none());
     }
 
     #[tokio::test]

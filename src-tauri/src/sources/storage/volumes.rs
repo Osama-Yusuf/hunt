@@ -182,7 +182,7 @@ pub fn full_disk_access() -> bool {
         .iter().any(|p| std::fs::File::open(p).is_ok())
 }
 
-pub(super) fn free_bytes() -> Option<u64> {
+pub(crate) fn free_bytes() -> Option<u64> {
     let c = std::ffi::CString::new("/").unwrap();
     let mut s: libc::statfs = unsafe { std::mem::zeroed() };
     if unsafe { libc::statfs(c.as_ptr(), &mut s) } != 0 { return None; }

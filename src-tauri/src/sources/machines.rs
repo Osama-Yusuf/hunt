@@ -24,6 +24,7 @@ use tauri::webview::cookie::time::{format_description::well_known::Rfc3339, Offs
 
 pub mod pin;
 mod history;
+pub(crate) use history::{Answer, Reading};
 
 // call doubles this to 300 s, beyond the agent’s 240 s prune plus 10 s to write the reply.
 const PRUNE_REQUEST_TIMEOUT: Duration = Duration::from_secs(150);
@@ -76,7 +77,7 @@ fn hex_decode(s: &str) -> Option<Vec<u8>> {
     if s.len() % 2 != 0 { return None; }
     (0..s.len()).step_by(2).map(|i| u8::from_str_radix(s.get(i..i + 2)?, 16).ok()).collect()
 }
-fn random_hex(n: usize) -> String {
+pub(crate) fn random_hex(n: usize) -> String {
     let mut b = vec![0u8; n];
     unsafe { libc::arc4random_buf(b.as_mut_ptr() as *mut _, n) };
     b.iter().map(|x| format!("{x:02x}")).collect()
@@ -250,6 +251,8 @@ struct Live {
     procs: HashMap<String, Vec<Sample>>,
     agents: HashMap<i64, AgentSt>,
     client: Option<reqwest::Client>,
+    /// the last minute's answer, kept only while alerts want it
+    reading: Option<Reading>,
 }
 
 impl Live {
@@ -377,11 +380,11 @@ fn paths(data: &Path) -> Paths {
         pics: data.join("pictures"), action_key: data.join("action-key.blob") }
 }
 
-fn mkdir(d: &Path) -> std::io::Result<()> {
+pub(crate) fn mkdir(d: &Path) -> std::io::Result<()> {
     use std::os::unix::fs::DirBuilderExt;
     std::fs::DirBuilder::new().recursive(true).mode(0o700).create(d)
 }
-fn write_private(f: &Path, bytes: &[u8]) -> std::io::Result<()> {
+pub(crate) fn write_private(f: &Path, bytes: &[u8]) -> std::io::Result<()> {
     use std::io::Write;
     use std::os::unix::fs::OpenOptionsExt;
     let mut h = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(f)?;

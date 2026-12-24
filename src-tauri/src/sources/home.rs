@@ -25,7 +25,7 @@ const FORGOTTEN_AFTER: i64 = 6 * 60 * MIN;
 const CRASH_RESTARTS: i64 = 3;
 const GAP: i64 = 15_000; // a reading older than this is from before the window closed or the Mac slept: a rate since then isn't now's
 const SLIVER: i64 = 900; // a rescan this soon after the last one keeps its rate, as the process table does
-const LIMIT_AT: f64 = 80.0; // % of a plan window used before Home warns (20% left)
+pub(crate) const LIMIT_AT: f64 = 80.0; // % of a plan window used before Home warns (20% left)
 
 /// One reading of a process: when, CPU (% of a core), memory (MB)
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -380,6 +380,14 @@ impl Home {
                 "net": net,
             },
         }))
+    }
+
+    /// One more reading of your servers and agents, and what the rules say about them: runaway CPU
+    /// and leaks for alerts, with or without a page open
+    #[cfg(target_os = "macos")]
+    pub(crate) fn watch(&self, c: &Ctx) -> Vec<Value> {
+        let items = self.st.lock().unwrap().rules(now_ms(), &c.table(), &c.ports(), &c.sources.coding.last(), None, None).items;
+        items.into_iter().filter(|i| matches!(i.str_of("type"), "cpu" | "mem")).collect()
     }
 
     /// One reading and no rate yet: the window just opened, or the Mac just woke

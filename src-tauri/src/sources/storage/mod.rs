@@ -21,6 +21,8 @@ pub use remove::safe;
 use serde_json::{Value, json};
 pub use state::Storage;
 use std::time::Duration;
+pub(crate) use scan::low_now;
+pub(crate) use volumes::free_bytes;
 pub use volumes::{Device, Mount, browsable, full_disk_access, listed};
 use volumes::vol_of;
 
