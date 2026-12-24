@@ -12,14 +12,15 @@ use std::sync::OnceLock;
 pub use crate::other::identity::{ps, signal_selected, Proc};
 
 /// The parts of /proc/<pid>/stat Hunt reads
-struct Stat { name: String, ppid: i32, ticks: u64, start: u64 }
+/// `reaped`: page faults of the finished children it waited for. Every process has some, so it moves with each child.
+struct Stat { name: String, ppid: i32, ticks: u64, start: u64, reaped: u64 }
 
 /// "<pid> (<name>) <state> <ppid> ..." The name may hold spaces and brackets, so fields count from its last one.
 fn parse_stat(line: &str) -> Option<Stat> {
     let (open, close) = (line.find('(')?, line.rfind(')')?);
     let f: Vec<&str> = line.get(close + 1..)?.split_whitespace().collect();
     let n = |i: usize| f.get(i)?.parse::<u64>().ok();
-    Some(Stat { name: line.get(open + 1..close)?.into(), ppid: f.get(1)?.parse().ok()?, ticks: n(11)? + n(12)?, start: n(19)? })
+    Some(Stat { name: line.get(open + 1..close)?.into(), ppid: f.get(1)?.parse().ok()?, ticks: n(11)? + n(12)?, start: n(19)?, reaped: n(8)? })
 }
 
 fn text(path: String) -> Option<String> { std::fs::read(path).ok().map(|b| String::from_utf8_lossy(&b).into_owned()) }
@@ -74,7 +75,7 @@ struct Fixed { start: u64, stat: String, uid: u32, comm: String, name: String }
 /// Reads the table, remembering each process's fixed parts between reads. A process younger than a
 /// minute is always read fresh: Node servers retitle themselves just after starting.
 #[derive(Default)]
-pub struct Reader { fixed: HashMap<i32, Fixed>, boot: Option<u64> }
+pub struct Reader { fixed: HashMap<i32, Fixed>, disk: HashMap<i32, Disk>, boot: Option<u64> }
 
 const SETTLED: u64 = 60;
 
@@ -105,7 +106,7 @@ impl Reader {
             pid, ppid: s.ppid, uid: f.uid, comm: f.comm.clone(), name: f.name.clone(), nfiles: mine as u32, started,
             cpu_ns: Some(s.ticks * (1_000_000_000 / hz())),
             footprint: Some(rss.saturating_sub(shared) * page()), rss: Some(rss * page()),
-            disk: if mine { disk(pid) } else { None },
+            disk: if mine { self.disk(pid, s.start, s.reaped) } else { None },
         })
     }
 
@@ -114,13 +115,47 @@ impl Reader {
         self.boot = boot();
         let out: HashMap<i32, Proc> = all_pids().into_iter().filter_map(|p| self.read(p)).map(|p| (p.pid, p)).collect();
         self.fixed.retain(|pid, _| out.contains_key(pid));
+        self.disk.retain(|pid, _| out.contains_key(pid));
         out
+    }
+
+    /// What this process itself read and wrote; never falls while it lives. The kernel's total also takes
+    /// in every finished child the process waited for, whose bytes Hunt already counted at the child.
+    /// Its threads' own totals don't, but they go when a thread ends. So the total's growth counts,
+    /// except when a child was waited for since the last reading: then the threads' growth does.
+    /// ponytail: that one reading misses what a thread wrote if it also ended since the last.
+    /// The threads are read only when the total moved, so an idle process costs one file as before.
+    fn disk(&mut self, pid: i32, start: u64, reaped: u64) -> Option<(u64, u64)> {
+        let total = io(&format!("/proc/{pid}/io"))?;
+        let last = self.disk.get(&pid).filter(|d| d.start == start);
+        if let Some(d) = last.filter(|d| d.total == total) {
+            let own = d.own;
+            self.disk.get_mut(&pid)?.reaped = reaped; // a child that used no disk
+            return Some(own);
+        }
+        let threads: HashMap<i32, (u64, u64)> = std::fs::read_dir(format!("/proc/{pid}/task")).ok()?.flatten()
+            .filter_map(|e| { let tid = e.file_name().to_str()?.parse().ok()?; Some((tid, io(&format!("/proc/{pid}/task/{tid}/io"))?)) }).collect();
+        // `reaped` was read before the total and is read again after it, so no child slips in between
+        let alone = stat(pid)?.reaped == reaped && last.map_or(0, |d| d.reaped) == reaped;
+        let (own, before) = last.map_or(((0, 0), (0, 0)), |d| (d.own, d.total));
+        let grown = if alone { (total.0.saturating_sub(before.0), total.1.saturating_sub(before.1)) } else {
+            threads.iter().map(|(tid, t)| {
+                let b = last.and_then(|d| d.threads.get(tid)).copied().unwrap_or_default();
+                (t.0.saturating_sub(b.0), t.1.saturating_sub(b.1))
+            }).fold((0, 0), |a, t| (a.0 + t.0, a.1 + t.1))
+        };
+        let own = (own.0 + grown.0, own.1 + grown.1);
+        self.disk.insert(pid, Disk { start, reaped, total, own, threads });
+        Some(own)
     }
 }
 
+/// The last reading of a process's disk use: the kernel's total, and what was its own
+struct Disk { start: u64, reaped: u64, total: (u64, u64), own: (u64, u64), threads: HashMap<i32, (u64, u64)> }
+
 /// Bytes that reached a disk, not the page cache. The kernel shows it for our own processes only.
-fn disk(pid: i32) -> Option<(u64, u64)> {
-    let t = text(format!("/proc/{pid}/io"))?;
+fn io(path: &str) -> Option<(u64, u64)> {
+    let t = text(path.into())?;
     let n = |k: &str| t.lines().find_map(|l| l.strip_prefix(k)?.trim().parse().ok());
     Some((n("read_bytes:")?, n("write_bytes:")?))
 }
