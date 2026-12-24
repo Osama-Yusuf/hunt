@@ -43,7 +43,8 @@ impl Top {
             let (now, t1) = (read().await, sys::cpu_ticks());
             let rates = cpu_rates(&before, &now, at.elapsed().as_secs_f64());
             rows = mine(&c.table(), me, &rates);
-            rows.extend(others(&now, &rates, me));
+            let theirs = others(&now, &rates, me, &rows);
+            rows.extend(theirs);
             let total = t0.zip(t1).and_then(|(a, b)| sys::cpu_percent(a, b)).map(|p| p * sys::cores() as f64);
             rows.extend(total.and_then(|t| kernel(t, &rows)));
             { let mut last = self.last.lock().unwrap(); last.push((Instant::now(), now, t1)); let n = last.len(); last.drain(..n.saturating_sub(3)); }
@@ -87,9 +88,11 @@ pub fn cpu_rates(prev: &Ps, cur: &Ps, secs: f64) -> HashMap<i32, f64> {
     cur.iter().filter_map(|(pid, c)| prev.get(pid).filter(|p| c.1 >= p.1 && secs > 0.0).map(|p| (*pid, round1((c.1 - p.1) / secs * 100.0)))).collect()
 }
 
-/// Other users' processes: resident memory only, the kernel doesn't tell us their footprint
-pub fn others(cur: &Ps, rates: &HashMap<i32, f64>, me: u32) -> Vec<Row> {
-    cur.iter().filter(|(_, c)| c.0 != me).map(|(&pid, c)| Row {
+/// Other users' processes: resident memory only, the kernel doesn't tell us their footprint.
+/// One of `mine` that ran a setuid program (top, sudo) since the table was read is counted already
+pub fn others(cur: &Ps, rates: &HashMap<i32, f64>, me: u32, mine: &[Row]) -> Vec<Row> {
+    let mine: HashSet<i32> = mine.iter().map(|r| r.pid).collect();
+    cur.iter().filter(|(pid, c)| c.0 != me && !mine.contains(pid)).map(|(&pid, c)| Row {
         pid, mine: false, name: basename(&c.3).to_string(), path: c.3.clone(), mem: c.2, cpu: rates.get(&pid).copied().unwrap_or(0.0),
         ..Default::default()
     }).collect()
@@ -240,8 +243,8 @@ fn read(st: &Mutex<NetState>, always: &std::sync::atomic::AtomicBool, mut out: i
 fn pid(v: &Value) -> Option<i32> { v.as_str().and_then(|s| s.parse().ok()).or_else(|| v.as_i64().map(|n| n as i32)) }
 
 /// Groups, biggest first by `by` (cpu, mem or disk). Claimed in order: dev servers with what
-/// they started, coding agents with what they started, apps with their own processes; the rest
-/// by name, ours apart from macOS's.
+/// they started, coding agents with what they started, apps with their own processes and the
+/// macOS services that run for them (what the Apps tab counts); the rest by name, ours apart from macOS's.
 pub fn group(rows: &[Row], ports: &[Value], agents: &[Value], apps: &[Value], by: &str) -> Vec<Value> {
     let t: Table = rows.iter().map(|r| (r.pid, crate::table::Proc { pid: r.pid, ppid: r.ppid, ..Default::default() })).collect();
     let kids = children(&t);
@@ -274,10 +277,10 @@ pub fn group(rows: &[Row], ports: &[Value], agents: &[Value], apps: &[Value], by
         out.push((json!({ "key": format!("g:{pid}"), "kind": "agent", "pid": pid.to_string(), "startedAt": a["startedAt"], "name": a.str_of("name"), "agent": a["agent"], "cwd": a["cwd"] }), pids));
     }
     for a in apps {
-        let own: Vec<i32> = a["processes"].as_array().into_iter().flatten().filter(|p| p["own"] == json!(true)).filter_map(|p| pid(&p["pid"])).collect();
+        let own: Vec<i32> = a["processes"].as_array().into_iter().flatten().filter(|p| p["own"] == json!(true) || p["service"] == json!(true)).filter_map(|p| pid(&p["pid"])).collect();
         let pids = claim(own, &mut taken);
         if pids.is_empty() { continue; }
-        out.push((json!({ "key": format!("a:{}", a.str_of("bundleId").to_string() + a.str_of("path")), "kind": "app", "pid": a["pid"], "startedAt": a["startedAt"], "name": a["name"],
+        out.push((json!({ "key": format!("a:{}", a.str_of("pid")), "kind": "app", "pid": a["pid"], "startedAt": a["startedAt"], "name": a["name"],
             "bundleId": a["bundleId"], "path": a["path"], "hasIcon": a["hasIcon"] }), pids));
     }
     let mut rest: HashMap<(bool, String), Vec<i32>> = HashMap::new();
@@ -333,7 +336,7 @@ mod tests {
         let b = parse_ps("414 88 10:01.00 1024 /x/WindowServer\n1 0 1:00.00 2048 /sbin/launchd\n7 501 0:02.00 10 /bin/mine\n55 0 0:09.00 10 /usr/sbin/new\n");
         let rates = cpu_rates(&a, &b, 2.0);
         assert_eq!((rates[&414], rates[&7], rates.get(&55)), (50.0, 50.0, None), "a new one waits for a second reading");
-        let mut o = others(&b, &rates, 501);
+        let mut o = others(&b, &rates, 501, &[]);
         o.sort_by_key(|r| r.pid);
         assert_eq!(o.iter().map(|r| (r.pid, r.name.as_str(), r.cpu, r.mine)).collect::<Vec<_>>(),
             vec![(1, "launchd", 0.0, false), (55, "new", 0.0, false), (414, "WindowServer", 50.0, false)], "mine skipped");
@@ -343,6 +346,7 @@ mod tests {
         let m = mine(&t, 501, &rates);
         assert_eq!(m.iter().find(|r| r.pid == 7).unwrap().cpu, 50.0, "the ps window, like everyone else");
         assert_eq!(m.iter().find(|r| r.pid == 8).unwrap().cpu, 4.0, "the table's when ps hasn't seen it twice");
+        assert_eq!(others(&b, &rates, 501, &[row(414, 1, "sudo", 0.0, 0.0)]).iter().filter(|r| r.pid == 414).count(), 0, "mine when the table was read: counted once");
         let rows = [o, m].concat();
         assert_eq!(kernel(120.0, &rows).map(|k| (k.pid, k.cpu)), Some((0, 16.0)));
         assert_eq!(kernel(104.5, &rows), None, "under one percent is noise");
@@ -394,5 +398,16 @@ mod tests {
         assert_eq!(g[2]["procs"][0]["pid"], "301", "processes ranked too");
         assert_eq!(g[3]["name"], "rustc");
         assert_eq!(group(&rows, &ports, &agents, &apps, "mem")[0]["kind"], "app");
+    }
+
+    #[test]
+    fn an_app_holds_its_services_and_two_copies_of_it_are_two_groups() {
+        let rows = [row(300, 1, "Safari", 1.0, 100.0), row(301, 1, "com.apple.WebKit.WebContent", 9.0, 900.0), row(310, 1, "Safari", 1.0, 50.0), row(302, 300, "zsh", 0.0, 5.0)];
+        let app = |pid: &str, procs: Value| json!({ "pid": pid, "name": "Safari", "bundleId": "com.apple.Safari", "path": "/Applications/Safari.app", "processes": procs });
+        let apps = [app("300", json!([{ "pid": "300", "own": true }, { "pid": "301", "own": false, "service": true }, { "pid": "302", "own": false, "service": false }])),
+            app("310", json!([{ "pid": "310", "own": true }]))];
+        let g = group(&rows, &[], &[], &apps, "mem");
+        assert_eq!(g.iter().map(|x| (x["name"].as_str().unwrap(), x["mem"].as_f64().unwrap())).collect::<Vec<_>>(), [("Safari", 1000.0), ("Safari", 50.0), ("zsh", 5.0)]);
+        assert_ne!(g[0]["key"], g[1]["key"], "the page keeps a row per key");
     }
 }
