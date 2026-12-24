@@ -52,6 +52,41 @@ pub(super) struct TrashSelection {
     pub volume: String,
 }
 
+/// A few seconds of a file compressed, for the open sheet `sheet`
+#[derive(Deserialize, Default)]
+#[serde(default)]
+pub(super) struct CompressTry {
+    #[serde(deserialize_with = "default_on_null")]
+    pub path: String,
+    #[serde(deserialize_with = "default_on_null")]
+    pub preset: String,
+    #[serde(deserialize_with = "default_on_null")]
+    pub sheet: String,
+}
+
+#[derive(Deserialize)]
+pub(super) struct CompressRequest {
+    pub items: Vec<CompressItem>,
+}
+
+/// `estimate` is the size a sample gave, 0 when none was made
+#[derive(Deserialize)]
+pub(super) struct CompressItem {
+    pub path: String,
+    pub preset: String,
+    #[serde(default, deserialize_with = "default_on_null")]
+    pub estimate: u64,
+}
+
+/// What to do with a job: cancel, keep, replace, discard, or clear it off the list (0: every finished one)
+#[derive(Deserialize)]
+pub(super) struct CompressChoice {
+    #[serde(default)]
+    pub id: u64,
+    #[serde(default)]
+    pub choice: String,
+}
+
 /// Storage's largest files: every filter is optional. `age` is days since last changed, `min` bytes
 #[derive(Deserialize, Default)]
 #[serde(default)]

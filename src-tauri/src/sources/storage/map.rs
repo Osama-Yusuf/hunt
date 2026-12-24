@@ -56,6 +56,7 @@ impl Storage {
     pub(super) fn restore(&self) {
         let c = crate::state::ctx();
         if c.demo || std::mem::replace(&mut self.st.lock().unwrap().restored, true) { return; }
+        super::compress::reclaim(&c.data);
         tokio::spawn(async move {
             let me = &c.sources.storage;
             let f = c.data.join(MAP);
@@ -110,6 +111,27 @@ impl Storage {
         // saved a moment later, once for a whole run of cleans
         if !self.dirty.swap(true, Ordering::Relaxed) {
             tokio::spawn(async { tokio::time::sleep(Duration::from_secs(3)).await; let c = crate::state::ctx(); c.sources.storage.save(c).await; });
+        }
+    }
+
+    /// A file Hunt just made, in the map before the next scan
+    pub(super) fn remember(&self, path: &str, size: u64, mtime: i64) {
+        self.map_changed();
+        let mut st = self.st.lock().unwrap();
+        let Some(t) = st.tree.as_mut().map(Arc::make_mut) else { return };
+        let Some((dir, name)) = path.rsplit_once('/') else { return };
+        let Some(folder) = t.find(dir) else { return };
+        t.nodes[folder as usize].big.push((name.into(), size));
+        if let Some(files) = t.files.as_mut() {
+            let at = files.partition_point(|b| b.size >= size);
+            files.insert(at, crate::walk::Big { folder, name: name.into(), size, mtime, shared: false });
+        }
+        let mut up = folder;
+        loop {
+            let n = &mut t.nodes[up as usize];
+            n.size += size;
+            if up == 0 { break; }
+            up = n.parent;
         }
     }
 

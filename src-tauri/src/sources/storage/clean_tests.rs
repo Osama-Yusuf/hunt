@@ -1070,3 +1070,177 @@ fn clean_item_json_retains_command_and_blocked_reason_after_invalidation() {
         "age":123, "blocked":"Scan again to measure what remains"
     }));
 }
+
+/// 20 seconds of stereo sound as a WAV, and a map that lists it
+fn wav(name: &str) -> PathBuf {
+    let (rate, secs) = (44_100u32, 20u32);
+    let data: Vec<u8> = (0..rate * secs).flat_map(|i| {
+        let v = ((i as f32 * 0.0313).sin() * 9000.0 + (i as f32 * 0.171).sin() * 3000.0) as i16;
+        [v.to_le_bytes(), (v / 2).to_le_bytes()].concat()
+    }).collect();
+    let mut f = Vec::with_capacity(data.len() + 44);
+    f.extend(b"RIFF"); f.extend((36 + data.len() as u32).to_le_bytes()); f.extend(b"WAVEfmt ");
+    f.extend(16u32.to_le_bytes()); f.extend(1u16.to_le_bytes()); f.extend(2u16.to_le_bytes());
+    f.extend(rate.to_le_bytes()); f.extend((rate * 4).to_le_bytes()); f.extend(4u16.to_le_bytes()); f.extend(16u16.to_le_bytes());
+    f.extend(b"data"); f.extend((data.len() as u32).to_le_bytes()); f.extend(data);
+    let p = home().join("Movies").join(name);
+    fs::create_dir_all(p.parent().unwrap()).unwrap();
+    fs::write(&p, f).unwrap();
+    p
+}
+
+fn map_now(c: &'static Ctx) {
+    let mut st = c.sources.storage.st.lock().unwrap();
+    st.restored = true;
+    st.at = 1;
+    st.tree = Some(Arc::new(walk::walk(home().to_str().unwrap(), &[], &Progress::default())));
+}
+
+/// The one job on `name`, once its state is `state`
+async fn job(c: &'static Ctx, name: &str, state: &str) -> Value {
+    timeout(Duration::from_secs(90), async {
+        loop {
+            let all = c.sources.storage.compressing();
+            let j = all.as_array().unwrap().iter().rfind(|j| j["name"] == name).cloned().unwrap_or_default();
+            if j["state"] == state { return j; }
+            assert!(!matches!(j["state"].as_str(), Some("failed" | "skipped" | "cancelled" | "done")), "wanted {state}: {j}");
+            sleep(Duration::from_millis(20)).await;
+        }
+    }).await.unwrap()
+}
+
+fn names(dir: &str) -> Vec<String> {
+    let mut v: Vec<_> = fs::read_dir(home().join(dir)).into_iter().flatten().flatten().map(|e| e.file_name().into_string().unwrap()).collect();
+    v.sort();
+    v
+}
+
+async fn ask(c: &'static Ctx, action: &str, body: Value) -> crate::util::ApiResult<Value> { c.sources.storage.action(c, action, &body).await }
+
+#[tokio::test]
+async fn compress_keeps_the_original_until_replace_moves_it_to_the_trash() {
+    let Some(c) = in_fixture("compress_keeps_the_original_until_replace_moves_it_to_the_trash") else { return };
+    std::os::unix::fs::symlink(Path::new(env!("CARGO_MANIFEST_DIR")).join("../native"), c.res.join("native")).unwrap();
+    let p = wav("talk.wav");
+    let was = fs::read(&p).unwrap();
+    map_now(c);
+    let try_it = ask(c, "mediaTry", json!({ "path": p, "preset": "smaller", "sheet": "s1" })).await.unwrap();
+    assert_eq!(try_it["worth"], true);
+    ask(c, "mediaDone", json!({ "sheet": "s1" })).await.unwrap();
+    assert!(fs::read_dir(c.data.join("compress")).unwrap().next().is_none(), "a closed sheet leaves nothing");
+
+    let r = ask(c, "compress", json!({ "items": [{ "path": p, "preset": "smaller" }] })).await.unwrap();
+    assert_eq!(r["refused"], json!([]));
+    let again = ask(c, "compress", json!({ "items": [{ "path": p, "preset": "same" }] })).await.unwrap();
+    assert_eq!(again["added"], json!([]), "one job a file at a time");
+    let j = job(c, "talk.wav", "done").await;
+    assert!(j["made"].as_u64().unwrap() < was.len() as u64 / 2, "{j}");
+    assert_eq!(fs::read(&p).unwrap(), was);
+    assert_eq!(names("Movies"), ["talk (compressed).m4a", "talk.wav"]);
+    assert!(fs::read_dir(c.data.join("compress")).unwrap().next().is_none());
+
+    // the original changed since: both files stay
+    let id = &j["id"];
+    fs::write(&p, "a newer take").unwrap();
+    assert!(ask(c, "compressChoose", json!({ "id": id, "choice": "replace" })).await.is_err());
+    assert_eq!(names("Movies"), ["talk (compressed).m4a", "talk.wav"]);
+
+    let q = wav("song.wav");
+    map_now(c);
+    ask(c, "compress", json!({ "items": [{ "path": q, "preset": "smallest" }] })).await.unwrap();
+    let j = job(c, "song.wav", "done").await;
+    let twice = json!({ "id": j["id"], "choice": "replace" });
+    let (a, b) = tokio::join!(ask(c, "compressChoose", twice.clone()), ask(c, "compressChoose", twice));
+    assert!(a.is_ok() && b.is_err(), "a second click does nothing");
+    assert_eq!(names("Movies"), ["song.m4a", "talk (compressed).m4a", "talk.wav"]);
+    assert_eq!(fs::read(home().join(".Trash/song.wav")).unwrap(), was, "the original is in the Trash, whole");
+    let t = c.sources.storage.tree(c).await.unwrap();
+    let new = home().join("Movies/song.m4a").to_string_lossy().into_owned();
+    use std::os::unix::fs::MetadataExt;
+    assert_eq!(t.big_file(&new).map(|b| b.size), Some(fs::metadata(&new).unwrap().blocks() * 512), "the new file is on the map");
+    assert!(t.big_file(q.to_str().unwrap()).is_none());
+    assert!(c.sources.storage.listed_file(c, &new).await.is_some());
+    // the folder swapped for a link: what it leads to was never scanned
+    fs::rename(home().join("Movies"), home().join("Elsewhere")).unwrap();
+    std::os::unix::fs::symlink(home().join("Elsewhere"), home().join("Movies")).unwrap();
+    assert!(c.sources.storage.listed_file(c, &new).await.is_none());
+}
+
+#[tokio::test]
+async fn compress_skips_what_it_should_and_a_cancel_leaves_nothing() {
+    let Some(c) = in_fixture("compress_skips_what_it_should_and_a_cancel_leaves_nothing") else { return };
+    // a stand-in for the encoder: half a file, then it hangs, or it makes one no smaller
+    fs::create_dir(c.res.join("native")).unwrap();
+    let bin = c.res.join("native/hunt-media");
+    fs::write(&bin, r#"#!/bin/sh
+case "$1" in
+probe) echo '{"presets":{"same":{"ext":"m4a"},"smaller":{"ext":"m4a"},"smallest":{"refuse":"No such thing"}}}';;
+finish) echo "a newer take" >> "$2"; echo '{"done":true}';;
+compress) case "$2$4" in
+  *race.wavsame) /usr/bin/head -c 2000000 "$2" > "$3"; echo '{"done":true,"lost":[]}';;
+  *holes.wavsame) /usr/bin/head -c 1500000 "$2" > "$3"; echo '{"done":true,"lost":[]}';;
+  *same) /bin/cp "$2" "$3"; echo '{"done":true,"lost":[]}';;
+  *) echo half > "$3"; echo '{"progress":0.4}'; /bin/sleep 600;; esac;;
+esac
+"#).unwrap();
+    fs::set_permissions(&bin, fs::Permissions::from_mode(0o700)).unwrap();
+    let (a, linked, open, inside) = (wav("a.wav"), wav("linked.wav"), wav("open.wav"), wav("Holiday.imovielibrary/clip.wav"));
+    fs::hard_link(&linked, home().join("Movies/other.wav")).unwrap();
+    let (race, holes) = (wav("race.wav"), home().join("Movies/holes.wav"));
+    fs::write(&holes, vec![7u8; 1_500_000]).unwrap();
+    fs::File::options().write(true).open(&holes).unwrap().set_len(20_000_000).unwrap();
+    map_now(c);
+    let check = |p: &Path| ask(c, "trashCheck", json!({ "path": p }));
+    assert!(check(&a).await.is_ok() && check(&inside).await.is_err(), "nothing leaves a library through the bin");
+
+    // Discard takes the copy off a map that has it; Replace backs off when an editor saves meanwhile
+    ask(c, "compress", json!({ "items": [{ "path": holes, "preset": "same" }, { "path": race, "preset": "same" }] })).await.unwrap();
+    assert!(job(c, "holes.wav", "skipped").await["note"].as_str().unwrap().contains("on disk"));
+    let (j, copy) = (job(c, "race.wav", "done").await, home().join("Movies/race (compressed).m4a"));
+    let (raced, saved) = (ask(c, "compressChoose", json!({ "id": j["id"], "choice": "replace" })).await, fs::read(&race).unwrap());
+    assert!(raced.is_err() && saved.ends_with(b"a newer take\n") && copy.exists(), "{raced:?}");
+    map_now(c);
+    assert!(c.sources.storage.size_of(copy.to_str().unwrap()) > 0);
+    ask(c, "compressChoose", json!({ "id": j["id"], "choice": "discard" })).await.unwrap();
+    assert_eq!((copy.exists(), c.sources.storage.size_of(copy.to_str().unwrap())), (false, 0));
+    let before = names("Movies");
+    let r = ask(c, "compress", json!({ "items": [{ "path": linked, "preset": "same" }, { "path": inside, "preset": "same" }, { "path": home().join("../outside"), "preset": "same" }, { "path": a, "preset": "x; rm" }] })).await.unwrap();
+    assert_eq!((r["added"].as_array().unwrap().len(), r["refused"].as_array().unwrap().len()), (0, 4), "{r}");
+
+    let mut holder = std::process::Command::new("/bin/sleep").arg("60").stdin(fs::File::open(&open).unwrap()).spawn().unwrap();
+    ask(c, "compress", json!({ "items": [{ "path": open, "preset": "same" }] })).await.unwrap();
+    let held = job(c, "open.wav", "skipped").await;
+    holder.kill().unwrap();
+    holder.wait().unwrap();
+    assert!(held["note"].as_str().unwrap().contains("open"), "{held}");
+
+    ask(c, "compress", json!({ "items": [{ "path": a, "preset": "same" }] })).await.unwrap();
+    assert!(job(c, "a.wav", "skipped").await["note"].as_str().unwrap().contains("smaller"));
+
+    ask(c, "compress", json!({ "items": [{ "path": a, "preset": "smaller" }, { "path": open, "preset": "smaller" }] })).await.unwrap();
+    let j = job(c, "a.wav", "working").await;
+    let waiting = job(c, "open.wav", "waiting").await;
+    ask(c, "compressChoose", json!({ "id": waiting["id"], "choice": "cancel" })).await.unwrap();
+    timeout(Duration::from_secs(20), async { while fs::read_dir(c.data.join("compress")).unwrap().next().is_none() { sleep(Duration::from_millis(10)).await; } }).await.unwrap();
+    ask(c, "compressChoose", json!({ "id": j["id"], "choice": "cancel" })).await.unwrap();
+    job(c, "a.wav", "cancelled").await;
+    assert!(fs::read_dir(c.data.join("compress")).unwrap().next().is_none(), "no half file");
+    assert_eq!(names("Movies"), before);
+    ask(c, "compressChoose", json!({ "choice": "clear" })).await.unwrap();
+    assert_eq!(c.sources.storage.compressing(), json!([]));
+}
+
+#[test]
+fn a_crash_leaves_no_half_files_and_a_live_hunt_keeps_its_own() {
+    let Some(c) = in_fixture("a_crash_leaves_no_half_files_and_a_live_hunt_keeps_its_own") else { return };
+    let (d, mine) = (c.data.join("compress"), format!("{}-job5", std::process::id()));
+    // a pid no process has: past macOS's highest
+    fs::create_dir_all(d.join("999999-job4")).unwrap();
+    fs::write(d.join("999999-job4/new.mov"), "half").unwrap();
+    fs::create_dir_all(d.join(&mine)).unwrap();
+    fs::write(d.join("notes.txt"), "not a job").unwrap();
+    super::compress::reclaim(&c.data);
+    let mut left: Vec<_> = fs::read_dir(&d).unwrap().flatten().map(|e| e.file_name().into_string().unwrap()).collect();
+    left.sort();
+    assert_eq!(left, [mine, "notes.txt".into()]);
+}

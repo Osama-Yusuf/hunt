@@ -115,7 +115,7 @@ pub(super) fn stage_delete_with(p: &Path, tag: impl Fn(&Path) -> std::io::Result
     }
 }
 
-fn rename_exclusive(from: &Path, to: &Path) -> std::io::Result<()> {
+pub(super) fn rename_exclusive(from: &Path, to: &Path) -> std::io::Result<()> {
     rename_exclusive_with(from, to, native_rename_exclusive)
 }
 
@@ -145,6 +145,12 @@ fn native_rename_exclusive(from: &Path, to: &Path) -> std::io::Result<()> {
 }
 
 pub(super) fn trash(p: &Path) -> Result<String, String> {
+    // a test's fixture has a Trash of its own: macOS would use the real one whatever HOME says
+    if crate::migration::var_os("HUNT_STORAGE_ROOT").is_some() {
+        let dir = home().join(".Trash");
+        let to = dir.join(p.file_name().unwrap_or_default());
+        return std::fs::create_dir_all(&dir).and_then(|()| rename_exclusive(p, &to)).map(|()| to.to_string_lossy().into_owned()).map_err(|e| format!("Couldn't move it to the Trash: {e}"));
+    }
     use objc2_foundation::{NSFileManager, NSString, NSURL};
     let url = NSURL::fileURLWithPath(&NSString::from_str(&p.to_string_lossy()));
     let mut out = None;

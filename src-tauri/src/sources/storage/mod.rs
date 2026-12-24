@@ -1,6 +1,7 @@
 //! Routes storage actions to scans, maps and cleanup operations.
 mod applications;
 mod cleanup;
+mod compress;
 mod findings;
 mod hidden;
 mod large;
@@ -25,7 +26,7 @@ use volumes::vol_of;
 
 impl Storage {
     pub(super) fn quiet(name: &str) -> bool {
-        matches!(name, "tree" | "large" | "clean" | "look" | "reveal" | "freed" | "volumes" | "chooseFolder"
+        matches!(name, "tree" | "large" | "clean" | "look" | "mediaInfo" | "mediaTry" | "mediaDone" | "compressLook" | "compressReveal" | "reveal" | "freed" | "volumes" | "chooseFolder"
             | "trashCheck" | "dupesLook" | "dupesReveal" | "fdaNow" | "appOpen" | "apps")
     }
 
@@ -48,6 +49,13 @@ impl Storage {
             "scan" => self.start(p["quick"] == true),
             "stop" => self.stop_scan(),
             "tree" => self.tree_view(c, p).await,
+            "mediaInfo" => self.media_info(c, p.str_of("path")).await,
+            "mediaTry" => self.media_try(c, decode(p)?).await,
+            "mediaDone" => self.media_done(c, p.str_of("sheet")),
+            "compress" => self.compress(c, decode(p)?).await,
+            "compressChoose" => self.compress_choose(c, decode(p)?).await,
+            "compressLook" => self.compress_look(decode::<crate::sources::action_body::CompressChoice>(p)?.id),
+            "compressReveal" => self.compress_reveal(decode::<crate::sources::action_body::CompressChoice>(p)?.id).await,
             "look" => self.look(c, decode(p)?).await,
             "large" => self.large(c, decode(p)?).await,
             "freed" => Ok(freed_log(c, *self.since.get_or_init(now_ms))),
@@ -75,7 +83,7 @@ impl Storage {
 
 /// What the demo never does: anything that touches a real path, app, setting or the cleaner
 fn demo_refuses(name: &str) -> bool {
-    matches!(name, "look" | "reveal" | "trash" | "trashCheck" | "run" | "stopClean" | "uninstall" | "appOpen" | "apps" | "fdaNow"
+    matches!(name, "mediaInfo" | "mediaTry" | "mediaDone" | "compress" | "compressChoose" | "compressLook" | "compressReveal" | "look" | "reveal" | "trash" | "trashCheck" | "run" | "stopClean" | "uninstall" | "appOpen" | "apps" | "fdaNow"
         | "dupes" | "dupesTrash" | "dupesReveal" | "dupesLook" | "fda" | "thinSnapshots")
 }
 

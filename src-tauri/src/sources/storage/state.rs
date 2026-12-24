@@ -50,6 +50,7 @@ pub struct Storage {
     )>,
     /// Duplicates: running, when the last search ended, what it found
     pub(super) dupes: Mutex<(bool, i64, Vec<dupes::Group>)>,
+    pub(super) compress: super::compress::Compress,
     pub(super) dprog: Arc<dupes::Prog>,
     /// the low-disk banner went out; quiet until there's room again
     pub(super) low: AtomicBool,
