@@ -13,9 +13,6 @@ use std::sync::atomic::{AtomicU64, Ordering};
 pub const MIN: u64 = 1 << 20;
 const HEAD: u64 = 64 << 10;
 const MAX_GROUPS: usize = 500;
-/// Folders macOS and apps treat as one document: a file inside one isn't yours to pull out
-const PACKAGES: [&str; 16] = [".app", ".photoslibrary", ".bundle", ".framework", ".plugin", ".kext", ".xcarchive", ".fcpbundle", ".logicx",
-    ".band", ".imovielibrary", ".tvlibrary", ".musiclibrary", ".photolibrary", ".pkg", ".lrlibrary"];
 
 #[derive(Debug, Clone)]
 /// size: each copy's length. files: path, modified, shared (a hard link or a clone whose blocks
@@ -45,7 +42,7 @@ pub fn candidates(t: &Tree, home: &str) -> Vec<(String, Option<bool>)> {
         under_home[i] = inside || p == home;
         let name = n.name.to_lowercase();
         ok[i] = (p == home || (inside && ok[parent]))
-            && !(i != 0 && (name.starts_with('.') || name.contains("cache") || PACKAGES.iter().any(|x| name.ends_with(x)))) && !project(t, i, home) && !n.folded
+            && !(i != 0 && (name.starts_with('.') || name.contains("cache") || super::storage::is_package(&name))) && !project(t, i, home) && !n.folded
             && !format!("{p}/").starts_with(&lib);
         if !ok[i] { continue; }
         // the scan keeps a folder's 24 biggest files: a full folder may have more worth a look
@@ -173,14 +170,14 @@ mod tests {
         let t = std::env::temp_dir().join(format!("hunt-dupes-{}", std::process::id()));
         let _ = fs::remove_dir_all(&t);
         let h = t.join("home");
-        for d in ["Downloads", "Movies/old", ".git", "myapp", "Library/Caches/x", ".hidden", "code/app", "Photos.photoslibrary"] { fs::create_dir_all(h.join(d)).unwrap(); }
+        for d in ["Downloads", "Movies/old", ".git", "myapp", "Library/Caches/x", ".hidden", "code/app", "Photos.photoslibrary", "Backup.sparsebundle/bands", "Trip.rtfd"] { fs::create_dir_all(h.join(d)).unwrap(); }
         let a = vec![7u8; 2 << 20];
         let mut b = a.clone(); *b.last_mut().unwrap() = 8; // same size and head, differs at the end
         fs::write(h.join("Downloads/a.mov"), &a).unwrap();
         fs::write(h.join("Movies/old/a copy.mov"), &a).unwrap();
         fs::write(h.join("Movies/b.mov"), &b).unwrap();
         fs::hard_link(h.join("Downloads/a.mov"), h.join("Movies/link.mov")).unwrap();
-        for d in ["Library/Caches/x", ".hidden", "code/app", "Photos.photoslibrary"] { fs::write(h.join(d).join("a.mov"), &a).unwrap(); }
+        for d in ["Library/Caches/x", ".hidden", "code/app", "Photos.photoslibrary", "Backup.sparsebundle/bands", "Trip.rtfd"] { fs::write(h.join(d).join("a.mov"), &a).unwrap(); }
         fs::write(h.join("code/app/package.json"), "{}").unwrap();
         fs::write(h.join("myapp/package.json"), "{}").unwrap();
         fs::write(h.join("myapp/a.mov"), &a).unwrap();
@@ -195,7 +192,7 @@ mod tests {
         let _ = std::process::Command::new("cp").arg("-c").arg(h.join("Movies/old/a copy.mov")).arg(h.join("Pictures/clone.mov")).status();
         let tree = crate::walk::walk(t.to_str().unwrap(), &[], &Default::default());
         let c = candidates(&tree, h.to_str().unwrap());
-        assert!(c.iter().map(|x| &x.0).all(|p| !p.contains("/Library/") && !p.contains("/.hidden/") && !p.contains("/code/") && !p.contains("/myapp/") && !p.contains("/caches/") && !p.contains("23c993") && !p.contains(".photoslibrary")), "{c:?}");
+        assert!(c.iter().map(|x| &x.0).all(|p| !p.contains("/Library/") && !p.contains("/.hidden/") && !p.contains("/code/") && !p.contains("/myapp/") && !p.contains("/caches/") && !p.contains("23c993") && ![".photoslibrary", ".sparsebundle", ".rtfd"].iter().any(|x| p.contains(x))), "{c:?}");
         let g = find(c, &Prog::default());
         // a.mov has another name, and the copy's clone shares its blocks: trashing any of those
         // frees nothing, so only plain copies are offered (the copy too where cp -c can't clone)

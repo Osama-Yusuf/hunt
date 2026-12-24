@@ -262,6 +262,17 @@ fn a_clean_moves_only_old_things_to_the_trash() {
     touch(&h.join("Downloads/mixed/new"));
     let mixed = b.dry.replace("-ctime +30", "-ctime -1");
     assert_eq!(go(&j, &mixed).stdout, "", "something inside is newer");
+    // a disk mounted in a folder, or a folder that is one: left where it is
+    touch(&h.join("Downloads/disk/deep/precious"));
+    let mounts = data.parent().unwrap().join("mount");
+    std::fs::write(&mounts, format!("#!/bin/sh\necho '/dev/disk9 on {}/Downloads/disk/deep (apfs, local)'\n", h.display())).unwrap();
+    std::fs::set_permissions(&mounts, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    let fake = age(&b.command).replace("/sbin/mount", &mounts.to_string_lossy());
+    assert!(fake.contains(&*mounts.to_string_lossy()), "the recipe looks at what is mounted");
+    assert_eq!(go(&j, &fake).code, 0);
+    assert!(h.join("Downloads/disk/deep/precious").exists());
+    assert_eq!(go(&j, &age(&b.command)).code, 0);
+    assert!(h.join(".Trash/disk/deep/precious").exists(), "it goes once the disk is out");
     // screenshots: files by name only
     for f in ["Screenshot 2026-01-01.png", "notes.png", "Screenshot folder/x", "Screenshot plan.pages"] { touch(&h.join("Desktop").join(f)); }
     let b = j.recipe("screenshots", &json!({ "dir": "~/Desktop", "days": 30 }), false).unwrap();

@@ -65,7 +65,7 @@
       canJump(a) && `<button onclick="HuntViews.coding.jump('${a.pid}')">${ICON.jump}Jump to it</button>`,
       canOpenHere(a) && `<button onclick="HuntViews.coding.openHere('${a.pid}')">${ICON.term}Open here</button>`,
       a.cwd && `<button onclick="openEditor(this.dataset.path)" data-path="${esc(a.cwd)}">${ICON.code}Open in ${esc(editorName())}</button>`,
-      a.sessionId && `<button onclick="copyText(this.dataset.v, 'Resume command')" data-v="${esc(`cd ${a.cwd} && claude --resume ${a.sessionId}`)}">${ICON.copy}Copy resume command</button>`,
+      a.sessionId && `<button onclick="copyText(this.dataset.v, 'Resume command')" data-v="${esc(`cd ${HuntRow.shq(a.cwd)} && claude --resume ${HuntRow.shq(a.sessionId)}`)}">${ICON.copy}Copy resume command</button>`,
       '<div class="actions-divider"></div>',
       `<button class="danger" onclick="HuntViews.coding.stop('${a.pid}', false)">${ICON.stop}Stop</button>`,
       `<button class="danger" onclick="HuntViews.coding.stop('${a.pid}', true)">${ICON.force}Force stop</button>`,

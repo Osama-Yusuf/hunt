@@ -38,21 +38,46 @@ const REBUILDS: [&str; 27] = ["gen", "test-results", "playwright-report", "node_
     ".pytest_cache", ".mypy_cache", ".ruff_cache", ".gradle", ".DS_Store", ".parcel-cache", ".svelte-kit", ".nuxt", ".expo", "Pods", ".build", "DerivedData"];
 
 /// What removing it would take with it, from `git status --porcelain -unormal --ignored`:
-/// changes (modified or untracked) and ignored files that aren't rebuilt (a .env, a local db)
-pub fn at_risk(porcelain: &str) -> (usize, Vec<String>) {
+/// changes (modified or untracked) and ignored files that aren't rebuilt (a .env, a local db).
+/// git names the topmost ignored thing, so only its own name tells: build/.env in a tracked build/ isn't rebuilt.
+/// `inside` finds what a rebuilt folder holds that a build doesn't make
+pub fn at_risk(porcelain: &str, inside: impl Fn(&str) -> Option<String>) -> (usize, Vec<String>) {
     let mut changes = 0;
     let mut keep = vec![];
     for l in porcelain.lines().filter(|l| l.len() > 3) {
         let p = l[3..].trim_matches('"').trim_end_matches('/');
         if l.starts_with("!! ") {
-            if !p.split('/').any(|c| REBUILDS.contains(&c)) { keep.push(p.to_string()); }
+            if p.rsplit('/').next().is_some_and(|c| REBUILDS.contains(&c)) { keep.extend(inside(p)); } else { keep.push(p.to_string()); }
         } else { changes += 1; }
     }
     (changes, keep)
 }
 
 async fn status(path: &str) -> Option<(usize, Vec<String>)> {
-    git(path, &["status", "--porcelain", "-unormal", "--ignored"]).await.map(|s| at_risk(&s))
+    let s = git(path, &["-c", "core.quotePath=false", "status", "--porcelain", "-unormal", "--ignored"]).await?;
+    let root = std::path::PathBuf::from(path);
+    tokio::task::spawn_blocking(move || at_risk(&s, |p| env_in(&root, p))).await.ok()
+}
+
+/// The first .env file in an ignored build folder, nearest the top. Not where packages and frameworks keep
+/// their own copies. A folder that can't be read is named itself: nobody knows what is in it
+fn env_in(root: &Path, dir: &str) -> Option<String> {
+    const COPIES: [&str; 4] = ["node_modules", ".venv", "venv", ".next"];
+    if root.join(dir).symlink_metadata().is_ok_and(|m| m.is_symlink()) { return None; } // only the link would go
+    // ponytail: 20,000 entries a folder, so a huge target/ can't stall the list; an .env past that is missed
+    let (mut todo, mut left) = (std::collections::VecDeque::from([dir.to_string()]), 20_000);
+    while let Some(d) = todo.pop_front() {
+        if d.rsplit('/').next().is_some_and(|n| COPIES.contains(&n)) { continue; }
+        let entries = match std::fs::read_dir(root.join(&d)) { Ok(e) => e, Err(e) if e.kind() == std::io::ErrorKind::NotADirectory => continue, Err(_) => return Some(d) };
+        for e in entries.flatten() {
+            if left == 0 { return None; }
+            left -= 1;
+            let p = format!("{d}/{}", e.file_name().to_string_lossy());
+            if e.file_type().is_ok_and(|t| t.is_dir()) { todo.push_back(p); }
+            else if e.file_name().to_string_lossy().starts_with(".env") { return Some(p); }
+        }
+    }
+    None
 }
 
 /// Folders Claude Code sessions ran in: the `cwd` near the top of each project's newest transcript
@@ -165,6 +190,7 @@ pub async fn remove(w: &Value, busy: &[String]) -> Result<(), String> {
         Some(_) => return Err("It has changes that aren't committed".into()),
         None => return Err("git can't read it".into()),
     }
+    super::storage::mounted_inside(Path::new(path))?;
     if loose(path).await { return Err("Its commits aren't on any branch: removing it would lose them. Make a branch in it first".into()); }
     let g = find_bin("git").ok_or("git isn't installed")?;
     let o = run(&g, &["-C", repo, "worktree", "remove", path], secs(60)).await;
@@ -198,7 +224,7 @@ mod tests {
 
     #[test]
     fn ignored_files_that_dont_rebuild_count_as_at_risk() {
-        let (c, keep) = at_risk("!! node_modules/\n!! web/.next/\n!! .env\n!! data/app.db\n?? new.txt\n M src/a.rs\n");
+        let (c, keep) = at_risk("!! node_modules/\n!! web/.next/\n!! .env\n!! data/app.db\n?? new.txt\n M src/a.rs\n", |_| None);
         assert_eq!(c, 2);
         assert_eq!(keep, [".env", "data/app.db"]);
     }
@@ -247,5 +273,58 @@ mod tests {
         assert!(!Path::new(&clean).exists());
         assert!(Path::new(&dirty).exists());
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn an_env_in_a_tracked_build_folder_or_a_mounted_disk_keeps_the_worktree() {
+        let t = tempfile::tempdir().unwrap();
+        let dir = t.path().canonicalize().unwrap();
+        let r = dir.join("repo");
+        std::fs::create_dir_all(r.join("build")).unwrap();
+        let sh = |d: &Path, a: &[&str]| assert!(std::process::Command::new("git").arg("-C").arg(d).args(a).output().unwrap().status.success(), "{a:?}");
+        sh(&r, &["init", "-q", "-b", "main"]);
+        std::fs::write(r.join("build/Dockerfile"), "FROM x").unwrap();
+        std::fs::write(r.join(".gitignore"), ".env\ntarget/\n").unwrap();
+        sh(&r, &["add", "."]);
+        sh(&r, &["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", "commit", "-q", "-m", "a"]);
+        let w = dir.join("w");
+        let ws = w.to_string_lossy().into_owned();
+        sh(&r, &["worktree", "add", "-q", "-b", "c", &ws]);
+        std::fs::write(w.join("build/.env"), "SECRET=1").unwrap();
+        // an ignored build folder: git names only the folder
+        std::fs::create_dir_all(w.join("target/café/node_modules/dep")).unwrap();
+        std::fs::write(w.join("target/café/node_modules/dep/.env"), "a package's own").unwrap();
+        std::fs::create_dir_all(w.join("target/mnt")).unwrap();
+        std::fs::write(w.join("target/mnt/precious"), "x").unwrap();
+        let repo = r.to_string_lossy().into_owned();
+        let l = list(&[repo], &[], &mut HashMap::new(), crate::util::now_ms()).await;
+        assert_eq!((l[0]["state"].as_str(), l[0]["keep"][0].as_str()), (Some("changes"), Some("build/.env")));
+        assert!(remove(&l[0], &[]).await.unwrap_err().contains("build/.env"));
+        assert!(w.join("build/.env").exists());
+        std::fs::remove_file(w.join("build/.env")).unwrap();
+        for env in ["target/.env", "target/café/.env.local"] {
+            std::fs::write(w.join(env), "SECRET=1").unwrap();
+            assert!(remove(&l[0], &[]).await.unwrap_err().contains(env), "{env}");
+            std::fs::remove_file(w.join(env)).unwrap();
+        }
+        crate::sources::storage::MOUNTED.lock().unwrap().push(w.join("target/mnt"));
+        assert!(remove(&l[0], &[]).await.unwrap_err().contains("mounted"));
+        assert!(w.join("target/mnt/precious").exists());
+        crate::sources::storage::MOUNTED.lock().unwrap().retain(|m| !m.starts_with(&w));
+        remove(&l[0], &[]).await.unwrap();
+        assert!(!w.exists());
+    }
+
+    #[test]
+    fn a_linked_build_folder_and_a_venv_keep_nothing() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (out, w) = (tmp.path().join("elsewhere"), tmp.path().join("w"));
+        std::fs::create_dir_all(w.join("build/venv/lib")).unwrap();
+        std::fs::create_dir_all(&out).unwrap();
+        std::fs::write(out.join(".env"), "x").unwrap();
+        std::fs::write(w.join("build/venv/lib/.env"), "x").unwrap();
+        std::os::unix::fs::symlink(&out, w.join("target")).unwrap();
+        std::os::unix::fs::symlink("/nowhere", w.join("dist")).unwrap();
+        for d in ["target", "dist", "build"] { assert_eq!(env_in(&w, d), None, "{d}"); }
     }
 }

@@ -554,6 +554,8 @@
   // The row's ⋯ menu, shown on hover, the same as every other Hunt table
   const canAct = m => m.scope?.actions && m.status === 'online';
   function rowMenu(id, items) {
+    // it lands inside inline JS, and can hold a container's or stack's name: letters, digits and - only
+    id = id.replace(/[^a-z0-9-]/gi, c => `_${c.charCodeAt(0)}_`);
     items = items.filter(Boolean).join('');
     return `<td class="actions-cell">${items ? `<button class="actions-trigger" aria-label="Actions" onclick="event.stopPropagation();toggleActionsMenu('${id}',this)">⋯</button><div class="actions-menu" id="menu-${id}">${items}</div>` : ''}</td>`;
   }
