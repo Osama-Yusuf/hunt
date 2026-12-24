@@ -289,6 +289,28 @@ for line in sys.stdin:
     }
 
     #[test]
+    fn cost_of_the_reads() {
+        let mut p = Command::new("python3").args(["-c", "import threading,time\nfor _ in range(39): threading.Thread(target=time.sleep,args=(20,),daemon=True).start()\nprint('ready',flush=True)\ntime.sleep(20)"]).stdout(std::process::Stdio::piped()).spawn().unwrap();
+        let mut line = String::new();
+        std::io::BufRead::read_line(&mut std::io::BufReader::new(p.stdout.take().unwrap()), &mut line).unwrap();
+        let pid = p.id() as i32;
+        let time = |what: &str, f: &mut dyn FnMut()| { let t = std::time::Instant::now(); for _ in 0..500 { f(); } println!("COST {what}: {:.1} us", t.elapsed().as_secs_f64() * 1e6 / 500.0); };
+        time("one total", &mut || { io(&format!("/proc/{pid}/io")); });
+        time("its 40 threads", &mut || { for e in std::fs::read_dir(format!("/proc/{pid}/task")).unwrap().flatten() { io(&format!("/proc/{pid}/task/{}/io", e.file_name().to_str().unwrap())); } });
+        let mut r = Reader::default();
+        time("Hunt's disk reading, idle", &mut || { r.disk(pid, 1, 0); });
+        time("Hunt's disk reading, after a write", &mut || { r.disk.get_mut(&pid).unwrap().total.0 = 1; r.disk(pid, 1, 0); });
+        p.kill().unwrap(); p.wait().unwrap();
+        let mut r = Reader::default();
+        r.snapshot();
+        time("a whole poll", &mut || { r.snapshot(); });
+        let own: Vec<i32> = r.snapshot().values().filter(|p| p.disk.is_some()).map(|p| p.pid).collect();
+        let n = own.iter().map(|p| std::fs::read_dir(format!("/proc/{p}/task")).map_or(0, |d| d.count())).sum::<usize>();
+        println!("COST {} processes, {} own with {n} threads", all_pids().len(), own.len());
+        time("every own thread every poll", &mut || { for p in &own { for e in std::fs::read_dir(format!("/proc/{p}/task")).into_iter().flatten().flatten() { io(&format!("/proc/{p}/task/{}/io", e.file_name().to_str().unwrap())); } } });
+    }
+
+    #[test]
     fn private_memory_matches_the_kernels_exact_count() {
         let mut v = vec![0u8; 64 << 20];
         for i in (0..v.len()).step_by(4096) { v[i] = 1; }

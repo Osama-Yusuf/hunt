@@ -69,7 +69,7 @@ pub fn router() -> Router {
             ([(axum::http::header::CONTENT_TYPE, "image/png")], include_bytes!("../icons/128x128@2x.png").as_slice())
         }))
         .route("/__auth/{key}", get(enter))
-        .route("/api/ping", get(|| async { Json(json!({ "ok": true })) }))
+        .route("/api/ping", get(|| async { Json(json!({ "ok": cfg!(target_os = "macos") })) }))
         .route("/api/ports", get(ports))
         .route("/api/version", get(|| async { let c = ctx(); Json(json!({ "version": c.version, "build": c.build })) }))
         .route("/api/update", get(|| async { crate::update::check().await.map(Json) }))
