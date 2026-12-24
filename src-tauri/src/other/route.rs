@@ -25,5 +25,5 @@ fn a_minute_never_spans_two_interfaces() {
     assert_eq!(at(Some("eth0")), Some((1000, 10)));
     assert_eq!(at(Some("wlan0")), None, "its counter isn't measured against eth0's");
     assert_eq!(at(Some("wlan0")), Some((900_000_000, 10)));
-    assert_eq!((at(None), at(Some("eth0"))), (None, None));
+    assert_eq!((at(None), at(Some("eth0"))), (None, Some((1000, 10))), "offline gave no reading to measure from");
 }
