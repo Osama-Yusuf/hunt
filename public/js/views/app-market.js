@@ -33,12 +33,9 @@
     if (!r) throw new Error(why || 'Hunt did not answer');
     return r;
   }
-  // every brand's logo is in one file: keep only ours
-  async function loadIcons(apps) {
-    if (icons) return;
-    const want = new Set(apps.map(a => a.icon).filter(Boolean));
-    const all = await fetch('/vendor/icons.json').then(r => r.json()).catch(() => null);
-    if (all) icons = Object.fromEntries(all.filter(i => want.has(i[0])).map(i => [i[0], i[3]]));
+  // the catalog's own logos (scripts/build-pickers.js)
+  async function loadIcons() {
+    icons ||= await fetch('/vendor/app-icons.json').then(r => r.json()).then(Object.fromEntries).catch(() => null);
   }
   const iconOf = a => icons?.[a.icon] ? `<svg viewBox="0 0 24 24" fill="currentColor"><path d="${esc(icons[a.icon])}"/></svg>` : GLYPH[a.id] ? ic(GLYPH[a.id], 24) : '';
   const mine = id => data.installed.filter(i => i.id === id);
@@ -49,7 +46,7 @@
   }));
   async function reload() {
     data = await act('apps');
-    await loadIcons(data.apps);
+    await loadIcons();
   }
   // `shop` holds the open gallery's handle for the pages in it: nothing keeps a closed one alive
   const refresh = async shop => { await reload(); shop.now?.update({ items: items() }); };

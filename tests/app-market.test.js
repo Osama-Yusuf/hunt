@@ -3,18 +3,19 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
+const zlib = require('zlib');
 const root = path.join(__dirname, '..');
 const { runDashboardScript } = require('./helpers/dashboard');
 const src = fs.readFileSync(path.join(root, 'public/js/views/app-market.js'), 'utf8');
 const apps = JSON.parse(fs.readFileSync(path.join(root, 'src-tauri/src/sources/containers/apps/catalog.json'), 'utf8'));
-const brands = JSON.parse(fs.readFileSync(path.join(root, 'node_modules/simple-icons/data/simple-icons.json'), 'utf8'));
+const vendor = name => JSON.parse(zlib.gunzipSync(fs.readFileSync(path.join(root, 'public/vendor', name + '.gz'))));
 const PLAN = { name: 'gitea', reuse: false, ports: [{ key: 'PORT', label: 'Web port', value: 3002, error: null }], asks: [], network: false, compose: 'services:', env: '', folder: '/x', images: ['a'], size: 73, problem: null };
 
 // the page with a stand-in server and gallery
 function load(answers) {
   const sent = [];
   const ctx = {
-    fetch: async () => ({ json: async () => brands.map(b => [b.slug, b.title, b.hex, 'M0 0']) }),
+    fetch: async url => ({ json: async () => vendor(path.basename(url)) }),
     sourceAction: async (_, name, params, onError) => {
       sent.push([name, params]);
       const a = answers[name], r = typeof a === 'function' ? a(params) : a;
@@ -42,6 +43,12 @@ test('every app has a logo, a colour and a category on the shelf', async () => {
     assert.ok(categories.some(c => c.id === i.category), i.id);
   }
   for (const f of featured) assert.ok(items.some(i => i.id === f), f);
+});
+
+test('the logo file holds exactly the catalog’s brands, each drawn as in the full set', () => {
+  const all = Object.fromEntries(vendor('icons.json').map(i => [i[0], i[3]])), own = Object.fromEntries(vendor('app-icons.json'));
+  assert.deepEqual(own, Object.fromEntries(apps.filter(a => a.icon).map(a => [a.icon, all[a.icon]])));
+  assert.ok(Object.values(own).every(Boolean));
 });
 
 const form = { elements: { network: { value: '' }, name: { value: 'gitea' } }, querySelectorAll: () => [] };

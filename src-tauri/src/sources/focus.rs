@@ -1,5 +1,5 @@
 //! Select the inner pane, then show the terminal that owns the interactive client.
-use super::sessions::{append_tmux_selection, Mux, Raw, Session};
+use super::sessions::{append_tmux_selection, json_of, rex_active_block, Mux, Raw, Session};
 use crate::detect::app_from_path;
 use crate::procs::{self, TerminalEnv};
 use crate::state::Ctx;
@@ -80,8 +80,7 @@ async fn activate_rex(execute: impl AsyncFn(&str, &[&str], std::time::Duration) 
 }
 
 async fn rex(s: &Raw, block: Option<&str>) -> ApiResult<RexTab> {
-    // No target (Sessions' Show in Rex): the session's active tab, recorded by the last scan.
-    show_rex(s, block.or(s.rex_active.as_deref()), Mux::Rex.bin().as_deref(), run).await
+    show_rex(s, block, Mux::Rex.bin().as_deref(), run).await
 }
 
 // The Rex.app on this Mac: a connected app client on the local unix socket. Remote apps
@@ -107,7 +106,12 @@ fn remote_control_off(stderr: &str) -> bool {
 
 async fn show_rex(s: &Raw, block: Option<&str>, bin: Option<&str>, execute: impl AsyncFn(&str, &[&str], std::time::Duration) -> Out) -> ApiResult<RexTab> {
     let id = &s.id;
-    let pane = block.and_then(|block| s.rex_windows.get_key_value(block));
+    // No target (Sessions' Show in Rex): the session's active tab, asked for now rather than on every scan.
+    let active = match (block, bin) {
+        (None, Some(bin)) => json_of(&execute(bin, &["session", "inspect", id, "--json", "--autostart=false"], secs(10)).await).and_then(|d| rex_active_block(&d)),
+        _ => None,
+    };
+    let pane = match block { Some(block) => s.rex_windows.get_key_value(block), None => active.as_ref().map(|(block, window)| (block, window)) };
     let mut tab = RexTab::Unknown;
     if let (Some(bin), Some((block, window))) = (bin, pane) {
         let (tab_args, clients_args) = (["focus", "-s", id, "--autostart=false", "--", window], ["client", "ls", "--json", "--autostart=false"]);
@@ -458,11 +462,14 @@ mod tests {
 
     #[tokio::test]
     async fn rex_session_show_selects_its_active_tab() {
-        let s = Raw { id: "session:s".into(), rex_windows: [("block:a".into(), "window:a".into())].into(), rex_active: Some("block:a".into()), ..Default::default() };
+        let s = Raw { id: "session:s".into(), ..Default::default() }; // the tab opened after the last scan
         let tab = std::sync::Mutex::new(None);
-        show_rex(&s, s.rex_active.as_deref(), Some("rex"), async |_, args, _| {
+        show_rex(&s, None, Some("rex"), async |_, args, _| {
             if args.get(2) == Some(&"do") { *tab.lock().unwrap() = Some(args[7].to_owned()); }
-            let stdout = if args[0] == "client" { json!({"clients": [{"client_id": "c", "info": {"kind": "app", "platform": "macos"}, "principal": {"transport": "unix"}, "connection_state": "connected"}]}).to_string() } else { String::new() };
+            let stdout = if args[0] == "session" {
+                assert_eq!(args[..3], ["session", "inspect", "session:s"]);
+                json!({"active_window_id": "window:a", "windows": [{"window_id": "window:a", "focused_block_id": "block:a"}]}).to_string()
+            } else if args[0] == "client" { json!({"clients": [{"client_id": "c", "info": {"kind": "app", "platform": "macos"}, "principal": {"transport": "unix"}, "connection_state": "connected"}]}).to_string() } else { String::new() };
             Out { stdout, ..Default::default() }
         }).await.unwrap();
         assert_eq!(tab.lock().unwrap().as_deref(), Some("window_id=window:a"));

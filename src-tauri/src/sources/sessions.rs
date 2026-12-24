@@ -15,6 +15,7 @@ use crate::state::Ctx;
 use crate::util::{find_bin, now_ms, run, secs, ApiErr, ApiResult, Get, Out};
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
 use std::sync::Mutex;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -65,8 +66,6 @@ pub struct Raw {
     pub root_pids: Vec<i32>,
     pub targets: Vec<String>,
     pub rex_windows: HashMap<String, String>,
-    /// Rex: the focused block of the active window, for Show without a target
-    pub rex_active: Option<String>,
     pub herdr_socket: Option<String>,
     pub hc_name: Option<String>,
     /// set when the multiplexer itself knows its agents (herdr)
@@ -83,10 +82,12 @@ pub struct Sessions {
     last: Mutex<Vec<Session>>,
     /// herdr-core terminal -> (shell pid, created): neither changes, so asked once
     hc_fixed: Mutex<HashMap<String, (Option<i32>, Option<i64>)>>,
+    /// the screen binary that found no sessions, and the socket folder it named
+    no_screens: Mutex<Option<(String, PathBuf)>>,
 }
 
 fn lines(s: &str) -> impl Iterator<Item = &str> { s.split('\n').filter(|l| !l.is_empty()) }
-fn json_of(o: &Out) -> Option<Value> { if o.code == 0 { serde_json::from_str(&o.stdout).ok() } else { None } }
+pub(super) fn json_of(o: &Out) -> Option<Value> { if o.code == 0 { serde_json::from_str(&o.stdout).ok() } else { None } }
 
 const STATE_RANK: fn(&str) -> u8 = |s| match s { "needs-you" => 3, "working" => 2, "idle" => 1, _ => 0 };
 fn status_rank(s: &str) -> Option<u8> { match s { "blocked" => Some(4), "working" => Some(3), "done" => Some(2), "idle" => Some(1), "unknown" => Some(0), _ => None } }
@@ -139,12 +140,22 @@ impl Sessions {
         let mut v = match m {
             Mux::Tmux => tmux_list(bin).await,
             Mux::Zellij => Ok(zellij_parse(&run(bin, &["list-sessions", "--no-formatting"], secs(10)).await.stdout, now_ms())),
-            Mux::Screen => Ok(screen_parse(&run(bin, &["-ls"], secs(10)).await.stdout)),
+            Mux::Screen => Ok(self.screen_list(bin).await),
             Mux::Herdr => if bin.ends_with("/hc") { self.hc_list(bin).await } else { herdr_list(bin).await },
             Mux::Rex => rex_list(bin).await,
         }?;
         for r in &mut v { r.mux = Some(m); }
         Ok(v)
+    }
+
+    /// Every session has a file in screen's socket folder, so while that stays empty there's no
+    /// need to start screen, which every Mac has and few people use
+    async fn screen_list(&self, bin: &str) -> Vec<Raw> {
+        let none = self.no_screens.lock().unwrap().as_ref().is_some_and(|(b, dir)| b == bin && std::fs::read_dir(dir).is_ok_and(|mut d| d.next().is_none()));
+        if none { return vec![]; }
+        let out = run(bin, &["-ls"], secs(10)).await.stdout;
+        *self.no_screens.lock().unwrap() = lines(&out).find_map(|l| l.trim().strip_prefix("No Sockets found in ")?.strip_suffix('.')).map(|d| (bin.into(), d.into()));
+        screen_parse(&out)
     }
 
     async fn hc_list(&self, bin: &str) -> Result<Vec<Raw>, String> {
@@ -303,10 +314,12 @@ fn enrich(c: &Ctx, s: &Raw, t: &crate::table::Table, kids: &HashMap<i32, Vec<i32
 // Targets use "=name": a bare name also matches other sessions by prefix.
 // Fields are tab-separated because session names may contain spaces.
 async fn tmux_list(bin: &str) -> Result<Vec<Raw>, String> {
-    let s = run(bin, &["list-sessions", "-F", "#{session_name}\t#{session_created}\t#{session_activity}\t#{session_attached}\t#{session_windows}"], secs(10)).await;
-    if s.code != 0 { return Ok(vec![]); } // no tmux server running
-    let p = run(bin, &["list-panes", "-a", "-F", "#{session_name}\t#{window_index}.#{pane_index}\t#{pane_pid}\t#{pane_current_path}\t#{window_active}\t#{pane_active}"], secs(10)).await;
-    Ok(tmux_parse(&s.stdout, &p.stdout))
+    // one command for both lists, told apart by their first letter
+    let r = run(bin, &["list-sessions", "-F", "s#{session_name}\t#{session_created}\t#{session_activity}\t#{session_attached}\t#{session_windows}", ";",
+        "list-panes", "-a", "-F", "p#{session_name}\t#{window_index}.#{pane_index}\t#{pane_pid}\t#{pane_current_path}\t#{window_active}\t#{pane_active}"], secs(10)).await;
+    if r.code != 0 { return Ok(vec![]); } // no tmux server running
+    let of = |kind: char| lines(&r.stdout).filter_map(|l| l.strip_prefix(kind)).collect::<Vec<_>>().join("\n");
+    Ok(tmux_parse(&of('s'), &of('p')))
 }
 
 pub fn tmux_parse(sessions: &str, panes: &str) -> Vec<Raw> {
@@ -475,18 +488,18 @@ async fn rex_list(bin: &str) -> Result<Vec<Raw>, String> {
     let mut out = vec![];
     for s in d["sessions"].as_array().cloned().unwrap_or_default() {
         let id = s.str_of("session_id");
-        let (ls, inspect) = (["block", "ls", "-s", id, "--json", "--short=false", "--autostart=false"], ["session", "inspect", id, "--json", "--autostart=false"]);
-        let (blocks, inspect) = tokio::join!(run(bin, &ls, secs(10)), run(bin, &inspect, secs(10)));
+        let blocks = run(bin, &["block", "ls", "-s", id, "--json", "--short=false", "--autostart=false"], secs(10)).await;
         let blocks = json_of(&blocks).and_then(|b| b["blocks"].as_array().cloned()).unwrap_or_default();
-        out.push(Raw { rex_active: json_of(&inspect).and_then(|d| rex_active_block(&d)), ..rex_session(&s, &blocks) });
+        out.push(rex_session(&s, &blocks));
     }
     Ok(out)
 }
 
 // The session's tab as the server has it: the focused pane of its active window.
-fn rex_active_block(inspect: &Value) -> Option<String> {
+/// The focused block of the active window, and that window
+pub(super) fn rex_active_block(inspect: &Value) -> Option<(String, String)> {
     let w = inspect["windows"].as_array()?.iter().find(|w| w["window_id"] == inspect["active_window_id"])?;
-    Some(w["focused_block_id"].as_str()?.to_owned())
+    Some((w["focused_block_id"].as_str()?.to_owned(), w["window_id"].as_str()?.to_owned()))
 }
 
 fn rex_session(session: &Value, blocks: &[Value]) -> Raw {
@@ -567,6 +580,38 @@ mod tests {
         let c = hc_session(&json!({ "address": "t3", "agent": "claude-code", "where": "store / pay", "state": "live", "status": "blocked" }), Some(9), Some(5));
         assert_eq!((c.name.as_str(), c.state.as_str(), c.agents.clone(), c.root_pids.clone()), ("store / pay", "running", Some(vec!["Claude Code".to_string()]), vec![9]));
     }
+    /// A command that notes each start in a file, then prints this
+    fn counted(dir: &std::path::Path, prints: &str) -> (String, impl Fn() -> usize + use<>) {
+        use std::os::unix::fs::PermissionsExt;
+        let (bin, log) = (dir.join("cmd"), dir.join("starts"));
+        std::fs::write(&bin, format!("#!/bin/sh\necho x >> '{}'\nprintf '{prints}'\n", log.display())).unwrap();
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+        (bin.to_string_lossy().into(), move || std::fs::read_to_string(&log).map_or(0, |s| s.lines().count()))
+    }
+    #[tokio::test]
+    async fn screen_starts_only_when_its_socket_folder_has_something() {
+        let dir = tempfile::tempdir().unwrap();
+        let sockets = dir.path().join("sockets");
+        std::fs::create_dir(&sockets).unwrap();
+        let (bin, starts) = counted(dir.path(), &format!("No Sockets found in {}.\\n\\n", sockets.display()));
+        let s = Sessions::default();
+        for _ in 0..3 { assert!(s.screen_list(&bin).await.is_empty()); }
+        assert_eq!(starts(), 1);
+        std::fs::write(sockets.join("42.work"), "").unwrap();
+        let _ = counted(dir.path(), "There is a screen on:\\n\\t42.work\\t(Detached)\\n1 Socket in x.\\n");
+        for n in 2..4 { assert_eq!(s.screen_list(&bin).await[0].name, "work"); assert_eq!(starts(), n); }
+        std::fs::remove_dir_all(&sockets).unwrap();
+        s.screen_list(&bin).await;
+        assert_eq!(starts(), 4, "a missing folder says nothing, so ask");
+    }
+    #[tokio::test]
+    async fn tmux_lists_sessions_and_panes_in_one_start() {
+        let dir = tempfile::tempdir().unwrap();
+        let (bin, starts) = counted(dir.path(), "spanes\\t1\\t2\\t1\\t1\\nssp ace\\t3\\t4\\t0\\t1\\nppanes\\t0.0\\t42\\t/a\\t1\\t1\\npsp ace\\t1.0\\t43\\t/b\\t1\\t1\\n");
+        let v = tmux_list(&bin).await.unwrap();
+        assert_eq!(v.iter().map(|s| (s.name.as_str(), s.root_pids[0], s.cwd.as_deref().unwrap())).collect::<Vec<_>>(), [("panes", 42, "/a"), ("sp ace", 43, "/b")]);
+        assert_eq!(starts(), 1);
+    }
     #[test]
     fn rex_keeps_block_to_window_mapping() {
         let s = rex_session(&json!({"session_id":"session:s","label":"project"}), &[
@@ -579,7 +624,7 @@ mod tests {
         assert_eq!(s.rex_windows["block:c"], "window:two");
         let inspect = json!({"session_id": "session:s", "active_window_id": "window:two", "windows": [
             {"window_id": "window:one", "focused_block_id": "block:a"}, {"window_id": "window:two", "focused_block_id": "block:c"}]});
-        assert_eq!(rex_active_block(&inspect).as_deref(), Some("block:c"));
+        assert_eq!(rex_active_block(&inspect), Some(("block:c".into(), "window:two".into())));
         assert_eq!(rex_active_block(&json!({})), None);
     }
 

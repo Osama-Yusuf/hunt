@@ -429,13 +429,16 @@ mod tests {
     fn footprint_matches_top() {
         // top's MEM column for this test process, in its own units (e.g. "12M")
         let me = std::process::id() as i32;
+        // read on both sides of top: it takes a second, and the other tests change this process's memory meanwhile
+        let ours = || read(me).unwrap().footprint.unwrap() as f64 / 1048576.0;
+        let before = ours();
         let out = Command::new("top").args(["-l", "1", "-pid", &me.to_string(), "-stats", "pid,mem"]).output().unwrap();
         let text = String::from_utf8(out.stdout).unwrap();
         let mem = text.lines().filter_map(|l| { let mut it = l.split_whitespace(); (it.next()? == me.to_string()).then(|| it.next().map(str::to_string)).flatten() }).next().unwrap();
         let num: f64 = mem.trim_end_matches(['+', '-']).trim_end_matches(['K', 'M', 'G', 'B']).parse().unwrap();
         let mb = match mem.trim_end_matches(['+', '-']).chars().last().unwrap() { 'K' => num / 1024.0, 'G' => num * 1024.0, 'M' => num, _ => num / 1048576.0 };
-        let ours = read(me).unwrap().footprint.unwrap() as f64 / 1048576.0;
-        assert!((ours - mb).abs() <= mb * 0.15 + 1.0, "footprint {ours:.1}MB vs top {mb:.1}MB");
+        let (after, slack) = (ours(), mb * 0.15 + 1.0);
+        assert!(before.min(after) - slack <= mb && mb <= before.max(after) + slack, "footprint {before:.1} to {after:.1}MB vs top {mb:.1}MB");
     }
 
     #[test]
