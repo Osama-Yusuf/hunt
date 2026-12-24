@@ -215,7 +215,10 @@ func resumeUpdate(p Paths, restart func(Paths) error) error {
 	}
 	err := restart(p)
 	if err == nil {
-		return os.Remove(p.oldBin())
+		if err := os.Remove(p.oldBin()); err != nil && !errors.Is(err, os.ErrNotExist) { // another update may have finished it
+			return err
+		}
+		return nil
 	}
 	if back := os.Rename(p.oldBin(), p.Bin); back != nil {
 		return errors.Join(err, back)

@@ -210,6 +210,18 @@ func staysUp(p Paths) error {
 			return fmt.Errorf("it started and then stopped: run `hunt-agent doctor` to see why")
 		}
 	}
+	return answers(p)
+}
+
+// answers catches what the service manager misses: OpenRC calls an agent started while it crashes over and over
+func answers(p Paths) error {
+	cfg, err := loadConfig(p.Config)
+	if err != nil {
+		return err
+	}
+	if !listening(cfg) {
+		return fmt.Errorf("it started but nothing answers on port %s: run `hunt-agent doctor` to see why", strings.TrimPrefix(cfg.Listen, ":"))
+	}
 	return nil
 }
 

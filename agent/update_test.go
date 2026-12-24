@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -40,5 +41,24 @@ func TestAFailedRestartPutsTheOldAgentBack(t *testing.T) {
 	}
 	if found, _ := present(p.oldBin()); found || content(p.Bin) != "good" || strings.Join(ran, " ") != "good" {
 		t.Fatal(found, content(p.Bin), ran)
+	}
+}
+
+func TestAnAgentThatNeverAnswersHasNotStarted(t *testing.T) {
+	p := Paths{Config: filepath.Join(t.TempDir(), "config.json")}
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, port, _ := net.SplitHostPort(l.Addr().String())
+	if err := writeJSON(p.Config, Config{MasterFP: strings.Repeat("a", 64), Listen: ":" + port}, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := answers(p); err != nil {
+		t.Fatal(err)
+	}
+	l.Close()
+	if err := answers(p); err == nil || !strings.Contains(err.Error(), "nothing answers on port "+port) {
+		t.Fatal(err)
 	}
 }

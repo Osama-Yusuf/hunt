@@ -137,16 +137,7 @@ func diagnose(p Paths, fix, managed bool, root int, out io.Writer) int {
 	}
 
 	port := strings.TrimPrefix(cfg.Listen, ":")
-	listening := false
-	for i := 0; i < 8 && !listening; i++ { // a just-restarted service needs a moment to bind
-		if c, err := net.DialTimeout("tcp", net.JoinHostPort("127.0.0.1", port), time.Second); err == nil {
-			c.Close()
-			listening = true
-		} else {
-			time.Sleep(500 * time.Millisecond)
-		}
-	}
-	if listening {
+	if listening(cfg) {
 		ok("listening on port " + port)
 	} else {
 		fail("nothing listening on port "+port, "is the service running? is the port taken?")
@@ -211,3 +202,15 @@ func agentRSS(p Paths, manager string) int64 {
 }
 
 func readText(p string) string { b, _ := os.ReadFile(p); return string(b) }
+
+// listening says whether an agent answers on its port; a just-restarted one gets a moment to bind
+func listening(cfg *Config) bool {
+	for i := 0; i < 8; i++ {
+		if c, err := net.DialTimeout("tcp", net.JoinHostPort("127.0.0.1", strings.TrimPrefix(cfg.Listen, ":")), time.Second); err == nil {
+			c.Close()
+			return true
+		}
+		time.Sleep(500 * time.Millisecond)
+	}
+	return false
+}
