@@ -124,6 +124,32 @@ fn shared_packages_stay_listed_with_what_they_free() {
     fs::remove_dir_all(&t).unwrap();
 }
 
+/// Every level of the map adds up to its folder, and "smaller items" counts the files too small to keep
+#[test]
+fn what_a_folder_lists_adds_up_to_it() {
+    let t = std::env::temp_dir().join(format!("hunt-adds-up-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&t);
+    for d in ["both/below", "apart/x", "apart/y", "many"] { fs::create_dir_all(t.join(d)).unwrap(); }
+    // one name in the folder itself and one below it: the file is listed, not pooled as well
+    fs::write(t.join("both/a"), vec![1u8; 3 << 20]).unwrap();
+    fs::hard_link(t.join("both/a"), t.join("both/below/b")).unwrap();
+    fs::write(t.join("apart/x/a"), vec![1u8; 2 << 20]).unwrap();
+    fs::hard_link(t.join("apart/x/a"), t.join("apart/y/b")).unwrap();
+    for i in 0..30 { fs::write(t.join(format!("many/{i}")), vec![1u8; if i < 2 { 2 << 20 } else { 5000 }]).unwrap(); }
+    let tree = walk::walk(&t.to_string_lossy(), &[], &Progress::default());
+    let at = |p: &str| view(&tree, tree.find(&t.join(p).to_string_lossy()).unwrap(), 1);
+    let names = |v: &Value| v["kids"].as_array().unwrap().iter().map(|k| k["n"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+    for i in 0..tree.nodes.len() as u32 {
+        let v = view(&tree, i, 1);
+        let listed: u64 = v["kids"].as_array().unwrap().iter().map(|k| k["s"].as_u64().unwrap()).sum();
+        assert_eq!(v["s"], listed, "{}", tree.path(i));
+    }
+    assert_eq!(names(&at("both")), ["a"]);
+    assert_eq!(names(&at("apart")), ["Shared by folders in here"]);
+    assert_eq!(at("many")["kids"].as_array().unwrap().iter().find(|k| k["n"] == "Smaller items").unwrap()["rest"], 28);
+    fs::remove_dir_all(&t).unwrap();
+}
+
 /// A project inside a package cache (a module Gradle or Go downloaded) is the cache's: never
 /// also a build folder, so its bytes count once
 #[test]

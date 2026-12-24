@@ -306,6 +306,9 @@ fn kids(t: &Tree, n: &Node, depth: usize, whole: u64) -> Value {
     for (s, v) in all {
         if s > tiny && out.len() < 60 { out.push(v); } else { rest.0 += s; rest.1 += 1; }
     }
+    // files too small to keep by name count too. Not where hard links below are pooled here: `files`
+    // has those in it, and the map doesn't know how many
+    if n.pooled == 0 { rest.1 += n.files.saturating_sub(n.kids.iter().map(|k| t.nodes[*k as usize].files).sum::<u64>() + n.big.len() as u64); }
     if rest.0 > 0 { out.push(json!({ "n": "Smaller items", "s": rest.0, "rest": rest.1 })); }
     json!(out)
 }
