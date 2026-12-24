@@ -65,8 +65,6 @@ pub struct Raw {
     pub root_pids: Vec<i32>,
     pub targets: Vec<String>,
     pub rex_windows: HashMap<String, String>,
-    /// Rex: the focused block of the active window, for Show without a target
-    pub rex_active: Option<String>,
     pub herdr_socket: Option<String>,
     pub hc_name: Option<String>,
     /// set when the multiplexer itself knows its agents (herdr)
@@ -86,7 +84,7 @@ pub struct Sessions {
 }
 
 fn lines(s: &str) -> impl Iterator<Item = &str> { s.split('\n').filter(|l| !l.is_empty()) }
-fn json_of(o: &Out) -> Option<Value> { if o.code == 0 { serde_json::from_str(&o.stdout).ok() } else { None } }
+pub(super) fn json_of(o: &Out) -> Option<Value> { if o.code == 0 { serde_json::from_str(&o.stdout).ok() } else { None } }
 
 const STATE_RANK: fn(&str) -> u8 = |s| match s { "needs-you" => 3, "working" => 2, "idle" => 1, _ => 0 };
 fn status_rank(s: &str) -> Option<u8> { match s { "blocked" => Some(4), "working" => Some(3), "done" => Some(2), "idle" => Some(1), "unknown" => Some(0), _ => None } }
@@ -475,16 +473,15 @@ async fn rex_list(bin: &str) -> Result<Vec<Raw>, String> {
     let mut out = vec![];
     for s in d["sessions"].as_array().cloned().unwrap_or_default() {
         let id = s.str_of("session_id");
-        let (ls, inspect) = (["block", "ls", "-s", id, "--json", "--short=false", "--autostart=false"], ["session", "inspect", id, "--json", "--autostart=false"]);
-        let (blocks, inspect) = tokio::join!(run(bin, &ls, secs(10)), run(bin, &inspect, secs(10)));
+        let blocks = run(bin, &["block", "ls", "-s", id, "--json", "--short=false", "--autostart=false"], secs(10)).await;
         let blocks = json_of(&blocks).and_then(|b| b["blocks"].as_array().cloned()).unwrap_or_default();
-        out.push(Raw { rex_active: json_of(&inspect).and_then(|d| rex_active_block(&d)), ..rex_session(&s, &blocks) });
+        out.push(rex_session(&s, &blocks));
     }
     Ok(out)
 }
 
 // The session's tab as the server has it: the focused pane of its active window.
-fn rex_active_block(inspect: &Value) -> Option<String> {
+pub(super) fn rex_active_block(inspect: &Value) -> Option<String> {
     let w = inspect["windows"].as_array()?.iter().find(|w| w["window_id"] == inspect["active_window_id"])?;
     Some(w["focused_block_id"].as_str()?.to_owned())
 }
