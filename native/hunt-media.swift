@@ -48,6 +48,15 @@ struct Preset {
 struct Video {
   let asset: AVURLAsset, track: AVAssetTrack, desc: CMFormatDescription
   let size: CGSize, shown: CGSize, transform: CGAffineTransform, fps: Float, bytes: Int64, duration: CMTime
+  /// when there is a picture: sound can start before it, outlast it or go on through a gap
+  let seen: [CMTimeRange]
+  var span: CMTimeRange { seen.dropFirst().reduce(seen[0]) { $0.union($1) } }
+  /// a moment with a picture, `k` of the way through them
+  func moment(_ k: Double) -> CMTime {
+    var left = seen.reduce(0) { $0 + $1.duration.seconds } * k
+    for r in seen { if left < r.duration.seconds { return r.start + CMTime(seconds: left, preferredTimescale: 600) }; left -= r.duration.seconds }
+    return seen[0].start
+  }
   let audio: [AVAssetTrack], rest: [AVAssetTrack]
   var transfer: String? { ext(kCMFormatDescriptionExtension_TransferFunction) as? String }
   var hdr: String? {
@@ -101,11 +110,13 @@ struct Video {
     let videos = tracks.filter { $0.mediaType == .video }
     guard let v = videos.first else { throw Refusal("There's no picture in it") }
     if videos.count > 1 { throw Refusal("It has \(videos.count) video tracks, and Hunt would keep only one") }
-    let (descs, natural, t, rate, n) = try await v.load(.formatDescriptions, .naturalSize, .preferredTransform, .nominalFrameRate, .totalSampleDataLength)
+    let (descs, natural, t, rate, n, when) = try await v.load(.formatDescriptions, .naturalSize, .preferredTransform, .nominalFrameRate, .totalSampleDataLength, .segments)
     guard let d = descs.first else { throw Refusal("macOS can't read this video") }
     if descs.count > 1 { throw Refusal("Its picture format changes partway through") }
     let px = CMVideoFormatDescriptionGetDimensions(d) // as stored: anamorphic video shows wider than that
     (track, desc, size, shown, transform, fps, bytes, duration) = (v, d, CGSize(width: Int(px.width), height: Int(px.height)), natural, t, rate, n, dur)
+    seen = when.filter { !$0.isEmpty }.map(\.timeMapping.target)
+    if seen.isEmpty { throw Refusal("There's no picture in it") }
     audio = tracks.filter { $0.mediaType == .audio }
     rest = tracks.filter { $0.mediaType != .audio && $0.mediaType != .video }
   }
@@ -514,12 +525,12 @@ func apart(_ a: CGImage, _ b: CGImage) -> Double {
   }
   return zip(grey(a), grey(b)).reduce(0) { $0 + Double(abs(Int($1.0) - Int($1.1))) } / 2304
 }
-func sameFrames(_ a: AVAsset, _ b: AVAsset, _ d: Double) async throws {
+func sameFrames(_ v: Video, _ b: AVAsset) async throws {
   for k in [0.02, 0.5, 0.95] {
-    let t = CMTime(seconds: d * k, preferredTimescale: 600)
-    let (x, y) = (try await frame(a, t, side: 320), try await frame(b, t, side: 320))
+    let t = v.moment(k)
+    let (x, y) = (try await frame(v.asset, t, side: 320), try await frame(b, t, side: 320))
     let off = apart(x, y)
-    if off > 14 { throw Refusal("The new video doesn't look like the original at \(Int(d * k)) seconds, so Hunt threw it away") }
+    if off > 14 { throw Refusal("The new video doesn't look like the original at \(Int(t.seconds)) seconds, so Hunt threw it away") }
   }
 }
 func size(_ u: URL) -> Int64 { Int64((try? u.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0) }
@@ -578,9 +589,10 @@ func probe(_ u: URL) async throws {
 }
 
 /// Three short stretches at 20, 50 and 80 percent; a short file whole
-func stretches(_ d: CMTime, _ each: Double) -> [CMTimeRange] {
-  if d.seconds <= each * 4 { return [CMTimeRange(start: .zero, duration: d)] }
-  return [0.2, 0.5, 0.8].map { CMTimeRange(start: CMTime(seconds: d.seconds * $0, preferredTimescale: 600), duration: CMTime(seconds: each, preferredTimescale: 600)) }
+func stretches(_ all: CMTimeRange, _ each: Double) -> [CMTimeRange] {
+  let d = all.duration
+  if d.seconds <= each * 4 { return [all] }
+  return [0.2, 0.5, 0.8].map { CMTimeRange(start: all.start + CMTime(seconds: d.seconds * $0, preferredTimescale: 600), duration: CMTime(seconds: each, preferredTimescale: 600)) }
 }
 func trial(_ u: URL, _ p: Preset, _ dir: URL) async throws {
   let before = dir.appendingPathComponent("before.jpg"), after = dir.appendingPathComponent("after.jpg"), whole = size(u)
@@ -588,7 +600,7 @@ func trial(_ u: URL, _ p: Preset, _ dir: URL) async throws {
   case .video(let v):
     if let r = v.refusal() { throw Refusal(r) }
     var was: Int64 = 0, now: Int64 = 0
-    for (n, r) in stretches(v.duration, 2).enumerated() {
+    for (n, r) in stretches(v.span, 2).enumerated() {
       // what the same stretch takes now: a busy scene counts against a busy scene
       let reader = try AVAssetReader(asset: v.asset), o = AVAssetReaderTrackOutput(track: v.track, outputSettings: nil)
       reader.timeRange = r; reader.add(o); reader.startReading()
@@ -598,7 +610,7 @@ func trial(_ u: URL, _ p: Preset, _ dir: URL) async throws {
       _ = try await encode(v, to: part, p, sample: r)
       let made = AVURLAsset(url: part)
       now += try await made.loadTracks(withMediaType: .video).first?.load(.totalSampleDataLength) ?? 0
-      if n == 1 || r.start == .zero {
+      if n == 1 || r == v.span {
         let at = CMTime(seconds: r.duration.seconds / 2, preferredTimescale: 600)
         let x = try await frame(v.asset, r.start + at)
         jpeg(detail(x), before)
@@ -618,7 +630,7 @@ func trial(_ u: URL, _ p: Preset, _ dir: URL) async throws {
   case .sound(let s):
     if let r = s.refusal(p) { throw Refusal(r) }
     var secs = 0.0, now: Int64 = 0
-    for r in stretches(s.duration, 10) {
+    for r in stretches(CMTimeRange(start: .zero, duration: s.duration), 10) {
       let part = dir.appendingPathComponent("sample.m4a")
       try? FileManager.default.removeItem(at: part)
       defer { try? FileManager.default.removeItem(at: part) }
@@ -655,7 +667,7 @@ func compress(_ u: URL, _ to: URL, _ p: Preset) async throws {
     if frames != made.frames || frames == 0 { throw Refusal("The new video is missing frames, so Hunt threw it away") }
     if n.audio.count + made.lost.filter({ $0 == "a sound track" }).count != v.audio.count { throw Refusal("The new video is missing sound, so Hunt threw it away") }
     if let h = v.hdr, n.hdr != h { throw Refusal("The new video lost its HDR, so Hunt threw it away") }
-    try await sameFrames(v.asset, n.asset, v.duration.seconds)
+    try await sameFrames(v, n.asset)
     lost = made.lost + (v.dolby && !n.dolby ? ["Dolby Vision's scene-by-scene tuning"] : [])
   case .sound(let s):
     if let r = s.refusal(p) { throw Refusal(r) }

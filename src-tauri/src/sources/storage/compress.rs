@@ -152,6 +152,8 @@ fn in_use(p: &Path) -> bool {
 }
 
 fn folder(c: &Ctx) -> PathBuf { c.data.join("compress") }
+/// Only its owner's: what is made inside shows a file that may be private
+fn private_dir(p: &Path) -> std::io::Result<()> { use std::os::unix::fs::DirBuilderExt; std::fs::DirBuilder::new().recursive(true).mode(0o700).create(p) }
 
 /// Takes away what a crash or a quit left. A name starts with the pid of the Hunt that made it
 pub(super) fn reclaim(data: &Path) {
@@ -219,7 +221,7 @@ impl Storage {
         reclaim(&c.data);
         let name = format!("{}-{}-{}", std::process::id(), p.sheet, self.compress.next.fetch_add(1, Ordering::Relaxed));
         let dir = folder(c).join(&name);
-        std::fs::create_dir_all(&dir).map_err(|e| ApiErr::new(500, format!("Couldn't make room for a sample: {e}")))?;
+        private_dir(&dir).map_err(|e| ApiErr::new(500, format!("Couldn't make room for a sample: {e}")))?;
         let made = async { if by_ffmpeg(&from) { ff::sample(c, &from, &p.preset, &dir, &mut stop).await } else { media(c, &[s("try"), path, p.preset.clone(), ps(&dir)], &mut stop, |_| {}).await } }.await;
         match made {
             Ok(mut v) => {
@@ -314,7 +316,7 @@ impl Storage {
         // a folder of its own: macOS's writer keeps a second file beside the one it makes
         let dir = folder(c).join(format!("{}-job{}", std::process::id(), job.id));
         let _sweep = Temp(dir.clone());
-        std::fs::create_dir_all(&dir).map_err(|e| format!("Couldn't write in Hunt's data folder: {e}"))?;
+        private_dir(&dir).map_err(|e| format!("Couldn't write in Hunt's data folder: {e}"))?;
         if std::fs::metadata(&dir).map(|m| m.dev()).ok() != Some(job.sig.dev) { return Err("It's on another disk than Hunt's data folder".into()); }
         // the size we expect and a little over, or all of it when nothing was measured
         let need = if job.estimate > 0 { job.estimate + job.estimate / 5 } else { job.sig.len } + 500_000_000;
@@ -375,7 +377,8 @@ impl Storage {
         if Sig::of(&out).as_ref() != Some(&sig) { return Err(ApiErr::gone("The compressed file moved or changed, so Hunt left both alone")); }
         match &*p.choice {
             "discard" => {
-                let _map = self.hold(c).await;
+                let _map = self.hold(c).await; // may load the map, so the file is looked at again
+                if Sig::of(&out).as_ref() != Some(&sig) { return Err(ApiErr::gone("The compressed file moved or changed, so Hunt left both alone")); }
                 safe(&ps(&out), &c.data).map_err(ApiErr::bad)?;
                 trash(&out).map_err(|e| ApiErr::new(500, e))?;
                 self.forget(&ps(&out), self.size_of(&ps(&out))); // a scan since may have it

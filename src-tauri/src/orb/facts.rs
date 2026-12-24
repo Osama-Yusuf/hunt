@@ -34,16 +34,23 @@ impl Fact {
 // ── cleaning ─────────────────────────────────────────────────────────
 const HIDDEN: &str = "[hidden]";
 static SECRETS: LazyLock<Vec<(Regex, &str)>> = LazyLock::new(|| [
-    // scheme://user:pass@host
-    (r"://[^/\s@]+@", "://[hidden]@"),
+    // scheme://user:pass@host: the password may hold an @, or a / when what comes before that isn't a port
+    (r"://[^/\s]+@", "://[hidden]@"),
+    (r"://[^/\s@:]+:[^\s/@]*[^\s/@\d][^\s@]*@", "://[hidden]@"),
+    // -p and the password in one word, before a rule below takes its letters for a flag's name. Digits alone are a port
+    (r"(?i)\b((?:mysql\w*|mariadb[\w-]*|sshpass)\b[^|;&\n]*?\s-p)[^\s=]\S*", "$1[hidden]"),
+    (r"(\s-p)\d[\d.:]*[^\s\d.:/-]\S*", "$1[hidden]"),
     (r"(?i)\b(bearer|basic)\s+[A-Za-z0-9._~+/=-]{6,}", "$1 [hidden]"),
     // --password x, --api-key=x, -u user:pass
     (r#"(?i)(--?[a-z0-9-]*(?:pass|token|secret|key|auth|cred|pwd|cookie|header)[a-z0-9-]*)([= ]+)("[^"]*"|'[^']*'|[^\s"']+)"#, "$1$2[hidden]"),
     (r"(\s-u|--user)([= ]*)[^\s:]+:\S+", "$1$2[hidden]"),
     (r"(\s-p)([^\s\d-]\S{3,})", "$1[hidden]"),
+    // tools whose short flag takes the password as a word of its own; for others -p is a port or a path
+    (r#"(?i)\b((?:sshpass|(?:docker|podman|nerdctl|helm|oras|skopeo|buildah)\b[^|;&\n]*?\slogin)\b[^|;&\n]*?\s-p[ =]+|redis-cli\b[^|;&\n]*?\s-a[ =]*)("[^"]*"|'[^']*'|[^\s"']+)"#, "$1[hidden]"),
     // NAME=value: an environment variable, whatever it holds
     (r#"\b([A-Z][A-Z0-9_]{2,})=("[^"]*"|'[^']*'|[^\s"']+)"#, "$1=[hidden]"),
     (r#"(?i)\b([a-z0-9_-]*(?:password|passwd|secret|token|api[_-]?key))(["']?\s*[:=]\s*)("[^"]*"|'[^']*'|[^\s"',]+)"#, "$1$2[hidden]"),
+    (r#"(?i)\b((?:[a-z0-9]+[_-])*(?:pw|pwd|pass|passphrase)=)("[^"]*"|'[^']*'|[^\s"']+)"#, "$1[hidden]"),
     // well-known token shapes
     (r"\b(?:sk|pk|rk)[-_][A-Za-z0-9_-]{12,}", HIDDEN),
     (r"\b(?:gh[pousr]_|github_pat_|glpat-|xox[a-z]-|npm_|hf_|AIza|AKIA|ASIA)[A-Za-z0-9_-]{8,}", HIDDEN),
@@ -438,9 +445,13 @@ mod tests {
             ("restic -r s3:x --password hunter2 backup", "hunter2"), (concat!("cu", "rl -u bob:pw1234 https://x"), "pw1234"), ("deploy --api-key=abcDEF123 now", "abcDEF123"),
             ("env AWS_REGION=eu-1 DB_URL='postgres://a:b@h/x' run", "postgres"), ("psql postgres://app:s3cr3t@db/x", "s3cr3t"), (concat!("cu", "rl -H 'Authorization: Bearer abc.def.ghi'"), "abc.def.ghi"),
             ("x ghp_0123456789abcdefghij y", "ghp_0123"), ("sk-ant-api03-abcdefghijklmnop", "abcdefgh"), ("t eyJhbGciOiJIUzI1NiJ9.eyJzdWIi.sig", "eyJ"), ("mysql -psecretpw db", "secretpw"),
+            ("sshpass -p examplePassword ssh h", "examplePassword"), ("sshpass -v -p 'two words' ssh h", "words"), ("docker login -u bob -p 12345678 ghcr.io", "12345678"), ("helm registry login x -p hunter2pw", "hunter2pw"), ("redis-cli -h x -a pw99 ping", "pw99"), ("redis-cli -aabc123 ping", "abc123"),
+            ("mysql -u root -p1234secret times out", "1234secret"), ("mysql -p123456 db", "123456"), ("sshpass -p1abc ssh h", "1abc"), ("tool -p9lives x", "9lives"), ("export pw=abc", "abc"), ("db_pass='a b'", "a b"),
+            (concat!("postgres://app:p@ss", "w0rd@db.local/x"), "w0rd"), (concat!("postgres://app:pa/", "ss@db/x"), "ss@"),
             ("sha d41d8cd98f00b204e9800998ecf8427e", "d41d8"), ("k 9fKx72LmQpZr81TuVw03AbCdEf45GhIjKlMn", "9fKx"), ("my_password: letmein", "letmein"), (r#"{"password":"xy1", "a": 1}"#, "xy1"), ("{'api_key' : 'xy2'}", "xy2"),
         ] { let r = redact(s); assert!(!r.contains(gone) && r.contains("[hidden]"), "{s} -> {r}"); }
-        for s in ["npm run dev -- --port 3000", "k8s_worker_storefront-worker-55f6b-l9d2c_default", "cd ~/Projects/site && git pull -q", "node -p 3000"] { assert_eq!(redact(s), s); }
+        for s in ["npm run dev -- --port 3000", "k8s_worker_storefront-worker-55f6b-l9d2c_default", "cd ~/Projects/site && git pull -q", "node -p 3000", "ssh -p 2222 me", "docker run -p 8080:80 nginx", "docker login ghcr.io; ssh -p 2222 me", "mkdir -p a/b", "docker run -p8080:80/tcp nginx", "docker run -p 127.0.0.1:80:80 x", "ssh -p2222 me", "http://localhost:3000/@vite/client", "tests pass: 3 of 4"] { assert_eq!(redact(s), s); }
+        assert_eq!(redact("mysql -u root -p1234secret times out"), "mysql -u root -p[hidden] times out");
         // the pairing command of a machine that's still connecting holds its token
         let mut d = demo();
         d.jobs["jobs"][0]["program"] = json!("/bin/x --token abcdef123456 TOKEN=zzz");

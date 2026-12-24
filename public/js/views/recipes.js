@@ -49,7 +49,8 @@
       fields: [dir('dir', 'Folder', '~/Desktop'), days(14)], sched: { kind: 'daily', time: '12:30' }, dry: ['Preview', 'go'], label: v => `screenshots ${tail(v.dir)}` },
     { id: 'weekly', category: 'tidy', name: 'Weekly cache clean', blurb: 'npm, pnpm, Yarn, Bun, pip, uv and CocoaPods in one switch. Already built into Hunt.', icon: IC.week, tint: '#14b8a6', tags: ['Settings'] },
     { id: 'docker', category: 'dev', name: 'Prune Docker', blurb: 'Build cache and leftovers go. Volumes and running containers stay.', icon: () => brand('docker'), tint: '#2496ed', tags: ['docker'],
-      fields: [what('Prune', ['build', 'Build cache'], ['all', 'Also stopped containers and dangling images']), days(14, 'Older than')], sched: weekly('09:00', 1), dry: ['Show disk use', 'raw'] },
+      fields: [what('Prune', ['build', 'Build cache'], ['all', 'Also stopped containers and dangling images']), days(14, 'Older than', 'A container counts from the day it stopped.')], sched: weekly('09:00', 1), dry: ['Preview', 'raw'],
+      about: 'Files kept inside a stopped container go with it. Volumes stay.' },
     { id: 'xcode', category: 'dev', name: 'Clear DerivedData', blurb: 'Builds of projects you stopped opening move to the Trash.', icon: IC.hammer, tint: '#147efb', tags: ['Xcode', 'Trash'],
       fields: [days(30)], sched: weekly('09:30', 1), dry: ['Preview', 'go'] },
     { id: 'simulators', category: 'dev', name: 'Remove dead simulators', blurb: 'Deletes simulators whose iOS version is no longer installed.', icon: IC.phone, tint: '#8e9aab', tags: ['Xcode'],
@@ -259,18 +260,18 @@
     };
 
     // ── dry run: read only, stopped when you leave ──
-    function stop() { if (running) { running = false; sourceAction('jobs', 'tryStop', {}, () => {}); } }
+    function stop() { if (running) { sourceAction('jobs', 'tryStop', { run: running }, () => {}); running = ''; } }
     async function dry() {
       if (!check || check.error || check.missing?.length) throw new Error(check?.error || 'Fill in the fields first');
       const out = $('.rc-out'), say = (t, x, cls = '') => { out.hidden = false; out.className = `gal-sec rc-out ${cls}`; out.querySelector('h4').innerHTML = `${esc(t)}${cls === 'busy' ? ' <button type="button" class="linkish" data-stop>Stop</button>' : ''}`; out.querySelector('pre').textContent = x; };
       const at = n;
       say('Looking…', ' ', 'busy');
       out.scrollIntoView({ block: 'center' });
-      running = true;
+      const run = running = Math.random().toString(36).slice(2);
       let error;
-      const res = await sourceAction('jobs', 'recipeTry', { id: r.id, params: params() }, m => { error = m; });
-      const stopped = !running;
-      running = false;
+      const res = await sourceAction('jobs', 'recipeTry', { id: r.id, params: params(), run }, m => { error = m; });
+      const stopped = running !== run;
+      if (!stopped) running = '';
       if (dead || at !== n || !out.isConnected) return;
       if (stopped) { out.hidden = true; return; }
       const o = res ? outcome(r.dry[1], res) : { bad: true, title: 'That didn’t work', text: error };

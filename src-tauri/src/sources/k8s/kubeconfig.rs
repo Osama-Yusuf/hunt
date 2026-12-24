@@ -31,8 +31,8 @@ type Item = (&'static str, Value);
 pub enum Change<'a> {
     /// add these items, or replace the ones with their names
     Put(&'a [Item]),
-    /// take out these names
-    Drop(&'a [(&'static str, String)]),
+    /// take out these names; true: and the default context, which was one of them
+    Drop(&'a [(&'static str, String)], bool),
     Current(&'a str),
 }
 
@@ -47,7 +47,7 @@ pub fn local(cluster: &Value) -> bool {
 
 /// The same cluster, by its certificate authority: a loopback address and a name can be another engine's.
 /// minikube writes the authority as a path or inline, and has one profile per name.
-fn same_cluster(a: &Value, b: &Value) -> bool {
+pub fn same_cluster(a: &Value, b: &Value) -> bool {
     let ca = |v: &Value| ["certificate-authority-data", "certificate-authority"].iter().find_map(|k| v["cluster"][*k].as_str().map(String::from));
     let mini = |v: &Value| v["cluster"]["extensions"].as_array().is_some_and(|x| x.iter().any(|x| x["extension"]["provider"] == "minikube.sigs.k8s.io"));
     local(a) && local(b) && (ca(a).is_some() && ca(a) == ca(b) || mini(a) && mini(b) && a["name"] == b["name"])
@@ -171,11 +171,12 @@ fn change(text: &str, before: &Value, c: &Change) -> Result<(String, Value), Str
                 want[*l].as_array_mut().unwrap().push(item.clone());
             }
         }
-        Change::Drop(names) => {
+        Change::Drop(names, default) => {
             for (l, name) in *names {
                 if *l == "clusters" && named(before, l, &json!(name)).is_some_and(|c| !local(c)) { return Err(format!("its cluster {name} isn't on this Mac")); }
                 drop(&mut want, &mut t, l, name);
             }
+            if *default { t = set_current(&t, ""); want["current-context"] = json!(""); }
         }
         Change::Current(name) => { t = set_current(&t, name); want["current-context"] = json!(name); }
     }
@@ -218,40 +219,55 @@ async fn lock(path: &Path) -> ApiResult<Lock> {
     Err(ApiErr::new(409, format!("Another program is changing your kubeconfig. If none is, delete {} and try again.", p.display())))
 }
 
-/// Make one change to one file: locked, checked with kubectl, backed up, then swapped in whole
-pub async fn edit(kc: &str, path: &Path, data: &Path, c: Change<'_>) -> ApiResult<()> {
-    let io = |e: std::io::Error| ApiErr::new(500, format!("Couldn't save {}: {e}", path.display()));
-    if let Some(d) = path.parent().filter(|d| !d.exists()) { std::fs::DirBuilder::new().recursive(true).mode(0o700).create(d).map_err(io)?; }
-    let _lock = lock(path).await?;
+/// A file's new text beside it, checked with kubectl and not yet in place
+struct Staged { path: PathBuf, real: PathBuf, was: Option<Vec<u8>>, new: tempfile::NamedTempFile, _lock: Lock }
+
+fn unsaved(path: &Path) -> impl Fn(std::io::Error) -> ApiErr + '_ { move |e| ApiErr::new(500, format!("Couldn't save {}: {e}", path.display())) }
+
+async fn stage(kc: &str, path: &Path, c: &Change<'_>) -> ApiResult<Option<Staged>> {
+    let io = unsaved(path);
+    if let Some(d) = path.parent().filter(|d| !d.exists()) { std::fs::DirBuilder::new().recursive(true).mode(0o700).create(d).map_err(&io)?; }
+    let lock = lock(path).await?;
     let exists = path.exists();
     if !writable(path) { return Err(ApiErr::new(409, format!("{} is read-only.", path.display()))); }
-    let real = if exists { path.canonicalize().map_err(io)? } else { path.to_path_buf() }; // a symlinked dotfile stays a symlink
-    let bytes = if exists { std::fs::read(&real).map_err(io)? } else { vec![] };
+    let real = if exists { path.canonicalize().map_err(&io)? } else { path.to_path_buf() }; // a symlinked dotfile stays a symlink
+    let bytes = if exists { std::fs::read(&real).map_err(&io)? } else { vec![] };
     let text = std::str::from_utf8(&bytes).map_err(|_| ApiErr::new(500, format!("{} isn't plain text", path.display())))?;
     let before = if text.trim().is_empty() { json!({}) } else { read(kc, &real).await? };
-    let (new, want) = change(text, &before, &c).map_err(|why| ApiErr::new(409, format!("Left {} alone: {why}.", path.display())))?;
-    if new == text && same(&before, &want) { return Ok(()); }
+    let (new, want) = change(text, &before, c).map_err(|why| ApiErr::new(409, format!("Left {} alone: {why}.", path.display())))?;
+    if new == text && same(&before, &want) { return Ok(None); }
     let dir = real.parent().ok_or_else(|| ApiErr::new(500, "Unexpected kubeconfig path"))?;
-    let mut staged = tempfile::NamedTempFile::new_in(dir).map_err(io)?; // 0600
-    staged.write_all(new.as_bytes()).map_err(io)?;
+    let mut staged = tempfile::NamedTempFile::new_in(dir).map_err(&io)?; // 0600
+    staged.write_all(new.as_bytes()).map_err(&io)?;
     if exists {
         // the file keeps its mode, but one that now holds a cluster's private key is only its owner's
-        let mode = std::fs::metadata(&real).map_err(io)?.permissions().mode() & if matches!(c, Change::Put(_)) { 0o700 } else { 0o777 };
-        std::fs::set_permissions(staged.path(), std::fs::Permissions::from_mode(mode)).map_err(io)?;
+        let mode = std::fs::metadata(&real).map_err(&io)?.permissions().mode() & if matches!(c, Change::Put(_)) { 0o700 } else { 0o777 };
+        std::fs::set_permissions(staged.path(), std::fs::Permissions::from_mode(mode)).map_err(&io)?;
     }
-    staged.as_file().sync_all().map_err(io)?;
+    staged.as_file().sync_all().map_err(&io)?;
     if !same(&read(kc, staged.path()).await?, &want) {
         return Err(ApiErr::new(500, format!("Left {} alone: its layout is one Hunt can't edit safely.", path.display())));
     }
-    if exists {
-        std::fs::DirBuilder::new().recursive(true).mode(0o700).create(data.join("kube-backup")).map_err(io)?;
-        let key: String = real.to_string_lossy().trim_start_matches('/').chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' { c } else { '_' }).collect();
-        crate::sources::jobs::backup_in(&data.join("kube-backup"), &key, &bytes)?;
-        if std::fs::read(&real).map_err(io)? != bytes { return Err(ApiErr::new(409, "Your kubeconfig changed while Hunt was reading it. Try again.")); }
+    Ok(Some(Staged { path: path.into(), real, was: exists.then_some(bytes), new: staged, _lock: lock }))
+}
+
+/// One change per file, each locked, checked with kubectl and backed up, then all swapped in whole.
+/// A file that can't take its change leaves the others as they were
+async fn edit_all(kc: &str, data: &Path, edits: &[(PathBuf, Change<'_>)]) -> ApiResult<()> {
+    let mut ready = vec![];
+    for (p, c) in edits { ready.extend(stage(kc, p, c).await?); }
+    for s in &ready {
+        let (Some(was), io) = (&s.was, unsaved(&s.path)) else { continue };
+        std::fs::DirBuilder::new().recursive(true).mode(0o700).create(data.join("kube-backup")).map_err(&io)?;
+        let key: String = s.real.to_string_lossy().trim_start_matches('/').chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' { c } else { '_' }).collect();
+        crate::sources::jobs::backup_in(&data.join("kube-backup"), &key, was)?;
+        if std::fs::read(&s.real).map_err(&io)? != *was { return Err(ApiErr::new(409, "Your kubeconfig changed while Hunt was reading it. Try again.")); }
     }
-    staged.persist(&real).map_err(|e| io(e.error))?;
+    for s in ready { s.new.persist(&s.real).map_err(|e| unsaved(&s.path)(e.error))?; }
     Ok(())
 }
+
+async fn edit(kc: &str, path: &Path, data: &Path, c: Change<'_>) -> ApiResult<()> { edit_all(kc, data, &[(path.into(), c)]).await }
 
 /// The file and its folder take a write: the save is a rename, which a read-only file alone wouldn't stop
 fn writable(path: &Path) -> bool {
@@ -302,8 +318,8 @@ pub async fn put(kc: &str, files: &[PathBuf], data: &Path, e: &Entry, current: b
         if !["cluster", "user", "extensions"].contains(&k.as_str()) { e.context["context"][k] = v.clone(); }
     }
     let homes = homes(kc, files, e.items().into_iter().map(|(l, item)| (l, item.str_of("name").to_string(), item)).collect()).await?;
-    if homes.len() > 1 { if let Some(h) = homes.iter().find(|h| !writable(&h.0)) { return Err(ApiErr::new(409, format!("{} is read-only.", h.0.display()))); } } // all or nothing
-    for (p, items) in &homes { edit(kc, p, data, Change::Put(&items.iter().map(|(l, _, v)| (*l, v.clone())).collect::<Vec<_>>())).await?; }
+    let items: Vec<(PathBuf, Vec<Item>)> = homes.into_iter().map(|(p, all)| (p, all.into_iter().map(|(l, _, v)| (l, v)).collect())).collect();
+    edit_all(kc, data, &items.iter().map(|(p, i)| (p.clone(), Change::Put(i))).collect::<Vec<_>>()).await?;
     if current {
         if let Err(why) = set_default(kc, files, data, &name).await {
             if old.is_none() { remove(kc, files, data, &name).await?; }
@@ -320,7 +336,7 @@ pub async fn set_default(kc: &str, files: &[PathBuf], data: &Path, ctx: &str) ->
     edit(kc, at, data, Change::Current(ctx)).await
 }
 
-/// Take out a context, and its cluster and user when no context in any file uses them
+/// Take out a context, and its cluster and user when no other context needs them, not even one an earlier file hides
 pub async fn remove(kc: &str, files: &[PathBuf], data: &Path, ctx: &str) -> ApiResult<()> {
     let all = merged(kc, files).await?;
     let Some(it) = named(&all, "contexts", &json!(ctx)) else { return Ok(()) };
@@ -333,14 +349,24 @@ pub async fn remove(kc: &str, files: &[PathBuf], data: &Path, ctx: &str) -> ApiR
     let mut names = vec![("contexts", ctx.to_string(), Value::Null)];
     for (l, field) in [("clusters", "cluster"), ("users", "user")] {
         let id = &it["context"][field];
-        if !all["contexts"].as_array().into_iter().flatten().any(|o| o["name"] != ctx && o["context"][field] == *id) { if let Some(id) = id.as_str().filter(|id| named(&all, l, &json!(id)).is_some()) { names.push((l, id.into(), Value::Null)); } }
+        let uses = |v: &Value, but: bool| v["contexts"].as_array().into_iter().flatten().any(|o| !(but && o["name"] == ctx) && o["context"][field] == *id);
+        // the file that holds it may have contexts of its own that the merged list doesn't show
+        let first = |l: &str, n: &Value| defs.iter().position(|(_, v)| named(v, l, n).is_some());
+        let at = first(l, id);
+        if uses(&all, true) || at.is_some_and(|i| uses(&defs[i].1, at == first("contexts", &json!(ctx)))) { continue; }
+        if let Some(id) = id.as_str().filter(|_| at.is_some()) { names.push((l, id.into(), Value::Null)); }
     }
     // a name an earlier file defines can be someone else's in a later one: only the one in use goes
-    for (p, names) in homes(kc, files, names).await? { edit(kc, &p, data, Change::Drop(&names.into_iter().map(|(l, n, _)| (l, n)).collect::<Vec<_>>())).await?; }
+    let mut drops: Vec<(PathBuf, Vec<(&'static str, String)>, bool)> = homes(kc, files, names).await?.into_iter().map(|(p, n)| (p, n.into_iter().map(|(l, n, _)| (l, n)).collect(), false)).collect();
     // Clear a default that named it, unless that would let a later file's own default take over unasked
     let on: Vec<_> = defs.iter().filter(|(_, v)| !v.str_of("current-context").is_empty()).collect();
-    if on.iter().all(|(_, v)| v["current-context"] == ctx) { for (p, _) in on { edit(kc, p, data, Change::Current("")).await?; } }
-    Ok(())
+    if on.iter().all(|(_, v)| v["current-context"] == ctx) {
+        for (p, _) in on {
+            // KUBECONFIG can name one file twice, by a link
+            match drops.iter_mut().find(|d| d.0.canonicalize().ok() == p.canonicalize().ok()) { Some(d) => d.2 = true, None => drops.push((p.to_path_buf(), vec![], true)) }
+        }
+    }
+    edit_all(kc, data, &drops.iter().map(|(p, n, default)| (p.clone(), Change::Drop(n, *default))).collect::<Vec<_>>()).await
 }
 
 #[cfg(test)]
@@ -348,6 +374,12 @@ mod tests {
     use super::*;
 
     const REAL: &str = "# mine, by hand\napiVersion: v1\nclusters:\n- cluster:\n    server: https://prod.example.com # keep\n  name: prod\n- name: \"zed\"\n  cluster: {server: https://z.example.com}\n\n# people\ncontexts:\n- context:\n    cluster: prod\n    user: me\n    namespace: web\n  name: prod\n- context: {cluster: zed, user: me}\n  name: a-first\ncurrent-context: prod\nkind: Config\npreferences: {}\nusers:\n- name: me\n  user:\n    token: abc+/=\n";
+    /// This Mac's kubectl. Without one there is nothing to test against, but CI has to have it
+    fn kubectl() -> Option<String> {
+        let kc = crate::util::find_bin("kubectl");
+        assert!(kc.is_some() || std::env::var_os("CI").is_none(), "CI needs kubectl: these tests check nothing without it");
+        kc
+    }
     fn entry(name: &str) -> Entry {
         Entry { cluster: json!({ "name": name, "cluster": { "server": "https://127.0.0.1:6443", "certificate-authority-data": "QUJDREU+Lz8=" } }),
             context: json!({ "name": name, "context": { "cluster": name, "user": name } }), user: json!({ "name": name, "user": { "client-key-data": "S0VZ" } }) }
@@ -368,7 +400,7 @@ mod tests {
             assert_eq!(want["current-context"], "prod");
             let mut both = prod();
             for (l, i) in e.items() { both[l].as_array_mut().unwrap().push(i.clone()); }
-            assert_eq!(change(&t, &both, &Change::Drop(&all("kind-dev"))).unwrap().0, text, "byte for byte");
+            assert_eq!(change(&t, &both, &Change::Drop(&all("kind-dev"), false)).unwrap().0, text, "byte for byte");
         }
     }
 
@@ -378,7 +410,7 @@ mod tests {
         let (t, _) = change("", &json!({}), &Change::Put(&e.items())).unwrap();
         let t = set_current(&t, "k3d-dev");
         assert!(t.contains("contexts:\n- name: k3d-dev\n") && t.contains("current-context: k3d-dev\n"), "{t}");
-        let (gone, _) = change(&t, &json!({ "current-context": "k3d-dev", "clusters": [e.cluster], "contexts": [e.context], "users": [e.user] }), &Change::Drop(&all("k3d-dev"))).unwrap();
+        let (gone, _) = change(&t, &json!({ "current-context": "k3d-dev", "clusters": [e.cluster], "contexts": [e.context], "users": [e.user] }), &Change::Drop(&all("k3d-dev"), false)).unwrap();
         assert!(gone.contains("contexts: []\n") && gone.contains("clusters: []\n"), "{gone}");
         assert!(insert("clusters: [{name: a}]\n", "clusters", &e.cluster).is_err(), "one-line lists are left alone");
         assert_eq!(insert("users: null", "users", &json!({ "name": "x" })).unwrap(), "users:\n- name: x\n");
@@ -387,7 +419,7 @@ mod tests {
     #[test]
     fn nothing_that_belongs_to_another_cluster_is_touched() {
         assert!(clash(&prod(), &entry("prod")).is_some(), "a remote cluster of that name");
-        assert!(change(REAL, &prod(), &Change::Drop(&all("prod"))).is_err(), "a remote context is never removed");
+        assert!(change(REAL, &prod(), &Change::Drop(&all("prod"), false)).is_err(), "a remote context is never removed");
         let mut shared = entry("minikube");
         shared.user["name"] = json!("me");
         shared.context["context"]["user"] = json!("me");
@@ -400,7 +432,7 @@ mod tests {
     // the whole path, with the real kubectl when this Mac has one
     #[tokio::test]
     async fn several_files_symlinks_and_backups() {
-        let Some(kc) = crate::util::find_bin("kubectl") else { return };
+        let Some(kc) = kubectl() else { return };
         let d = tempfile::tempdir().unwrap();
         let (a, b, link, data) = (d.path().join("a"), d.path().join("b"), d.path().join("link"), d.path().join("data"));
         std::fs::write(&a, REAL).unwrap();
@@ -436,7 +468,7 @@ mod tests {
     // one entry split over two files, with a second context sharing its user from the other one
     #[tokio::test]
     async fn an_entry_split_over_files_stays_split() {
-        let Some(kc) = crate::util::find_bin("kubectl") else { return };
+        let Some(kc) = kubectl() else { return };
         let d = tempfile::tempdir().unwrap();
         let (a, b, data) = (d.path().join("a"), d.path().join("b"), d.path().join("data"));
         std::fs::write(&a, "clusters:\n- name: dev\n  cluster:\n    server: https://127.0.0.1:1\n    certificate-authority-data: QUJDREU+Lz8=\n").unwrap();
@@ -456,6 +488,51 @@ mod tests {
 
     // two engines can each have a kind cluster of one name, and a later file can reuse a name
     #[tokio::test]
+    async fn all_files_change_or_none() {
+        let Some(kc) = kubectl() else { return };
+        let d = tempfile::tempdir().unwrap();
+        let (a, b, data, e) = (d.path().join("a"), d.path().join("b"), d.path().join("data"), entry("kind-dev"));
+        edit(&kc, &a, &data, Change::Put(&e.items()[..2])).await.unwrap();
+        std::fs::write(&b, json!({ "apiVersion": "v1", "kind": "Config", "users": [e.user] }).to_string()).unwrap();
+        let (files, was) = ([a.clone(), b.clone()], std::fs::read(&a).unwrap());
+        let mut new = e.clone();
+        new.cluster["cluster"]["server"] = json!("https://127.0.0.1:7000");
+        new.user["user"]["client-key-data"] = json!("TkVX");
+        assert!(put(&kc, &files, &data, &new, false).await.is_err() && remove(&kc, &files, &data, "kind-dev").await.is_err());
+        assert_eq!(std::fs::read(&a).unwrap(), was, "the JSON file refused, so the other stays");
+    }
+
+    #[tokio::test]
+    async fn a_hidden_context_keeps_its_user() {
+        let Some(kc) = kubectl() else { return };
+        let d = tempfile::tempdir().unwrap();
+        let (a, b, data) = (d.path().join("a"), d.path().join("b"), d.path().join("data"));
+        std::fs::write(&a, "contexts:\n- name: other\n  context: {cluster: gone, user: gone}\n").unwrap();
+        std::fs::write(&b, "contexts:\n- name: other\n  context: {cluster: prod, user: kind-dev}\n").unwrap();
+        edit(&kc, &b, &data, Change::Put(&entry("kind-dev").items())).await.unwrap();
+        remove(&kc, &[a, b.clone()], &data, "kind-dev").await.unwrap();
+        let v = read(&kc, &b).await.unwrap();
+        assert_eq!((v["users"][0]["name"].as_str(), v["users"].as_array().unwrap().len(), v["contexts"].as_array().unwrap().len()), (Some("kind-dev"), 1, 1));
+        assert!(named(&v, "clusters", &json!("kind-dev")).is_none(), "nothing else uses the cluster");
+    }
+
+    // KUBECONFIG names one file twice: the entries and the default both go
+    #[tokio::test]
+    async fn one_file_by_two_names() {
+        let Some(kc) = kubectl() else { return };
+        let d = tempfile::tempdir().unwrap();
+        let (a, link, data) = (d.path().join("a"), d.path().join("link"), d.path().join("data"));
+        edit(&kc, &a, &data, Change::Put(&entry("kind-dev").items())).await.unwrap();
+        edit(&kc, &a, &data, Change::Current("kind-dev")).await.unwrap();
+        std::os::unix::fs::symlink(&a, &link).unwrap();
+        // two definitions of the default are refused; one of something else goes whole
+        assert!(remove(&kc, &[link.clone(), a.clone()], &data, "kind-dev").await.is_err());
+        edit(&kc, &a, &data, Change::Current("")).await.unwrap();
+        remove(&kc, &[link, a.clone()], &data, "kind-dev").await.unwrap();
+        assert!(!std::fs::read_to_string(&a).unwrap().contains("6443"));
+    }
+
+    #[tokio::test]
     async fn names_alone_never_decide() {
         let mut other = entry("dev");
         other.cluster["cluster"]["certificate-authority-data"] = json!("T1RIRVI=");
@@ -463,7 +540,7 @@ mod tests {
         assert!(clash(&v(&other), &entry("dev")).is_some(), "same name, another authority");
         assert!(clash(&v(&entry("dev")), &entry("dev")).is_none());
         assert!(clash(&json!({ "users": [{ "name": "dev", "user": { "token": "mine" } }] }), &entry("dev")).is_some(), "a user kept without a context");
-        let Some(kc) = crate::util::find_bin("kubectl") else { return };
+        let Some(kc) = kubectl() else { return };
         let d = tempfile::tempdir().unwrap();
         let (a, b, data) = (d.path().join("a"), d.path().join("b"), d.path().join("data"));
         let later = "clusters:\n- name: prod\n  cluster:\n    server: https://prod.example.com\ncontexts:\n- name: dev\n  context:\n    cluster: prod\n    user: \"\"\n";

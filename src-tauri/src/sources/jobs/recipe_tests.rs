@@ -63,7 +63,7 @@ fn every_recipe_builds_a_line_both_schedulers_can_carry() {
     let (j, data, _, _, _) = setup("rcall");
     for (id, p) in all() {
         let b = j.recipe(id, &p, false).unwrap_or_else(|e| panic!("{id}: {e}"));
-        assert!(b.missing.is_empty() && !b.command.contains('\n') && !b.command.contains(" rm ") && !b.command.contains("/rm "), "{id}: {}", b.command);
+        assert!(b.missing.is_empty() && !b.command.contains('\n') && !b.command.replace(" container rm ", "").contains(" rm ") && !b.command.contains("/rm "), "{id}: {}", b.command);
         let c = j.recipe_check(&json!({ "id": id, "params": p, "scheduler": "launchd" }), false).unwrap();
         // the temp folder's own path is long: a real home fits (asserted on the demo's)
         assert_eq!(c["command"], b.command, "{id}");
@@ -149,6 +149,75 @@ fn hostile_names_are_only_ever_names() {
     assert!(line(&b, "launchd", "x").is_ok() && line(&b, "cron", "x").is_err());
     let long = Built { command: "x".repeat(1000), dry: String::new(), missing: vec![], note: String::new(), path: "/bin".into() };
     assert!(line(&long, "cron", "x").is_err(), "cron cuts long lines");
+    std::fs::remove_dir_all(data.parent().unwrap()).unwrap();
+}
+
+/// A folder that became a link since the job was made is not followed, either way
+#[test]
+fn a_backup_never_follows_a_swapped_folder() {
+    if !isolated("a_backup_never_follows_a_swapped_folder") { return; }
+    let (j, data, _, _, _) = setup("rcswap");
+    let h = j.home.clone();
+    let (from, to, other) = (h.join("Documents"), h.join("Backups/Documents"), h.join("Other"));
+    std::fs::write(from.join("notes.txt"), "mine").unwrap();
+    std::fs::create_dir_all(&other).unwrap();
+    std::fs::write(other.join("notes.txt"), "theirs").unwrap();
+    let b = j.recipe("backup", &json!({ "from": "~/Documents", "to": "~/Backups/Documents" }), false).unwrap();
+    let z = j.recipe("zip", &json!({ "from": "~/Documents", "to": "~/Backups", "keep": 1 }), false).unwrap();
+    let o = go(&j, &b.dry);
+    assert!(o.code == 0 && o.stdout.contains("notes.txt") && !to.exists(), "a preview makes nothing: {}{}", o.stdout, o.stderr);
+    assert_eq!(go(&j, &b.command).code, 0);
+    assert_eq!(std::fs::read_to_string(to.join("notes.txt")).unwrap(), "mine");
+    for new in ["~/Backups/n1//deep", "~/Backups/n2/./deep/"] {
+        let c = j.recipe("backup", &json!({ "from": "~/Documents", "to": new }), false).unwrap().command;
+        for _ in 0..2 { let o = go(&j, &c); assert_eq!(o.code, 0, "{new}: {}{}", o.stdout, o.stderr); }
+    }
+    std::fs::rename(&to, h.join("moved")).unwrap();
+    std::os::unix::fs::symlink(&other, &to).unwrap();
+    for cmd in [&b.command, &b.dry] { let o = go(&j, cmd); assert!(o.code == 1 && o.stdout.contains("The backup folder moved"), "{}{}", o.stdout, o.stderr); }
+    assert_eq!(std::fs::read_to_string(other.join("notes.txt")).unwrap(), "theirs");
+    std::fs::remove_file(&to).unwrap();
+    std::fs::rename(&from, h.join("Documents2")).unwrap();
+    std::os::unix::fs::symlink(&other, &from).unwrap();
+    for cmd in [&b.command, &b.dry, &z.command] { let o = go(&j, cmd); assert!(o.code == 1 && o.stdout.contains("The folder moved"), "{}{}", o.stdout, o.stderr); }
+    assert!(!to.exists());
+    std::fs::remove_dir_all(data.parent().unwrap()).unwrap();
+}
+
+/// Stop means one window's run: another's goes on, and one still waiting never starts
+#[test]
+fn stop_only_stops_its_own_run() {
+    let started = Mutex::new(false);
+    let out = run_try("rc-a", || { *started.lock().unwrap() = true; stop_try("rc-b"); Out { stdout: "a".into(), ..Default::default() } });
+    assert!(out.stdout == "a" && *started.lock().unwrap());
+    let out = run_try("rc-b", || panic!("stopped while it waited"));
+    assert_eq!((out.code, out.stderr.as_str()), (-1, "Stopped"));
+}
+
+/// A container made long ago and stopped yesterday stays; Docker itself is a stub
+#[test]
+fn docker_goes_by_when_a_container_stopped() {
+    if !isolated("docker_goes_by_when_a_container_stopped") { return; }
+    let (j, data, _, _, log) = setup("rcdocker");
+    let day = |n: u32| real_run("/bin/date", &["-u", &format!("-v-{n}d"), "+%Y-%m-%dT%H:%M:%S.123Z"], None).stdout.trim().to_string();
+    let stub = j.bins.as_ref().unwrap().join("docker");
+    let list = |rows: &str| std::fs::write(&stub, format!("#!/bin/sh\necho \"$*\" >> '{}'\ncase \"$1\" in ps) [ -z '{rows}' ] || echo ids;; inspect) printf '%b' '{rows}';; esac\n", log.display())).unwrap();
+    let b = j.recipe("docker", &json!({ "days": 14, "what": "all" }), false).unwrap();
+    list(&format!("aaa /old {}\\nbbb /db {}\\nccc /edge {}\\n", day(20), day(1), day(14)));
+    let o = go(&j, &b.dry);
+    assert!(o.code == 0 && o.stdout.contains("old  stopped ") && !o.stdout.contains("db ") && !o.stdout.contains("edge "), "{}{}", o.stdout, o.stderr);
+    assert!(!std::fs::read_to_string(&log).unwrap().contains("rm"), "a preview removes nothing");
+    let o = go(&j, &b.command);
+    let said = std::fs::read_to_string(&log).unwrap();
+    assert_eq!(o.code, 0, "{}{}", o.stdout, o.stderr);
+    assert_eq!(said.lines().filter(|l| l.starts_with("container")).collect::<Vec<_>>(), ["container rm aaa"], "{said}");
+    assert!(said.contains("image prune -f --filter until=336h") && said.contains("builder prune -f --filter until=336h") && !said.contains("system prune"), "{said}");
+    // none stopped: the rest is still pruned
+    std::fs::remove_file(&log).unwrap();
+    list("");
+    assert_eq!(go(&j, &b.command).code, 0);
+    let said = std::fs::read_to_string(&log).unwrap();
+    assert!(!said.contains("inspect") && !said.contains("container rm") && said.contains("builder prune"), "{said}");
     std::fs::remove_dir_all(data.parent().unwrap()).unwrap();
 }
 

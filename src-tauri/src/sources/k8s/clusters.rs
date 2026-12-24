@@ -181,7 +181,7 @@ fn linked(cfg: &Value, x: &Value) -> bool {
 
 /// The same, certain enough to delete the entry by: the port has to match. minikube takes a new one
 /// on each start, but its keys sit in the profile's own folder.
-/// ponytail: two engines with one name and one port would fool it; compare authorities if that ever happens.
+/// Two engines can share a name and a port: `Env::vouched` tells those apart.
 fn owns(cfg: &Value, x: &Value) -> bool {
     let key = Entry::of(cfg, x.str_of("context")).map(|e| e.user["user"].str_of("client-key").to_string()).unwrap_or_default();
     linked(cfg, x) && if x["tool"] == "minikube" { key.contains(&format!("/profiles/{}/", x.str_of("name"))) } else { x["api"].as_array().is_some_and(|a| !a.is_empty()) }
@@ -386,6 +386,16 @@ impl Env {
         }
         let v = kubecfg::read(&self.kc, &self.own()).await.map_err(|e| e.msg)?;
         Entry::of(&v, &context(self.tool, &self.name)).ok_or_else(|| "The new cluster's kubeconfig has no context".into())
+    }
+
+    /// Is the context of this name in `cfg` this very cluster's, by its certificate authority?
+    /// ponytail: a stopped one can't say, so there `owns` alone decides; read the authority from its container if that ever fools it
+    async fn vouched(&self, cfg: &Value) -> bool {
+        if self.tool == "minikube" { return true; }
+        match (Entry::of(cfg, &context(self.tool, &self.name)), self.kubeconfig().await) {
+            (Some(theirs), Ok(own)) => kubecfg::same_cluster(&theirs.cluster, &own.cluster),
+            _ => true,
+        }
     }
 
     /// Until every node says Ready, or five minutes
@@ -636,9 +646,9 @@ impl Clusters {
                 tokio::spawn(work(job.clone(), move |job| async move {
                     let r = if f.tool == "orbstack" { env.orbstack(&job, f.default).await } else { env.create(&job, &f, file, args).await };
                     if r.is_err() && f.tool != "orbstack" {
-                        // the name was free when this began, so everything under it now is this run's
+                        // the name was free when this began, so everything under it now is this run's, unless someone took it since
                         let log = log_of(&job);
-                        if log.iter().any(|l| l.contains("already exist") && l.contains("cluster")) { return r; }
+                        if someone_elses(&log) { return r; }
                         if job.stopped() { job.set("detail", json!("Cleaning up")); }
                         let why = r.as_ref().err().filter(|e| !e.is_empty()).cloned().map(|e| (e, String::new())).unwrap_or_else(|| explain(&log));
                         job.set("error", json!(why.0));
@@ -703,7 +713,7 @@ impl Clusters {
                 "clusterDelete" => {
                     // asked before it's gone: is the context of that name this cluster's, or one that only shares it?
                     let cfg = kubecfg::merged(&env.kc, &env.files).await.map_err(|e| e.msg)?;
-                    let mine = env.here().await?.is_some_and(|x| owns(&cfg, &x));
+                    let mine = env.here().await?.is_some_and(|x| owns(&cfg, &x)) && env.vouched(&cfg).await;
                     env.remove(&job).await?;
                     job.step("Tidy your kubeconfig");
                     // a terminal may have linked the name to something else meanwhile
@@ -735,6 +745,9 @@ impl Clusters {
         Ok(crate::sources::TermSpec { file: brew, args: vec!["install".into(), formula.into()], keep: true, ..Default::default() })
     }
 }
+
+/// A create that failed because the name was taken: what is there isn't ours to clean up
+fn someone_elses(log: &[String]) -> bool { log.iter().any(|l| l.contains("already exist") && l.contains("cluster") || l.contains("is already in use by container")) }
 
 fn log_of(job: &Run) -> Vec<String> { job.view()["log"].as_array().into_iter().flatten().filter_map(|l| l.as_str().map(String::from)).collect() }
 
@@ -869,6 +882,25 @@ mod tests {
         assert_eq!(j.view()["state"], "cancelled");
         tokio::time::sleep(secs(4)).await;
         assert!(!mark.exists(), "its children are gone too");
+    }
+
+    #[test]
+    fn a_taken_name_is_never_cleaned_up() {
+        let x = |l: &str| someone_elses(&[l.to_string()]);
+        assert!(x(r#"docker: Error response from daemon: Conflict. The container name "/dev-control-plane" is already in use by container "ab12"."#) && x("ERROR: node(s) already exist for a cluster with the name \"dev\""));
+        assert!(!x("Bind for 127.0.0.1:80 failed: port is already allocated") && !x("listen tcp 0.0.0.0:80: bind: address already in use"));
+    }
+
+    // stand-ins for kind and kubectl: the tool says which authority is its cluster's
+    #[tokio::test]
+    async fn another_engines_twin_keeps_its_entry() {
+        let d = tempfile::tempdir().unwrap();
+        let cfg = |ca: &str| json!({ "contexts": [{ "name": "kind-dev", "context": { "cluster": "kind-dev", "user": "kind-dev" } }], "clusters": [{ "name": "kind-dev", "cluster": { "server": "https://127.0.0.1:6443", "certificate-authority-data": ca } }], "users": [{ "name": "kind-dev", "user": {} }] });
+        let bin = |name: &str, body: String| { let p = d.path().join(name); std::fs::write(&p, format!("#!/bin/sh\n{body}\n")).unwrap(); std::fs::set_permissions(&p, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap(); p.to_string_lossy().into_owned() };
+        let env = |kind: String| Env { tool: "kind", bin: kind, name: "dev".into(), kc: bin("kubectl", "cat \"$KUBECONFIG\"".into()), host: String::new(), http: Docker { bin: String::new(), host: String::new() }, data: d.path().into(), dir: Arc::new(tempfile::tempdir().unwrap()), files: vec![] };
+        let up = env(bin("kind", format!("echo '{}'", cfg("QQ=="))));
+        assert!(up.vouched(&cfg("QQ==")).await && !up.vouched(&cfg("Qg==")).await);
+        assert!(env(bin("stopped", "exit 1".into())).vouched(&cfg("QQ==")).await, "one that can't answer is judged by its port");
     }
 
     #[tokio::test]
