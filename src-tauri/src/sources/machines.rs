@@ -503,6 +503,9 @@ async fn call(client: &reqwest::Client, m: &Value, method: &str, path: &str, bod
     Ok(Resp { status, body: serde_json::from_slice(&raw).ok(), peer })
 }
 
+/// A certificate's name holds 64 characters; openssl refuses a longer one, and some networks give long hostnames
+fn subject(host: &str) -> String { format!("/CN={}", format!("hunt-master {host}").chars().take(64).collect::<String>()) }
+
 const SSH: &str = r"^[a-zA-Z0-9_][a-zA-Z0-9_.@:-]{0,127}$";
 const SESSION: &str = r"^[a-zA-Z0-9_][a-zA-Z0-9_.:-]{0,63}$";
 const HOST: &str = r"^[a-zA-Z0-9]([a-zA-Z0-9.-]{0,251}[a-zA-Z0-9])?$|^\[?[0-9a-fA-F:.]+\]?$";
@@ -526,7 +529,7 @@ impl Machines {
             let (k, ce) = (p.key.to_string_lossy().into_owned(), p.cert.to_string_lossy().into_owned());
             let r = run("/usr/bin/openssl", &["req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1",
                 "-pkeyopt", "ec_param_enc:named_curve", "-nodes", // LibreSSL's default spells the curve out, which Go rejects
-                "-keyout", &k, "-out", &ce, "-days", "7300", "-subj", &format!("/CN=hunt-master {}", hostname())], secs(10)).await;
+                "-keyout", &k, "-out", &ce, "-days", "7300", "-subj", &subject(&hostname())], secs(10)).await;
             if r.code != 0 { return Err(ApiErr::new(500, format!("Could not create Hunt's key: {}", r.stderr))); }
         }
         use std::os::unix::fs::PermissionsExt;
@@ -1687,6 +1690,12 @@ mod tests {
         };
         assert_eq!(types(&[840, 837, 3, 0]), Vec::<String>::new(), "two short looks, 14 minutes apart");
         assert_eq!(types(&(0..=14).rev().map(|m| m * 60).collect::<Vec<_>>()), ["cpu", "pressure", "busy"], "read every minute with no page open");
+    }
+
+    #[test]
+    fn a_long_hostname_still_fits_a_certificate() {
+        assert_eq!(subject("mac.local"), "/CN=hunt-master mac.local");
+        assert_eq!(subject(&"h".repeat(200)).len(), "/CN=".len() + 64);
     }
 
     #[tokio::test(flavor = "multi_thread")]
