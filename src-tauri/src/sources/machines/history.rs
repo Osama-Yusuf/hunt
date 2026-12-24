@@ -54,6 +54,8 @@ async fn fallback(at: Option<i64>, now: i64, on: bool, clients: usize, fetch: im
 
 // Release the snapshot lock before the file work.
 fn entry(st: &mut Live, fetched: Option<&Value>, now: i64, days: u64, on: bool) -> (Option<Value>, bool) {
+    // the charts and the "for 5 minutes" alerts keep going while no page looks
+    if let Some(s) = fetched { record(st, s, now); watch_procs(st, s, now); }
     let sample = st.at.filter(|at| !stale(Some(*at), now)).zip(st.snap.as_ref()).or_else(|| fetched.map(|s| (now, s)));
     let line = if let Some((at, snap)) = sample.filter(|_| on) {
         let prev = st.minute_at.replace(at);
@@ -112,8 +114,6 @@ impl Machines {
                 let mut live = self.live.lock().unwrap();
                 let st = live.entry(id).or_default();
                 let sample = entry(st, fetched.as_ref(), now, days, on);
-                // the charts and the "for 5 minutes" alerts keep going while no page looks
-                if let Some(s) = &fetched { record(st, s, now); watch_procs(st, s, now); }
                 drop(live);
                 store(&path, sample, now, days)
             }).await;
@@ -198,6 +198,17 @@ mod tests {
         remove(&dir,id).unwrap();
         assert!(!path.exists());
         std::fs::remove_dir(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_background_reading_feeds_the_charts_and_alerts() {
+        let (mut st, snap) = (Live::default(), json!({"cpu":{"usage":40},"processes":[{"pid":7,"name":"db","cpu":50}]}));
+        for n in 1..=3 {
+            entry(&mut st, Some(&snap), n * 60_000, 1, true);
+            assert_eq!((st.hist.len(), st.procs.values().map(|l| l.len()).sum::<usize>()), (n as usize, n as usize));
+        }
+        entry(&mut st, None, 240_000, 1, true);
+        assert_eq!(st.hist.len(), 3, "nothing answered");
     }
 
     #[tokio::test]
