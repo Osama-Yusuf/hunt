@@ -44,30 +44,34 @@ const HuntOrb = (() => {
     return facts.map(f => ({ ...f, acts: (f.acts || []).filter(a => t.acts?.some(x => x.fact === f.id && x.do === a.do)) }));
   }
 
-  /** The first sentence stands alone as the headline, unless it's too long to be one */
+  /** The first line is the headline. One too long for that gives its first sentence, or none */
   function headline(text) {
     const [first = '', ...rest] = (text || '').trim().split('\n');
-    if (/^\s*[-*•]\s/.test(first)) return ['', text || ''];
-    const end = first.match(/^.*?[.!?](?:\s*\[f[\d,;\sf]+\])*(?=\s|$)/)?.[0] || first;
-    if (end.length > 170 || end.split('**').length % 2 === 0 || end.split('`').length % 2 === 0) return ['', text || ''];
-    return [end, [first.slice(end.length).trim(), ...rest].join('\n').trim()];
+    if (/^\s*[-*•]\s/.test(first)) return ['', text];
+    let lead = first;
+    if (first.length > 170) {
+      lead = first.match(/^.{20,170}?[.!?](?:\s*\[f[\d,;\sf]+\])*(?=\s|$)/)?.[0] || '';
+      if (!lead || lead.split('**').length % 2 === 0 || lead.split('`').length % 2 === 0) return ['', text];
+    }
+    return [lead, [first.slice(lead.length).trim(), ...rest].join('\n').trim()];
   }
 
   const UNITS = { cpu: 'CPU, 100% is one full core', mem: 'Memory', net: 'Network', size: 'Size on disk' };
   /** How the evidence is drawn: shares of a whole as gauges, numbers of one kind as bars on one scale, the rest as lines */
   function charts(facts) {
-    const one = f => f.bars?.length === 1 ? f.bars[0] : null;
+    const one = f => f.bars?.length === 1 && !f.bars[0].name ? f.bars[0] : null; // a named one is a machine's meter
     const gauges = facts.filter(f => one(f)?.unit === 'share');
     const groups = Object.keys(UNITS).map(unit => {
       const rows = facts.filter(f => one(f)?.unit === unit).sort((a, b) => one(b).value - one(a).value);
-      return { unit, rows, max: Math.max(...rows.map(f => one(f).value), 0) };
+      // a lone number is never drawn as a full bar: CPU has a scale of its own, the others need something to compare with
+      return { unit, rows, max: unit === 'cpu' ? Math.max(100, ...rows.map(f => one(f).value)) : rows.length > 1 ? one(rows[0]).value : 0 };
     }).filter(g => g.rows.length);
     return { gauges, groups, lines: facts.filter(f => !one(f)) };
   }
 
   /** Bold, code, bullets and [f3] as a small number. Everything else stays text */
   function answerHTML(text, order) {
-    const inline = s => esc(s).replace(/`([^`]+)`/g, '<code>$1</code>').replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>')
+    const inline = s => esc(s).replace(/`([^`]+)`/g, '<code>$1</code>').replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>').replace(/\*\*/g, '')
       // the number stays on the line of the word it backs
       .replace(/([^\s<>&;]{0,24})((?:\s*\[f\d+\])+)([.,;:!?]?)/g, (_, word, cites, end) => `<span class="orb-nb">${word}${cites.match(/f\d+/g).map(id => { const n = order.indexOf(id) + 1; return n ? `<button class="orb-cite" data-fact="${id}" aria-label="Evidence ${n}">${n}</button>` : ''; }).join('')}${end}</span>`);
     let html = '', list = false;
@@ -150,9 +154,9 @@ const HuntOrb = (() => {
   const gaugeHTML = (f, n) => factHTML(f, n, 'is-gauge', num => { const b = f.bars[0];
     return `<span class="orb-name"><b>${esc(f.name.replace(/^This Mac's (.)/, (_, c) => c.toUpperCase()))}</b>${num}</span><strong>${esc(b.label)}</strong>${track(b, 100)}<small>${esc(b.rest)}</small>`; });
   const barHTML = (f, n, max) => factHTML(f, n, 'is-bar', num => { const b = f.bars[0];
-    return `${iconHTML(f)}<span class="orb-body"><span class="orb-name"><b>${esc(f.name)}</b>${num}<strong>${esc(b.label)}</strong></span>${track(b, max)}${b.rest ? `<small>${esc(b.rest)}</small>` : ''}</span>`; });
+    return `${iconHTML(f)}<span class="orb-body"><span class="orb-name"><b>${esc(f.name)}</b>${num}<strong>${esc(b.label)}</strong></span>${max ? track(b, max) : ''}${b.rest ? `<small>${esc(b.rest)}</small>` : ''}</span>`; });
   const lineHTML = (f, n) => factHTML(f, n, 'is-line', num => `${iconHTML(f)}<span class="orb-body"><span class="orb-name"><b>${esc(f.name)}</b>${num}</span>${f.bars?.length
-    ? `<span class="orb-minis">${f.bars.map(b => `<span><small>${esc(b.name)}</small><em>${esc(b.label)}</em>${track(b, 100)}</span>`).join('')}</span>` : ''}<small>${esc(f.bars?.length ? f.bars[0].rest : f.text)}</small></span>`);
+    ? `<span class="orb-minis">${f.bars.map(b => `<span title="${esc(b.name)}"><small>${esc(b.name.split('/').pop() || b.name)}</small><em>${esc(b.label)}</em>${track(b, 100)}</span>`).join('')}</span>` : ''}<small>${esc(f.bars?.length ? f.bars[0].rest : f.text)}</small></span>`);
   function factsHTML(facts, order, cls = '') {
     const { gauges, groups, lines } = charts(facts), n = f => order.indexOf(f.id) + 1;
     return `<div class="orb-facts ${cls}">${gauges.length ? `<ul class="orb-gauges">${gauges.map(f => gaugeHTML(f, n(f))).join('')}</ul>` : ''}

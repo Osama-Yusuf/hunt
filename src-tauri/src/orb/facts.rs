@@ -176,7 +176,7 @@ fn cpu_bar(cpu: f64, rest: &str) -> Value { bar("cpu", cpu, format!("{cpu:.0}%")
 /// A server or container that's hardly working isn't about its CPU: it stays a line of text
 fn busy(cpu: f64, rest: &str) -> Vec<Value> { if cpu >= 10.0 { vec![cpu_bar(cpu, rest)] } else { vec![] } }
 
-fn limit_bar(used: f64, l: &Value) -> Value { bar("share", used, format!("{used:.0}%"), &format!("of its {} limit used", l.str_of("label"))) }
+fn limit_bar(used: f64, l: &Value, more: &str) -> Value { bar("share", used, format!("{used:.0}%"), &format!("of its {} limit used{more}", l.str_of("label"))) }
 /// Which logo: an agent's or a runtime's name, or the app whose icon it is
 fn icon(s: &Value) -> Value { json!({ "agent": s["agent"], "runtime": s["runtime"], "color": s["runtimeColor"] }) }
 
@@ -186,7 +186,7 @@ impl Out {
     fn unread(&mut self, area: &'static str, name: &str, tab: &str) { self.add(2, area, "not read yet", name, "Hunt hasn't finished reading these yet, so it can't say".into(), "", to(tab, ""), vec![]); }
     #[allow(clippy::too_many_arguments)]
     fn add(&mut self, rank: u8, area: &'static str, kind: &str, name: &str, text: String, sev: &'static str, show: Value, acts: Vec<Value>) {
-        self.facts.push(Fact { area, kind: kind.into(), name: clean(name, 70), text: clean(&text, 260), sev, show, acts, bars: vec![], icon: Value::Null, rank });
+        self.facts.push(Fact { area, kind: kind.into(), name: clean(name, 70), text: clean(&text, 400), sev, show, acts, bars: vec![], icon: Value::Null, rank });
     }
     /// What the page draws for the fact just added. The same numbers as its line, never more than was sent
     fn draw(&mut self, bars: Vec<Value>, icon: Value) { if let Some(f) = self.facts.last_mut() { (f.bars, f.icon) = (bars, icon); } }
@@ -239,7 +239,8 @@ pub fn gather(q: &str, areas: &[&'static str], d: &Data, now: i64) -> Vec<Fact> 
             }
             "limit" if has("agents") => {
                 o.add(1, "agents", "plan limit", it.str_of("tool"), format!("{:.0}% of its {} limit used{}, resets in {}", num(&it["used"]), it.str_of("label"), old(it.str_of("tool")), it["resetsAt"].as_i64().map(|t| dur(t - now)).unwrap_or("some time".into())), "warning", to("coding", ""), vec![]);
-                o.draw(vec![limit_bar(num(&it["used"]), it)], json!({ "agent": it["tool"] }));
+                let resets = it["resetsAt"].as_i64().map(|t| format!(", resets in {}", dur(t - now))).unwrap_or_default();
+                o.draw(vec![limit_bar(num(&it["used"]), it, &format!("{}{resets}", old(it.str_of("tool"))))], json!({ "agent": it["tool"] }));
             }
             "forgotten" => for s in it["subjects"].as_array().into_iter().flatten() {
                 let (area, name, show) = subject(s);
@@ -269,8 +270,8 @@ pub fn gather(q: &str, areas: &[&'static str], d: &Data, now: i64) -> Vec<Fact> 
     if (has("mac") || has("storage")) && m["disk"].is_object() {
         let (total, free) = (num(&m["disk"]["total"]) * 1048576.0, num(&m["disk"]["free"]) * 1048576.0);
         let low = free < 15e9;
-        o.add(if low { 1 } else { 2 }, if has("mac") { "mac" } else { "storage" }, "disk", "This Mac's disk", format!("{} free of {}", gb(free), gb(total)), if low { "critical" } else { "" }, to("storage", ""), vec![]);
-        if total > 0.0 { o.draw(vec![bar("share", (total - free) / total * 100.0, gb(free), &format!("free of {}", gb(total)))], Value::Null); }
+        o.add(if low { 1 } else { 2 }, if has("mac") { "mac" } else { "storage" }, "disk", "This Mac's disk", format!("{} of {} used, {} free", gb(total - free), gb(total), gb(free)), if low { "critical" } else { "" }, to("storage", ""), vec![]);
+        if total > 0.0 { o.draw(vec![bar("share", (total - free) / total * 100.0, gb(total - free), &format!("of {} used, {} free", gb(total), gb(free)))], Value::Null); }
     }
 
     if has("ports") {
@@ -280,10 +281,11 @@ pub fn gather(q: &str, areas: &[&'static str], d: &Data, now: i64) -> Vec<Fact> 
             let hit = low.split(|c: char| !c.is_ascii_digit()).any(|n| n == p["port"].to_string()) || named(&w, p.str_of("procName")) || named(&w, &folder(p.str_of("scriptPath")));
             let flag = |k: &str, s: &str| if p[k] == json!(true) { s.to_string() } else { String::new() };
             let health = p.str_of("health");
+            let state = join(vec![if health.is_empty() { String::new() } else { format!("health check: {health}") }, flag("idle", "idle"), flag("orphan", "orphaned")]);
             let cpu = num(&p["cpu"]);
             o.add(if hit { 0 } else { 5 }, "ports", "server", &name, join(vec![p.str_of("runtimeName").into(), format!("CPU {:.0}%", num(&p["cpu"])), mb(num(&p["memMB"])), format!("up {}", since(&p["startedAt"], now)),
-                if health.is_empty() { String::new() } else { format!("health check: {health}") }, flag("idle", "idle"), flag("orphan", "orphaned"), if p.str_of("scriptPath").len() > 1 { format!("in {}", folder(p.str_of("scriptPath"))) } else { String::new() }]), "", to("servers", format!("{}:", pid(&p["pid"]))), vec![]);
-            o.draw(busy(cpu, &format!("{}, up {}", mb(num(&p["memMB"])), since(&p["startedAt"], now))), icon(p));
+                state.clone(), if p.str_of("scriptPath").len() > 1 { format!("in {}", folder(p.str_of("scriptPath"))) } else { String::new() }]), "", to("servers", format!("{}:", pid(&p["pid"]))), vec![]);
+            o.draw(busy(cpu, &join(vec![state, mb(num(&p["memMB"])), format!("up {}", since(&p["startedAt"], now))])), icon(p));
         }
         if d.ports.is_null() { o.unread("ports", "Dev servers", "servers"); }
         else if list.is_empty() { o.add(2, "ports", "servers", "Dev servers", "none are listening right now".into(), "", to("servers", ""), vec![]); }
@@ -305,7 +307,7 @@ pub fn gather(q: &str, areas: &[&'static str], d: &Data, now: i64) -> Vec<Fact> 
         for t in d.limits["tools"].as_array().into_iter().flatten() {
             for l in t["limits"].as_array().into_iter().flatten().filter(|l| num(&l["used"]) < 80.0) { // over that Home flagged it already
                 o.add(6, "agents", "plan limit", t.str_of("tool"), format!("{:.0}% of its {} limit used{}", num(&l["used"]), l.str_of("label"), old(t.str_of("tool"))), "", to("coding", ""), vec![]);
-                o.draw(vec![limit_bar(num(&l["used"]), l)], json!({ "agent": t["tool"] }));
+                o.draw(vec![limit_bar(num(&l["used"]), l, old(t.str_of("tool")))], json!({ "agent": t["tool"] }));
             }
         }
     }
@@ -360,10 +362,11 @@ pub fn gather(q: &str, areas: &[&'static str], d: &Data, now: i64) -> Vec<Fact> 
             let (area, kind, show) = match g.str_of("kind") { "server" => ("ports", "server", to("servers", format!("{p}:"))), "agent" => ("agents", "agent", to("coding", format!("g:{p}"))), "app" => ("mac", "app", to("apps", format!("a:{p}"))), "system" | "rest" => ("mac", "system process", to("home", by)), _ => ("mac", "process", to("home", by)) };
             let (cpu, mem, net) = (num(&g["cpu"]), if g["kind"] == "rest" { String::new() } else { mb(num(&g["mem"])) }, num(&g["rx"]) + num(&g["tx"]));
             let count = if num(&g["count"]) > 1.0 { format!("{} processes", num(&g["count"])) } else { String::new() };
-            o.add(7, area, kind, basename(g.str_of("name")), join(vec![format!("CPU {cpu:.0}% of one core"), mem.clone(), if net > 0.0 { format!("network {} down, {} up", rate(num(&g["rx"])), rate(num(&g["tx"]))) } else { String::new() }, count.clone()]), "", show, vec![]);
+            let split = format!("{} down, {} up", rate(num(&g["rx"])), rate(num(&g["tx"])));
+            o.add(7, area, kind, basename(g.str_of("name")), join(vec![format!("CPU {cpu:.0}% of one core"), mem.clone(), if net > 0.0 { format!("network {} ({split})", rate(net)) } else { String::new() }, count.clone()]), "", show, vec![]);
             let b = match by {
                 "mem" if !mem.is_empty() => bar("mem", num(&g["mem"]), mem, &join(vec![format!("{cpu:.0}% CPU"), count])),
-                "net" => bar("net", net, rate(net), &join(vec![format!("{cpu:.0}% CPU"), mem, count])),
+                "net" => bar("net", net, rate(net), &split),
                 _ => cpu_bar(cpu, &join(vec![mem, count])),
             };
             let mut logo = icon(g);
@@ -392,7 +395,7 @@ fn machine(o: &mut Out, m: &Value, i: usize, asked: bool, now: i64) {
         let (used, total) = (num(&s["mem"]["used"]), num(&s["mem"]["total"]));
         if s["cpu"].is_object() { share("CPU", num(&s["cpu"]["usage"]), ""); parts.push(format!("CPU {:.0}% of {} cores, load {:.1}", num(&s["cpu"]["usage"]), num(&s["host"]["cores"]), num(&s["cpu"]["load"][0]))); }
         if total > 0.0 { share("Memory", used / total * 100.0, ""); parts.push(format!("memory {} of {} ({:.0}%)", mb(used / 1048576.0), mb(total / 1048576.0), used / total * 100.0)); }
-        for d in s["disks"].as_array().into_iter().flatten().take(3) { if num(&d["total"]) > 0.0 { share(&format!("Disk {}", d.str_of("mount")), num(&d["used"]) / num(&d["total"]) * 100.0, ""); parts.push(format!("disk {} {:.0}% full", d.str_of("mount"), num(&d["used"]) / num(&d["total"]) * 100.0)); } }
+        for d in s["disks"].as_array().into_iter().flatten().take(3) { if num(&d["total"]) > 0.0 { share(if d.str_of("mount") == "/" { "Disk" } else { d.str_of("mount") }, num(&d["used"]) / num(&d["total"]) * 100.0, ""); parts.push(format!("disk {} {:.0}% full", clean(d.str_of("mount"), 40), num(&d["used"]) / num(&d["total"]) * 100.0)); } }
         if num(&s["uptime"]) > 0.0 { up = format!("up {}", dur(num(&s["uptime"]) as i64 * 1000)); parts.push(up.clone()); } // zero: that machine doesn't share it
     }
     o.add(if asked { 0 } else if online { 4 } else { 2 }, "machines", "remote machine", name, join(parts), if online { "" } else { "warning" }, on_machine(m, "", ""), vec![]);
@@ -564,6 +567,15 @@ mod tests {
         assert_eq!((one("Chrome").bars[0].str_of("unit"), one("Chrome").bars[0].str_of("label"), one("Chrome").bars[0].str_of("rest"), one("Chrome").icon["app"].as_str()), ("mem", "10.5 GB", "21% CPU, 60 processes", Some("1")));
         assert_eq!(one("next-server").bars[0]["value"], 246.0);
         assert!(one("Production DB").bars.len() >= 2);
+        d.top = json!({ "by": "net", "groups": [{ "pid": "1", "kind": "process", "name": "curl", "cpu": 1, "mem": 9, "rx": 3e6, "tx": 2e6 }] });
+        d.ports = json!([{ "pid": "9", "port": 4000, "procName": "api", "cpu": 40, "health": "failing: HTTP 500", "orphan": true }]);
+        d.limits = json!({ "tools": [{ "tool": "Codex", "stale": true, "limits": [{ "label": "weekly", "used": 40 }] }] });
+        let f = gather("what uses my network, and is a server down?", &["mac", "ports", "agents"], &d, NOW);
+        let one = |n: &str| f.iter().find(|x| x.name.starts_with(n)).unwrap_or_else(|| panic!("no {n}"));
+        assert!(one("Codex").bars[0].str_of("rest").contains("not live"), "an old reading says so");
+        for n in ["curl", "api", "Codex"] { for part in one(n).bars[0].str_of("rest").split(", ") { assert!(one(n).text.contains(part), "{part} wasn't sent: {}", one(n).text); } }
+        assert!(one("curl").text.contains(one("curl").bars[0].str_of("label")));
+        assert!(one("api").bars[0].str_of("rest").contains("failing: HTTP 500, orphaned"));
     }
 
     #[test]

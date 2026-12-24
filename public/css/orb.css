@@ -108,7 +108,7 @@ button.orb-what { cursor: pointer; }
 .orb-minis small { -webkit-line-clamp: 1; font-size: .7rem; } .orb-minis em { font-style: normal; font-size: .72rem; font-weight: 600; font-variant-numeric: tabular-nums; }
 .orb-minis .orb-track { grid-column: 1 / -1; height: 4px; }
 /* the bars grow once, when the answer lands */
-.orb-turn .orb-facts:not(.is-known) .orb-track i { animation: orbGrow .5s cubic-bezier(.2,.8,.2,1); transform-origin: left; }
+.orb-turn:last-child .orb-facts:not(.is-known) .orb-track i { animation: orbGrow .5s cubic-bezier(.2,.8,.2,1); transform-origin: left; }
 @keyframes orbGrow { from { transform: scaleX(0); } }
 
 .orb-error { margin-top: 10px; padding: 11px 13px; border-radius: 10px; border: 1px solid color-mix(in srgb, var(--red) 30%, transparent); background: color-mix(in srgb, var(--red) 6%, transparent); font-size: .82rem; line-height: 1.5; overflow-wrap: anywhere; }
