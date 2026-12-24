@@ -17,6 +17,9 @@ use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, Write};
 use std::path::Path;
 use std::sync::Mutex;
+#[cfg(windows)]
+use crate::sys::Instant;
+#[cfg(not(windows))]
 use std::time::Instant;
 
 const FILE: &str = "usage.jsonl";
@@ -139,6 +142,9 @@ impl Usage {
         #[cfg(target_os = "macos")]
         let ps = top::parse_ps(&crate::util::run("/bin/ps", &["-A", "-o", "pid=,uid=,time=,rss=,comm="], crate::util::secs(5)).await.stdout);
         if ps.is_empty() { return None; }
+        #[cfg(not(target_os = "macos"))]
+        let iface = crate::other::route::bytes();
+        #[cfg(target_os = "macos")]
         let iface = match crate::sources::home::default_iface().await { Some(i) => sys::iface_bytes(&i), None => None };
         let t = c.table();
         let cur = Snap {

@@ -64,8 +64,8 @@ pub fn left_behind(p: &crate::table::Proc) -> bool {
     adopted && !text(format!("/proc/{}/cgroup", p.pid)).is_some_and(|c| c.lines().any(|l| l.trim_end().ends_with(".service")))
 }
 
-/// What doesn't change while a process lives
-struct Fixed { start: u64, uid: u32, comm: String, name: String }
+/// What doesn't change until a process runs another program (exec), which changes its kernel name (`stat`)
+struct Fixed { start: u64, stat: String, uid: u32, comm: String, name: String }
 
 /// Reads the table, remembering each process's fixed parts between reads. A process younger than a
 /// minute is always read fresh: Node servers retitle themselves just after starting.
@@ -81,13 +81,13 @@ impl Reader {
         let started = self.boot.map(|b| b + s.start / hz());
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
         let young = started.is_none_or(|t| now.saturating_sub(t) < SETTLED);
-        if young || self.fixed.get(&pid).is_none_or(|f| f.start != s.start) {
+        if young || self.fixed.get(&pid).is_none_or(|f| f.start != s.start || f.stat != s.name) {
             let uid = text(format!("/proc/{pid}/status"))?.lines().find_map(|l| l.strip_prefix("Uid:")?.split_whitespace().next()?.parse().ok())?;
             // Node names its main thread, and the kernel cuts names at 15 bytes: the executable's name then
             let name = if s.name.ends_with("MainThread") || s.name.len() == 15 { exe_path(pid).map(|e| crate::util::basename(&e).to_string()) } else { None };
             let name = name.unwrap_or_else(|| s.name.clone());
             let comm = argv(pid).and_then(|a| a.first().map(|a| program(a).to_string())).filter(|a| !a.is_empty()).unwrap_or_else(|| name.clone());
-            self.fixed.insert(pid, Fixed { start: s.start, uid, comm, name });
+            self.fixed.insert(pid, Fixed { start: s.start, stat: s.name, uid, comm, name });
         }
         let f = &self.fixed[&pid];
         let mine = f.uid == unsafe { libc::getuid() };
@@ -157,6 +157,24 @@ mod tests {
         child.kill().unwrap();
         child.wait().unwrap();
         assert!(read(pid).is_none());
+    }
+
+    #[test]
+    fn a_process_that_runs_another_program_gets_its_name() {
+        let mut child = Command::new("sh").args(["-c", "read x; exec sleep 60"]).stdin(std::process::Stdio::piped()).spawn().unwrap();
+        let pid = child.id() as i32;
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        let mut r = Reader::default();
+        let before = r.read(pid).unwrap();
+        r.boot = Some(1); // as if it started long ago: its fixed parts come from the first read
+        child.stdin.take().unwrap(); // closes it, so `read` returns
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        let after = r.read(pid).unwrap();
+        child.kill().unwrap();
+        child.wait().unwrap();
+        assert!(!before.comm.contains("sleep"));
+        assert_eq!((after.comm.as_str(), after.name.as_str()), ("sleep", "sleep"));
+        assert!(after.cpu_ns >= before.cpu_ns, "the same process, so its CPU time goes on");
     }
 
     #[test]

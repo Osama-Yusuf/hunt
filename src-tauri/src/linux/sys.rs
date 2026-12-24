@@ -17,8 +17,8 @@ pub fn cpu_ticks() -> Option<CpuTicks> { parse_ticks(&std::fs::read_to_string("/
 
 /// Busy share of all cores between two readings, in percent (one decimal)
 pub fn cpu_percent(prev: CpuTicks, cur: CpuTicks) -> Option<f64> {
-    // iowait may run backwards, so busy can too
-    (cur.all > prev.all).then(|| (cur.busy.saturating_sub(prev.busy) as f64 / (cur.all - prev.all) as f64 * 1000.0).round() / 10.0)
+    // iowait and steal may run backwards, and a core that goes offline takes its ticks along
+    (cur.all > prev.all && cur.busy >= prev.busy).then(|| ((cur.busy - prev.busy) as f64 / (cur.all - prev.all) as f64 * 1000.0).min(1000.0).round() / 10.0)
 }
 
 /// A /proc/meminfo field in bytes
@@ -107,6 +107,15 @@ mod tests {
     fn idle_and_iowait_are_not_busy_and_guest_time_counts_once() {
         let t = parse_ticks("cpu  10 1 5 100 20 2 3 4 7 7\ncpu0 1 1 1\n").unwrap();
         assert_eq!((t.busy, t.all), (25, 145));
+    }
+
+    #[test]
+    fn counters_that_run_backwards_never_pass_100_percent() {
+        let t = |s: &str| parse_ticks(s).unwrap();
+        let load = |a: &str, b: &str| cpu_percent(t(a), t(b));
+        assert_eq!(load("cpu 100 0 0 500 50 0 0 0", "cpu 200 0 0 500 40 0 0 0"), Some(100.0), "iowait fell by 10");
+        assert_eq!(load("cpu 100 0 0 500 50 0 0 9", "cpu 100 0 0 600 50 0 0 5"), None, "steal fell: not a reading");
+        assert_eq!(load("cpu 100 0 0 500 50 0 0 0", "cpu 125 0 0 575 50 0 0 0"), Some(25.0));
     }
 
     #[test]

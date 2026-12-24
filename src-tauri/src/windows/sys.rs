@@ -3,15 +3,31 @@
 use std::mem::{size_of, zeroed};
 use std::net::Ipv4Addr;
 use std::ptr::{null, null_mut};
+use std::time::Duration;
 use windows_sys::Win32::Foundation::FILETIME;
 use windows_sys::Win32::NetworkManagement::IpHelper::*;
 use windows_sys::Win32::NetworkManagement::Ndis::IfOperStatusUp;
 use windows_sys::Win32::Networking::WinSock::{AF_INET, SOCKADDR_IN};
 use windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
 use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+use windows_sys::Win32::System::WindowsProgramming::QueryUnbiasedInterruptTimePrecise;
 use windows_sys::Win32::System::Threading::{GetActiveProcessorCount, GetSystemTimes};
 
 fn wide(s: &str) -> Vec<u16> { s.encode_utf16().chain([0]).collect() }
+
+/// A clock that stops while the computer sleeps, as the CPU counters do. Windows' std clock runs on,
+/// so the first rate after waking would be averaged over the whole sleep. In 100 ns steps.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Instant(u64);
+impl Instant {
+    pub fn now() -> Instant { let mut t = 0; unsafe { QueryUnbiasedInterruptTimePrecise(&mut t) }; Instant(t) }
+    pub fn duration_since(&self, earlier: Instant) -> Duration { Duration::from_nanos(self.0.saturating_sub(earlier.0) * 100) }
+    pub fn elapsed(&self) -> Duration { Instant::now().duration_since(*self) }
+}
+impl std::ops::Add<Duration> for Instant {
+    type Output = Instant;
+    fn add(self, d: Duration) -> Instant { Instant(self.0 + (d.as_nanos() / 100) as u64) }
+}
 
 /// Busy and total CPU time over all cores since boot, in 100 ns steps
 #[derive(Debug, Clone, Copy, Default)]
@@ -123,6 +139,16 @@ mod tests {
     use super::*;
     use crate::procs::powershell;
     fn n(cmd: &str) -> f64 { let s = powershell(cmd); s.parse().unwrap_or_else(|_| panic!("{cmd}: {s}")) }
+
+    #[test]
+    fn the_awake_clock_keeps_time() {
+        let (a, b) = (Instant::now(), std::time::Instant::now());
+        std::thread::sleep(Duration::from_millis(500));
+        let (ours, theirs) = (a.elapsed().as_secs_f64(), b.elapsed().as_secs_f64());
+        println!("awake clock: Hunt {ours:.4} s, std {theirs:.4} s");
+        assert!((ours - theirs).abs() < 0.01);
+        assert_eq!((a + Duration::from_secs(2)).duration_since(a), Duration::from_secs(2));
+    }
 
     #[test]
     fn memory_matches_windows_own_count() {
