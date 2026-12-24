@@ -13,7 +13,7 @@ function pane({ reply = () => ({ ok: true, body: {} }), confirm = true } = {}) {
     showToast: (...a) => toasts.push(a), confirmDialog: async () => confirm,
     fetch: async (url, opts) => { calls.push([url, opts && JSON.parse(opts.body)]); const r = reply(url, opts); if (!r) throw new Error('refused'); return { ok: r.ok, json: async () => r.body }; },
   };
-  const alerts = runDashboardScript(`${source};HuntAlerts`, context);
+  const alerts = runDashboardScript(`${source};const settingsAre = s => { currentSettings = s; }; Object.assign({ settingsAre }, HuntAlerts)`, context);
   alerts.bind(els.alertsBody);
   return { alerts, calls, toasts, on, els };
 }
@@ -39,6 +39,20 @@ test('it says where a notification already comes from', () => {
   assert.strictEqual(macNote(['ports', 'disk'], { notifications: false }), '');
   assert.match(macNote(['ports'], { notifications: true }), /Desktop notifications in General/);
   assert.match(macNote(['disk'], { diskLowAlert: true, notifications: true }), /from Storage/);
+});
+
+test('the note follows a switch changed on another pane', async () => {
+  const p = pane({ reply: () => ({ ok: true, body: { ...list(), mac: { id: 'mac', events: ['ports'] } } }) });
+  p.alerts.note(); // nothing loaded yet
+  await p.alerts.load();
+  const note = { textContent: '' };
+  p.els.alertsBody.querySelector = sel => sel.endsWith('.al-note') ? note : null;
+  p.alerts.settingsAre({ notifications: true });
+  p.alerts.note();
+  assert.match(note.textContent, /Desktop notifications in General/);
+  p.alerts.settingsAre({ notifications: false });
+  p.alerts.note();
+  assert.strictEqual(note.textContent, '');
 });
 
 test('a change saves that channel alone and never reaches the settings save', async () => {

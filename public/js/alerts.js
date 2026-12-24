@@ -168,6 +168,12 @@ const HuntAlerts = (() => {
     catch (e) { showToast(`Could not remove it: ${e.message}`, 'warn'); }
   }
 
+  /** The other switches are on other panes, so this one's note is made again whenever it's shown */
+  function note() {
+    const n = data && at('[data-channel="mac"] .al-note');
+    if (n) n.textContent = macNote(data.mac.events, currentSettings);
+  }
+
   function bind(root) {
     root.addEventListener('click', e => {
       const b = e.target.closest('button');
@@ -194,7 +200,7 @@ const HuntAlerts = (() => {
     });
     root.addEventListener('submit', e => { e.preventDefault(); add(e.target); });
   }
-  return { load, bind, html, statusHTML, macNote, KINDS, SERVICES };
+  return { load, bind, note, html, statusHTML, macNote, KINDS, SERVICES };
 })();
 if (typeof module !== 'undefined') module.exports = HuntAlerts;
 else HuntAlerts.bind($('alertsBody'));
