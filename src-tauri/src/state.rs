@@ -70,13 +70,14 @@ fn notify(title: &str, body: &str) { if let Some(f) = NOTIFY.get() { f(title, bo
 
 /// Ports that came up or went down since the last scan, as notifications. The scan only lists a
 /// port after it survived 2 scans and drops it after 2 misses, so these are real changes.
-pub fn port_changes(before: &[Value], after: &[Value]) -> Vec<(String, String)> {
+pub fn port_changes(before: &[Value], after: &[Value], hidden: &crate::ports::Hidden) -> Vec<(String, String)> {
     let port = |p: &Value| p["port"].as_u64();
+    let real = |p: &&Value| !crate::ports::is_hidden(p, hidden);
     let mut out = vec![];
-    for p in after.iter().filter(|p| !before.iter().any(|b| port(b) == port(p))) {
+    for p in after.iter().filter(real).filter(|p| !before.iter().any(|b| port(b) == port(p))) {
         out.push((format!("Port {} is up", p["port"]), format!("{} process started ({})", p.str_of("runtimeName"), p.str_of("command"))));
     }
-    for p in before.iter().filter(|b| !after.iter().any(|p| port(p) == port(b))) {
+    for p in before.iter().filter(real).filter(|b| !after.iter().any(|p| port(p) == port(b))) {
         out.push((format!("Port {} is down", p["port"]), format!("{} process stopped", p.str_of("runtimeName"))));
     }
     out
@@ -145,7 +146,7 @@ impl Ctx {
         let before = self.snapshot.read().unwrap().as_ref().map(|s| s.ports.clone());
         if let Some(before) = before {
             if !self.demo && self.settings.get()["notifications"] == json!(true) {
-                for (title, body) in port_changes(&before, &snap.ports) { notify(&title, &body); }
+                for (title, body) in port_changes(&before, &snap.ports, &snap.hidden) { notify(&title, &body); }
             }
         }
         *self.snapshot.write().unwrap() = Some(Arc::new(snap));
@@ -156,12 +157,13 @@ impl Ctx {
         let s = self.settings.get();
         let snap = self.snapshot.read().unwrap().clone();
         let ports = snap.as_ref().map(|s| s.ports.clone()).unwrap_or_default();
+        let hidden = snap.as_ref().map(|s| s.hidden.clone()).unwrap_or_default();
         let favorites = s["favorites"].as_array().cloned().unwrap_or_default();
         let key = |port: &Value, path: &Value| format!("{port}:{path}");
         let running: std::collections::HashSet<String> = ports.iter().map(|p| key(&p["port"], &p["scriptPath"])).collect();
         let history: Vec<Value> = if s["showHistory"] != json!(false) {
             s["history"].as_array().cloned().unwrap_or_default().into_iter()
-                .filter(|h| !running.contains(&key(&h["port"], &h["scriptPath"])))
+                .filter(|h| !running.contains(&key(&h["port"], &h["scriptPath"])) && !crate::ports::is_hidden(h, &hidden))
                 .map(|mut h| {
                     h["stopped"] = json!(true);
                     h["pathExists"] = json!(h["scriptPath"].as_str().is_some_and(|p| std::path::Path::new(p).exists()));
@@ -174,6 +176,7 @@ impl Ctx {
             "count": ports.len(),
             "ports": ports,
             "history": history,
+            "hidden": hidden.iter().map(|(port, rt)| json!({ "port": port, "runtime": rt })).collect::<Vec<_>>(),
             "transient": self.scanner.transient(now_ms() - 10 * 60 * 1000),
         })
     }
@@ -246,8 +249,8 @@ mod tests {
     #[test]
     fn announces_ports_that_came_and_went() {
         let p = |port: u64| json!({ "port": port, "runtimeName": "Node.js", "command": "node" });
-        let c = port_changes(&[p(3000), p(4000)], &[p(4000), p(5173)]);
+        let c = port_changes(&[p(3000), p(4000)], &[p(4000), p(5173)], &Default::default());
         assert_eq!(c, [("Port 5173 is up".into(), "Node.js process started (node)".into()), ("Port 3000 is down".into(), "Node.js process stopped".into())]);
-        assert!(port_changes(&[p(1)], &[p(1)]).is_empty());
+        assert!(port_changes(&[p(1)], &[p(1)], &Default::default()).is_empty());
     }
 }
