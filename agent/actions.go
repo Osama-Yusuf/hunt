@@ -14,6 +14,7 @@ import (
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
@@ -115,13 +116,21 @@ func (a *Agent) action(w http.ResponseWriter, r *http.Request) {
 		if !a.cfg.Scope.Containers || req.Target != "" {
 			err = fmt.Errorf("cleanup requires containers scope and an empty target")
 		} else {
-			_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(pruneTimeout + 10*time.Second))
+			_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(postTimeout + 10*time.Second))
 			var freed uint64
 			freed, err = NewDocker().prune(path)
 			result["spaceReclaimed"] = freed
 		}
 	} else {
-		err = a.do(req.Action, req.Target)
+		_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(actionWait + 10*time.Second))
+		done := make(chan error, 1)
+		go func() { done <- a.do(req.Action, req.Target) }()
+		select {
+		case err = <-done:
+		case <-time.After(actionWait):
+			err = errStillGoing
+			go func() { log.Printf("action %s %s, late: %v", req.Action, req.Target, errOr(<-done, "done")) }()
+		}
 	}
 	log.Printf("action %s %s: %v", req.Action, req.Target, errOr(err, "done")) // the journal is the audit trail
 	if err != nil {
@@ -130,6 +139,10 @@ func (a *Agent) action(w http.ResponseWriter, r *http.Request) {
 	}
 	reply(w, 200, result)
 }
+
+// Hunt gives up on the reply after 70 s. A stack that needs longer keeps going here.
+var actionWait = 60 * time.Second
+var errStillGoing = errors.New("still working on it after a minute: the server carries on, so look again shortly")
 
 func errOr(err error, s string) any {
 	if err != nil {

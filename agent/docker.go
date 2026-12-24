@@ -117,16 +117,14 @@ func dockerGet(client *http.Client, path string, v any) error {
 	return json.NewDecoder(io.LimitReader(r.Body, 8<<20)).Decode(v)
 }
 
-// Signed actions only. Prunes return a report and can take several minutes.
+// Signed actions only. Prunes return a report and can take several minutes, and stop waits for the
+// container to exit: 10 s unless its stop_grace_period says more.
 func (d *Docker) post(path string, result any) error {
 	if err := d.connect(); err != nil {
 		return err
 	}
 	c := *d.client
-	c.Timeout = 30 * time.Second // stop waits up to 10 s for the container to exit
-	if result != nil {
-		c.Timeout = pruneTimeout
-	}
+	c.Timeout = postTimeout
 	r, err := c.Post("http://docker"+path, "application/json", nil)
 	if err != nil {
 		return err
@@ -391,7 +389,7 @@ func (d *Docker) prune(path string) (uint64, error) {
 	return *body.SpaceReclaimed, nil
 }
 
-const pruneTimeout = 4 * time.Minute
+const postTimeout = 4 * time.Minute
 
 var prunePaths = map[string]string{
 	"docker-prune-images":     "/images/prune?filters=" + url.QueryEscape(`{"dangling":["false"]}`),
