@@ -388,7 +388,7 @@ fn change_stack(list: &mut Vec<Value>, stack: &str, op: &str) -> ApiResult<()> {
 pub fn read_action(source: &str, name: &str) -> bool {
     matches!((source, name),
         ("home", "top" | "usage" | "usageInfo" | "usageClear" | "usageReveal" | "netKeep")
-        | ("jobs", "detail" | "probe" | "which" | "complete" | "dryrun" | "name")
+        | ("jobs", "detail" | "probe" | "which" | "complete" | "dryrun" | "name" | "recipes" | "recipeCheck" | "recipeTry")
         | ("machines", "usage" | "portPhone" | "portHealth")
         | ("storage", "tree" | "clean")
         | ("k8s", "fetch" | "object" | "namespaces" | "probe"))
