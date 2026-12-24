@@ -437,7 +437,7 @@
       <div class="hcard-kicker">${ICON.warn}<span>${kicker}</span>${it.since ? `<em>for ${dur((Date.now() - it.since) / 1000)}</em>` : ''}</div>
       <div class="hcard-title">${title}</div>${meta}<div class="hcard-actions">${actions}${snoozeBtn(it)}</div></div>${viz ? `<div class="hcard-viz">${viz}</div>` : ''}</article>`;
     const show = (mt, key) => `<button class="hbtn" data-mt="${mt}" data-key="${esc(key)}" onclick="HuntViews.machines.showIssue(this.dataset.mt, this.dataset.key)">${ICON.jump}Show in ${mt === 'processes' ? 'Processes' : 'Containers'}</button>`;
-    const stop = (s.pid ? show('processes', `p:${s.pid}`) : '') + (m.scope?.actions ? actBtn(m, 'process-stop', s.pid, s.name, 'hbtn danger', `${ICON.stop}Stop`) : '');
+    const stop = (s.pid ? show('processes', `p:${s.pid}`) : '') + (m.scope?.actions ? actBtn(m, 'process-stop', pidStart(s), s.name, 'hbtn danger', `${ICON.stop}Stop`) : '');
     const line = (v, color, cap) => `<div class="hval">${v}</div>${sparkline(it.spark, { color, limit: it.type === 'cpu' ? 200 : undefined })}<div class="hcap">${cap}</div>`;
     switch (it.type) {
       case 'offline': return card('Not answering', `<b>${esc(m.name)}</b> last answered ${timeAgo(it.since)}`, '', `<span class="hcap">${esc(it.error || '')}</span>`);
@@ -551,6 +551,8 @@
   // and esc() quotes come back as quotes before an onclick runs. Values ride in data-*.
   const actBtn = (m, action, target, label, cls, content, title = '') => `<button class="${cls}" title="${esc(title)}" data-id="${m.id}" data-a="${action}"
     data-t="${esc(String(target ?? ''))}" data-l="${esc(String(label ?? ''))}" onclick="HuntViews.machines.act(this)">${content}</button>`;
+  // the process as you saw it: a pid alone may belong to another one by the time you've touched the sensor
+  const pidStart = p => p.start ? `${p.pid}:${p.start}` : p.pid;
   // The row's ⋯ menu, shown on hover, the same as every other Hunt table
   const canAct = m => m.scope?.actions && m.status === 'online';
   function rowMenu(id, items) {
@@ -756,7 +758,7 @@
       const max = Math.max(100, ...list.map(p => p.cpu));
       const rows = list.map(p => ['p:' + p.pid, `<tr class="${expanded.has(p.pid) ? 'is-open' : ''}" data-key="p:${p.pid}"><td style="padding-left:${8 + p.depth * 12}px">${p.children.length ? `<button class="app-twisty" aria-label="Toggle child processes" aria-expanded="${expanded.has(p.pid)}" onclick="HuntViews.machines.toggleProcess(${p.pid})">›</button>` : ''}<b>${esc(p.name)}</b> ${[...(ports.get(p.pid) || [])].map(port => `<span class="chip">:${port}</span>`).join(' ')}</td><td>${esc(p.user)}</td><td class="num dim">${p.pid}</td>
         <td class="num"><span class="mcpu"><span class="mcpubar"><i style="width:${(p.cpu / max * 100).toFixed(1)}%"></i></span>${p.cpu.toFixed(1)}%</span></td>
-        <td class="mspark">${sparkline(m.procSpark?.[p.pid], { color: 'var(--accent)', w: 80, h: 20 })}</td><td class="num code ${p.mem >= 1073741824 ? 'hot' : ''}">${bytes(p.mem)}</td>${started ? `<td class="num">${age(m, p.start)}</td>` : ''}${rowMenu(`mp-${p.pid}`, [copyItem(p.pid, 'PID'), reloadable.test(p.name) && names.get(p.ppid) !== p.name && signed(m, 'process-hup', p.pid, p.name, ICON.redo, 'Send reload signal (SIGHUP)'), signed(m, 'process-stop', p.pid, p.name, ICON.stop, 'Stop'), signed(m, 'process-kill', p.pid, p.name, ICON.close, 'Force quit', 'danger')])}</tr>`, p.ppid]);
+        <td class="mspark">${sparkline(m.procSpark?.[p.pid], { color: 'var(--accent)', w: 80, h: 20 })}</td><td class="num code ${p.mem >= 1073741824 ? 'hot' : ''}">${bytes(p.mem)}</td>${started ? `<td class="num">${age(m, p.start)}</td>` : ''}${rowMenu(`mp-${p.pid}`, [copyItem(p.pid, 'PID'), reloadable.test(p.name) && names.get(p.ppid) !== p.name && signed(m, 'process-hup', pidStart(p), p.name, ICON.redo, 'Send reload signal (SIGHUP)'), signed(m, 'process-stop', pidStart(p), p.name, ICON.stop, 'Stop'), signed(m, 'process-kill', pidStart(p), p.name, ICON.close, 'Force quit', 'danger')])}</tr>`, p.ppid]);
       return ch.html + table(regions, [['Process', '', 'name'], ['User', '', 'user'], ['PID', 'num', 'pid'], ['CPU', 'num', 'cpu'], ['Last 15 min'], ['Memory', 'num', 'mem'], ...(started ? [['Started', 'num', 'start']] : []), ['']], rows, 'No processes match') + '<p class="hcap mnote">Top CPU and memory users plus coding agents, refreshed every 3 seconds.</p>';
     }
     if (mtab === 'services') {
@@ -772,7 +774,7 @@
         <td class="col-name"><span class="path-cell">${logo(a.name)}<b>${esc(a.name)}</b></span></td><td>${agentStateHTML(a.state)}</td><td>${esc(a.user)}</td><td class="code dim">${a.pid}</td>
         <td><div class="ustat"><span class="code">${pctText(a.cpu)}</span>${sparkline(m.procSpark?.[a.pid], { color: 'var(--accent)', w: 54, h: 18 })}</div></td><td class="code">${bytes(a.mem)}</td>${started ? `<td class="num">${age(m, a.start)}</td>` : ''}
         ${rowMenu(`mg-${a.pid}`, [`<button onclick="closeAllMenus();HuntViews.machines.tab('sessions')">${ICON.term}Find its session</button>`, copyItem(a.pid, 'PID'),
-          signed(m, 'process-stop', a.pid, a.name, ICON.stop, 'Stop'), signed(m, 'process-kill', a.pid, a.name, ICON.close, 'Force quit', 'danger')])}</tr>`]);
+          signed(m, 'process-stop', pidStart(a), a.name, ICON.stop, 'Stop'), signed(m, 'process-kill', pidStart(a), a.name, ICON.close, 'Force quit', 'danger')])}</tr>`]);
       return filters + table(regions, [['Agent', '', 'name'], ['State'], ['User', '', 'user'], ['PID', '', 'pid'], ['CPU', '', 'cpu'], ['Memory', '', 'mem'], ...(started ? [['Running for', 'num', 'start']] : []), ['']], rows,
         'No agents match.', 'mtable magents') + '<p class="hcap mnote">Working means it\'s using CPU. Over SSH Hunt can\'t tell when one is waiting on you.</p>';
     }
@@ -827,8 +829,8 @@
               copyItem(address, 'address'), reachable && `<button onclick="openPhone(${p.port}, null, '${m.id}')">${ICON.net}Open on phone</button>`,
               ...(p.container ? containerItems(m, p.container) : []), ...p.owners.flatMap(x => {
                 const who = p.owners.length > 1 ? ` PID ${x.pid}` : '';
-                return [signed(m, 'process-stop', x.pid, x.name || p.name, ICON.stop, 'Stop' + who),
-                  signed(m, 'process-kill', x.pid, x.name || p.name, ICON.close, 'Force quit' + who, 'danger')];
+                return [signed(m, 'process-stop', pidStart(x), x.name || p.name, ICON.stop, 'Stop' + who),
+                  signed(m, 'process-kill', pidStart(x), x.name || p.name, ICON.close, 'Force quit' + who, 'danger')];
               })])}</tr>`, p.pinned];
         });
       const pub = ports.filter(p => p.addrs.some(a => a !== '::1' && !a.startsWith('127.'))).length;
@@ -1081,7 +1083,7 @@
         cores: () => byId(openId)?.snap?.host?.cores || 1,
         mount: el => { const slot = document.getElementById('machinePanelSlot'); if (slot && el.parentNode !== slot) slot.append(el); },
         read: (by, mins, limit) => mins === 'live' ? liveMetric(byId(openId), by, limit) : sourceAction('machines', 'usage', { id: openId, by, mins }),
-        stop: p => signed(byId(openId), 'process-stop', p.pid, p.name, ICON.stop, 'Stop'),
+        stop: p => signed(byId(openId), 'process-stop', pidStart(p), p.name, ICON.stop, 'Stop'),
       });
       this.panel.tile(k);
     },

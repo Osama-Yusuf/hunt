@@ -127,7 +127,7 @@ func memory() (*Mem, error) {
 
 // APFS volumes share their container's space: "/" reports used as total minus free,
 // which matches Finder; external drives under /Volumes are listed as they are.
-func disks() ([]Disk, error) {
+func (c *Collector) disks() ([]Disk, error) {
 	var out []Disk
 	for _, l := range strings.Split(cmd("/bin/df", "-kPl"), "\n") {
 		f := strings.Fields(l)
@@ -181,6 +181,15 @@ func (c *Collector) netRows(data string, secs float64, addrsOf func(string) []st
 func (c *Collector) processes(secs float64) ([]Proc, error) {
 	data := cmd("/bin/ps", "-Ao", "pid=,ppid=,user=,etime=,time=,rss=,comm=")
 	return c.psRows(data, time.Now().Unix(), bootTime(), secs), nil
+}
+
+// When a process started, in the snapshot's form; 0 when it's gone
+func procStart(pid int) int64 {
+	age, err := psSeconds(strings.TrimSpace(cmd("/bin/ps", "-o", "etime=", "-p", strconv.Itoa(pid))))
+	if err != nil {
+		return 0
+	}
+	return max(bootTime(), time.Now().Unix()-int64(age))
 }
 
 func bootTime() int64 {

@@ -14,11 +14,13 @@ import (
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
 	"regexp"
 	"strconv"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -114,13 +116,21 @@ func (a *Agent) action(w http.ResponseWriter, r *http.Request) {
 		if !a.cfg.Scope.Containers || req.Target != "" {
 			err = fmt.Errorf("cleanup requires containers scope and an empty target")
 		} else {
-			_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(pruneTimeout + 10*time.Second))
+			_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(postTimeout + 10*time.Second))
 			var freed uint64
 			freed, err = NewDocker().prune(path)
 			result["spaceReclaimed"] = freed
 		}
 	} else {
-		err = a.do(req.Action, req.Target)
+		_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(actionWait + 10*time.Second))
+		done := make(chan error, 1)
+		go func() { done <- a.do(req.Action, req.Target) }()
+		select {
+		case err = <-done:
+		case <-time.After(actionWait):
+			err = errStillGoing
+			go func() { log.Printf("action %s %s, late: %v", req.Action, req.Target, errOr(<-done, "done")) }()
+		}
 	}
 	log.Printf("action %s %s: %v", req.Action, req.Target, errOr(err, "done")) // the journal is the audit trail
 	if err != nil {
@@ -130,12 +140,19 @@ func (a *Agent) action(w http.ResponseWriter, r *http.Request) {
 	reply(w, 200, result)
 }
 
+// Hunt gives up on the reply after 70 s. A stack that needs longer keeps going here.
+var actionWait = 60 * time.Second
+var errStillGoing = errors.New("still working on it after a minute: the server carries on, so look again shortly")
+
 func errOr(err error, s string) any {
 	if err != nil {
 		return err
 	}
 	return s
 }
+
+// Both systems work a start time out from the clock, so two readings can be a second or two apart
+func sameStart(a, b int64) bool { return a-b <= 2 && b-a <= 2 }
 
 func (a *Agent) do(action, target string) error {
 	switch action {
@@ -145,9 +162,19 @@ func (a *Agent) do(action, target string) error {
 		}
 		return requestUpdate(a.p.State, updaterInstalled(a.p))
 	case "process-stop", "process-kill", "process-hup":
-		pid, err := strconv.ParseInt(target, 10, 32)
+		id, started, hasStart := strings.Cut(target, ":") // an older Hunt sends the pid alone
+		pid, err := strconv.ParseInt(id, 10, 32)
 		if err != nil || pid <= 1 {
 			return fmt.Errorf("bad process id")
+		}
+		if hasStart {
+			start, err := strconv.ParseInt(started, 10, 64)
+			if err != nil || start <= 0 {
+				return fmt.Errorf("bad process start time")
+			}
+			if !sameStart(start, procStart(int(pid))) {
+				return fmt.Errorf("process %d isn't the one you picked: that one has ended", pid)
+			}
 		}
 		sig := syscall.SIGTERM
 		if action == "process-hup" {
