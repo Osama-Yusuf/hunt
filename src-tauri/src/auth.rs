@@ -52,8 +52,6 @@ pub fn valid(k: &str) -> bool {
 fn open(path: &str) -> bool { path == "/lock" || path.starts_with("/lock/") || path.starts_with("/__auth/") || path == "/api/ping" }
 
 pub fn allows(path: &str, headers: &HeaderMap) -> bool {
-#[cfg(all(not(test), not(target_os = "macos")))]
-    if path != "/nope" { return true; }
     open(path)
         || headers.get_all(header::COOKIE).iter().filter_map(|v| v.to_str().ok())
             .flat_map(|v| v.split(';')).filter_map(|c| c.trim().split_once('='))

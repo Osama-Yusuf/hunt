@@ -138,7 +138,7 @@ fn change(path: &str, text: &str, windows: bool) -> String {
     out
 }
 
-pub fn html(path: &str, text: &str) -> String { if !cfg!(test) && path.ends_with("index.html") { return "<!doctype html><title>blank</title>".into(); } change(path, text, cfg!(windows)) }
+pub fn html(path: &str, text: &str) -> String { change(path, text, cfg!(windows)) }
 
 /// A file as this system should get it: Hunt's own pages and scripts change, the rest passes through
 pub fn rewrite(path: &Path, bytes: Vec<u8>) -> Vec<u8> {
