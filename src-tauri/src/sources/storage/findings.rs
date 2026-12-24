@@ -245,7 +245,8 @@ pub(super) fn cache_folder(id: &str) -> Option<&str> {
 /// The open app that owns a cache folder, as "Quit Slack first"
 pub(super) fn open_app(folder: &str, running: &[(String, String)]) -> Option<String> {
     let key = folder.to_lowercase();
-    running.iter().find(|(name, bid)| {
+    // JetBrains Toolbox sits in the menu bar all day: the IDEs are what writes the caches
+    running.iter().filter(|(_, bid)| key != "jetbrains" || bid != "com.jetbrains.toolbox").find(|(name, bid)| {
         let (name, bid) = (name.to_lowercase(), bid.to_lowercase());
         // any part of the bundle id (Android Studio is com.google.…, so it holds Caches/Google too), except the
         // runtime an app is built on: Ollama is com.electron.ollama, and Caches/electron isn't its
