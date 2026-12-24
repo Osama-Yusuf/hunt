@@ -1557,6 +1557,23 @@ test('Duplicates keeps its results and picks across a visit, even if the return 
   context.fetch = fetch;
 });
 
+test('Duplicates counts what the extra copies hold on disk, never a shared one', async () => {
+  const { context, document, replies } = dashboard();
+  const host = document.createElement('div');
+  document.body.append(host);
+  replies.set('/api/sources/storage/dupes', { at: 1, groups: [
+    { id: 'clip', size: 12e6, files: [{ path: '/a/clone', mtime: 1, shared: true, size: 12e6 }, { path: '/a/clip', mtime: 2, shared: true, size: 12e6 }, { path: '/a/copy', mtime: 3, size: 12e6 }] },
+    { id: 'raw', size: 500e6, files: [{ path: '/b/x.raw', mtime: 1, size: 3e6 }, { path: '/b/y.raw', mtime: 2, size: 3e6 }] },
+  ] });
+  const shown = [], { fmtBytes } = context;
+  context.fmtBytes = n => { shown.push(n); return fmtBytes(n); };
+  context.HuntDupes.show(host);
+  await settle(); await settle();
+  assert.equal(shown[0], 15e6, 'in extra copies');
+  assert.deepEqual(shown.slice(-4), [12e6, 12e6, 3e6, 3e6], 'each group: its copies, then the extra');
+  context.HuntDupes.unmount();
+});
+
 test('holding ⌘ across a tab switch keeps the shortcut badges up', () => {
   const { document } = dashboard();
   const key = (key, extra) => document.dispatchEvent({ type: 'keydown', key, code: 'Digit' + key, metaKey: true, shiftKey: false, target: document.body, preventDefault() {}, ...extra });

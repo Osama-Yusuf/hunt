@@ -34,7 +34,7 @@ impl Storage {
         if p["start"] == true { self.tree(c).await; self.find_dupes()?; }
         let (running, at, groups) = &*self.dupes.lock().unwrap();
         Ok(json!({ "running": running, "at": at, "done": self.dprog.done.load(Ordering::Relaxed), "total": self.dprog.total.load(Ordering::Relaxed),
-            "groups": groups.iter().map(|g| json!({ "id": g.id, "size": g.size, "files": g.files.iter().map(|f| json!({ "path": f.0, "mtime": f.1, "shared": f.2 })).collect::<Vec<_>>() })).collect::<Vec<_>>() }))
+            "groups": groups.iter().map(|g| json!({ "id": g.id, "size": g.size, "files": g.files.iter().map(|f| json!({ "path": f.0, "mtime": f.1, "shared": f.2, "size": f.3 })).collect::<Vec<_>>() })).collect::<Vec<_>>() }))
     }
 
     pub(super) async fn reveal_duplicate(&self, p: &Value) -> ApiResult<Value> {
@@ -178,8 +178,9 @@ impl Storage {
                     else if keep.is_none() { Err("Its other copies are gone or changed: this is the last one".to_string()) }
                     else if !twin(path, &keep.unwrap().0, g) { Err("Not the same bytes as the copy that stays: it changed since the search".to_string()) }
                     else { safe(path, &c.data).and_then(|p| trash(&p)) };
+                let size = g.files.iter().find(|f| &f.0 == path).map_or(0, |f| f.3);
                 match r {
-                    Ok(to) => { log(c, json!({ "do": "trash", "path": path, "size": g.size, "to": to, "of": "duplicate", "kept": keep.map(|k| &k.0) })); moved.push(json!({ "path": path, "size": g.size })); }
+                    Ok(to) => { log(c, json!({ "do": "trash", "path": path, "size": size, "to": to, "of": "duplicate", "kept": keep.map(|k| &k.0) })); moved.push(json!({ "path": path, "size": size })); }
                     Err(e) => failed.push(json!({ "path": path, "error": e })),
                 }
             }
