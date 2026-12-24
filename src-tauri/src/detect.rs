@@ -15,6 +15,8 @@ pub const AGENTS: &[(&str, &str)] = &[
 pub fn app_from_path(p: &str) -> Option<&str> {
     let i = p.find(".app/")?;
     let start = p[..i].rfind('/')? + 1;
+    // Python on a Mac runs from a Python.app in its own framework, Apple's inside Xcode: a tool, not an app
+    if p[..i].contains(".framework/") || (p[start..i].starts_with("Xcode") && p.contains("/Python3.framework/")) { return None; }
     (start < i).then(|| &p[start..i])
 }
 
@@ -359,6 +361,10 @@ mod tests {
     fn app_from_path_takes_the_outermost_bundle() {
         assert_eq!(app_from_path("/Applications/Visual Studio Code.app/Contents/Frameworks/Code Helper.app/Contents/MacOS/x"), Some("Visual Studio Code"));
         assert_eq!(app_from_path("/usr/bin/node"), None);
+        assert_eq!(app_from_path("/opt/homebrew/Cellar/python@3.13/3.13.1/Frameworks/Python.framework/Versions/3.13/Resources/Python.app/Contents/MacOS/Python"), None);
+        assert_eq!(app_from_path("/Applications/Xcode.app/Contents/Developer/Library/Frameworks/Python3.framework/Versions/3.9/Resources/Python.app/Contents/MacOS/Python"), None);
+        assert_eq!(app_from_path("/Applications/Xcode.app/Contents/Developer/Applications/Simulator.app/Contents/MacOS/Simulator"), Some("Xcode"));
+        assert_eq!(app_from_path("/Applications/Kit.app/Contents/Frameworks/Python.framework/Versions/3/Resources/Python.app/Contents/MacOS/Python"), Some("Kit"));
         assert_eq!(app_from_path("/x/.app/y"), None);
         assert_eq!(app_from_path("/a/foo.app.bar/x.app/y"), Some("x"));
     }
