@@ -91,7 +91,9 @@
       ['Architecture', a.arch === 'ARM64' ? 'Apple silicon' : a.arch === 'x86_64' ? 'Intel (Rosetta)' : a.arch],
       ['Launched', a.launchedAt && new Date(a.launchedAt).toLocaleString()],
     ].filter(([, v]) => v);
-    return `<td colspan="8">
+    // columns hidden at small sizes must not be spanned, or the fixed table grows new ones
+    const shown = [...document.querySelectorAll('.apps-table > thead th')].filter(th => th.getClientRects().length).length;
+    return `<td colspan="${shown || 8}">
       <div class="app-facts">${facts.map(([k, v]) => `<div><span>${k}</span><code title="Click to copy" onclick="copyText(this.textContent, '${k}')">${esc(v)}</code></div>`).join('')}</div>
       <table class="app-procs"><thead><tr><th>PID</th><th>Process</th><th>CPU</th><th>Memory</th><th>Started</th><th></th></tr></thead><tbody data-live-slot>
       </tbody></table>

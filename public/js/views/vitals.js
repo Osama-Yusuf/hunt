@@ -200,10 +200,10 @@ function vitalsPanel(source) {
   function empty(m) {
     if (!data || data.by !== open) return 'Measuring…';
     if (source && open === 'disk' && (live() || data.covered)) return data.diskAvailable ? 'Per-process disk usage is unavailable remotely.' : 'This agent does not report disk I/O.';
-    if (live()) return `Nothing is using the ${m.label.toLowerCase()} right now.`;
+    if (live()) return `Nothing is using the ${m.label === 'CPU' ? 'CPU' : m.label.toLowerCase()} right now.`;
     if (!data.on) return 'App usage isn\'t being recorded. <button class="link-btn" onclick="HuntViews.vitals.settings()">Turn it on in Settings</button>';
     if (!source && open === 'net' && !data.netCovered) return '<span class="tp-rec"><i></i>Recording per-app traffic now.</span> The first minute shows up here in about 2 minutes, and it keeps recording while this view is open. <button class="link-btn" onclick="HuntViews.vitals.period(\'live\')">Watch it live</button>';
-    return data.covered ? `Nothing used the ${m.label.toLowerCase()} in this period.` : 'Nothing recorded yet. Hunt records once a minute: check back in a couple of minutes.';
+    return data.covered ? `Nothing used the ${m.label === 'CPU' ? 'CPU' : m.label.toLowerCase()} in this period.` : 'Nothing recorded yet. Hunt records once a minute: check back in a couple of minutes.';
   }
 
   function render() {

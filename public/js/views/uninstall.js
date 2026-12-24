@@ -88,7 +88,7 @@
           <span class="un-acts">${a.left.length && !a.protected ? `<button class="hbtn un-clean" data-un="clean" data-v="${esc(a.id)}" aria-label="Clean what ${esc(a.name)} left" title="Its caches and logs, picked for you; settings and data only if you pick them. The app stays.">Clean</button>` : ''}
           <button class="un-go" data-un="review" data-v="${esc(a.id)}" aria-label="Uninstall ${esc(a.name)}"${a.protected ? ' disabled title="Part of macOS: System Integrity Protection keeps it"' : ''}>${I.trash}<span>Uninstall</span></button></span>
         </div>`;
-      }).join('')}</div>` : emptyMatch('apps')}`;
+      }).join('')}</div>` : q ? emptyMatch('apps') : '<div class="empty-view">No apps found.</div>'}`;
   }
 
 
@@ -129,7 +129,7 @@
       <div class="st-plan">
         ${only ? '' : `<div><div class="st-plan-h">${I.trash}<b>The app</b><span>Moved to the Trash</span><em>${fmtBytes(a.size)}</em></div>
           <ul><li class="un-lock"><span class="un-lk" title="Always included">${I.lock}</span><span class="un-lp"><span class="st-plan-p" title="${esc(a.path)}">${esc(tilde(a.path))}</span></span><b>${fmtBytes(a.size)}</b></li></ul></div>`}
-        ${['cache', 'settings', 'data'].map(k => { const l = a.left.filter(x => x.sure && x.kind === k); return l.length ? `<div class="un-k-${k}"><div class="st-plan-h">${k === 'data' ? I.lock : I.trash}<b>${KIND[k][0]}</b><span>${KIND[k][1]}</span><em></em></div>${k === 'data' ? '<p class="un-warn">Not picked. Only include it if you are sure: ask Claude to look inside first.</p>' : ''}<ul>${l.map(li).join('')}</ul></div>` : ''; }).join('')}
+        ${['cache', 'settings', 'data'].map(k => { const l = a.left.filter(x => x.sure && x.kind === k); return l.length ? `<div class="un-k-${k}"><div class="st-plan-h">${k === 'data' ? I.lock : I.trash}<b>${KIND[k][0]}</b><span>${KIND[k][1]}</span><em></em></div>${k === 'data' ? `<p class="un-warn">Not picked. Only include it if you are sure${reviewer() ? `: ask ${esc(reviewer().label)} to look inside first` : ''}.</p>` : ''}<ul>${l.map(li).join('')}</ul></div>` : ''; }).join('')}
         ${maybe.length ? `<div><div class="st-plan-h">${I.trash}<b>Might be its</b><span>Not picked: each says why it might be, check before you include it</span><em></em></div><ul>${maybe.map(li).join('')}</ul></div>` : ''}
         ${a.left.length ? '' : '<p class="st-fine">It left nothing in your Library that Hunt can tie to it.</p>'}
       </div>

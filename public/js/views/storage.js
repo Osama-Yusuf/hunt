@@ -947,7 +947,7 @@
         <div class="st-row-main"><div class="st-row-name">${esc(n.rest != null ? 'Smaller items' : n.n)}</div><div class="st-row-sub">${sub}</div>
           <div class="st-row-bar"><i style="width:${n.s / max * 100}%;background:${s.fill}"></i></div></div>
         <b class="st-row-size">${fmtBytes(n.s)}</b>${menu}</div>`;
-    }).join('');
+    }).join('') + (q && !top.length ? emptyMatch('folders') : '');
   }
   function highlight() { view.querySelectorAll('.st-row').forEach(r => r.classList.toggle('hot', !!hot && hot.path != null && r.dataset.path === hot.path)); }
 
