@@ -58,7 +58,20 @@ func (c *Collector) cpu(secs float64) (*CPU, error) {
 	if err != nil {
 		return nil, err
 	}
-	// add what each counter moved by, so a 32-bit wrap doesn't show
+	usage := c.ticked(ticks)
+	out := &CPU{}
+	if secs > 0 {
+		out.Usage = usage
+	}
+	l := strings.Fields(strings.Trim(strings.TrimSpace(cmd("/usr/sbin/sysctl", "-n", "vm.loadavg")), "{}"))
+	for i := 0; i < 3 && i < len(l); i++ {
+		out.Load[i], _ = strconv.ParseFloat(l[i], 64)
+	}
+	return out, nil
+}
+
+// CPU % since the last ticks. It adds what each counter moved by, so a 32-bit wrap doesn't show.
+func (c *Collector) ticked(ticks [4]uint32) float64 {
 	cur := c.prevCPU
 	for i, n := range ticks {
 		moved := uint64(n - c.prevTicks[i])
@@ -67,16 +80,9 @@ func (c *Collector) cpu(secs float64) (*CPU, error) {
 			cur[0] += moved
 		}
 	}
-	out := &CPU{}
-	if secs > 0 {
-		out.Usage = cpuUsage(cur, c.prevCPU)
-	}
+	usage := cpuUsage(cur, c.prevCPU)
 	c.prevCPU, c.prevTicks = cur, ticks
-	l := strings.Fields(strings.Trim(strings.TrimSpace(cmd("/usr/sbin/sysctl", "-n", "vm.loadavg")), "{}"))
-	for i := 0; i < 3 && i < len(l); i++ {
-		out.Load[i], _ = strconv.ParseFloat(l[i], 64)
-	}
-	return out, nil
+	return usage
 }
 
 func memory() (*Mem, error) {
@@ -144,8 +150,12 @@ func disks() ([]Disk, error) {
 }
 
 func (c *Collector) network(secs float64) ([]Iface, error) {
+	return c.netRows(cmd("/usr/sbin/netstat", "-ibn"), secs, addrsOf), nil
+}
+
+func (c *Collector) netRows(data string, secs float64, addrsOf func(string) []string) []Iface {
 	var out []Iface
-	for _, l := range strings.Split(cmd("/usr/sbin/netstat", "-ibn"), "\n") {
+	for _, l := range strings.Split(data, "\n") {
 		f := strings.Fields(l)
 		if len(f) < 10 || !strings.HasPrefix(f[2], "<Link#") || (!strings.HasPrefix(f[0], "en") && !strings.HasPrefix(f[0], "utun")) {
 			continue
@@ -165,7 +175,7 @@ func (c *Collector) network(secs float64) ([]Iface, error) {
 		i.RX, i.TX = c.netRates(name, rx, tx, secs)
 		out = append(out, i)
 	}
-	return markVirtual(out), nil
+	return markVirtual(out)
 }
 
 func (c *Collector) processes(secs float64) ([]Proc, error) {
