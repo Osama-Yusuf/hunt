@@ -15,6 +15,7 @@ use crate::state::Ctx;
 use crate::util::{find_bin, now_ms, run, secs, ApiErr, ApiResult, Get, Out};
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
 use std::sync::Mutex;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -81,6 +82,8 @@ pub struct Sessions {
     last: Mutex<Vec<Session>>,
     /// herdr-core terminal -> (shell pid, created): neither changes, so asked once
     hc_fixed: Mutex<HashMap<String, (Option<i32>, Option<i64>)>>,
+    /// the screen binary that found no sessions, and the socket folder it named
+    no_screens: Mutex<Option<(String, PathBuf)>>,
 }
 
 fn lines(s: &str) -> impl Iterator<Item = &str> { s.split('\n').filter(|l| !l.is_empty()) }
@@ -137,12 +140,22 @@ impl Sessions {
         let mut v = match m {
             Mux::Tmux => tmux_list(bin).await,
             Mux::Zellij => Ok(zellij_parse(&run(bin, &["list-sessions", "--no-formatting"], secs(10)).await.stdout, now_ms())),
-            Mux::Screen => Ok(screen_parse(&run(bin, &["-ls"], secs(10)).await.stdout)),
+            Mux::Screen => Ok(self.screen_list(bin).await),
             Mux::Herdr => if bin.ends_with("/hc") { self.hc_list(bin).await } else { herdr_list(bin).await },
             Mux::Rex => rex_list(bin).await,
         }?;
         for r in &mut v { r.mux = Some(m); }
         Ok(v)
+    }
+
+    /// Every session has a file in screen's socket folder, so while that stays empty there's no
+    /// need to start screen, which every Mac has and few people use
+    async fn screen_list(&self, bin: &str) -> Vec<Raw> {
+        let none = self.no_screens.lock().unwrap().as_ref().is_some_and(|(b, dir)| b == bin && std::fs::read_dir(dir).is_ok_and(|mut d| d.next().is_none()));
+        if none { return vec![]; }
+        let out = run(bin, &["-ls"], secs(10)).await.stdout;
+        *self.no_screens.lock().unwrap() = lines(&out).find_map(|l| l.trim().strip_prefix("No Sockets found in ")?.strip_suffix('.')).map(|d| (bin.into(), d.into()));
+        screen_parse(&out)
     }
 
     async fn hc_list(&self, bin: &str) -> Result<Vec<Raw>, String> {
@@ -563,6 +576,30 @@ mod tests {
 
         let c = hc_session(&json!({ "address": "t3", "agent": "claude-code", "where": "store / pay", "state": "live", "status": "blocked" }), Some(9), Some(5));
         assert_eq!((c.name.as_str(), c.state.as_str(), c.agents.clone(), c.root_pids.clone()), ("store / pay", "running", Some(vec!["Claude Code".to_string()]), vec![9]));
+    }
+    /// A command that notes each start in a file, then prints this
+    fn counted(dir: &std::path::Path, prints: &str) -> (String, impl Fn() -> usize + use<>) {
+        use std::os::unix::fs::PermissionsExt;
+        let (bin, log) = (dir.join("cmd"), dir.join("starts"));
+        std::fs::write(&bin, format!("#!/bin/sh\necho x >> '{}'\nprintf '{prints}'\n", log.display())).unwrap();
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+        (bin.to_string_lossy().into(), move || std::fs::read_to_string(&log).map_or(0, |s| s.lines().count()))
+    }
+    #[tokio::test]
+    async fn screen_starts_only_when_its_socket_folder_has_something() {
+        let dir = tempfile::tempdir().unwrap();
+        let sockets = dir.path().join("sockets");
+        std::fs::create_dir(&sockets).unwrap();
+        let (bin, starts) = counted(dir.path(), &format!("No Sockets found in {}.\\n\\n", sockets.display()));
+        let s = Sessions::default();
+        for _ in 0..3 { assert!(s.screen_list(&bin).await.is_empty()); }
+        assert_eq!(starts(), 1);
+        std::fs::write(sockets.join("42.work"), "").unwrap();
+        counted(dir.path(), "There is a screen on:\\n\\t42.work\\t(Detached)\\n1 Socket in x.\\n");
+        for n in 2..4 { assert_eq!(s.screen_list(&bin).await[0].name, "work"); assert_eq!(starts(), n); }
+        std::fs::remove_dir_all(&sockets).unwrap();
+        s.screen_list(&bin).await;
+        assert_eq!(starts(), 4, "a missing folder says nothing, so ask");
     }
     #[test]
     fn rex_keeps_block_to_window_mapping() {
