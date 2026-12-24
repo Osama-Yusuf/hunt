@@ -6,7 +6,7 @@ use crate::state::Ctx;
 use crate::util::{ApiErr, ApiResult, Get, home, now_ms};
 use crate::walk::{self, Tree};
 use serde_json::{Value, json};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -377,6 +377,23 @@ pub(super) fn mounts() -> Vec<libc::statfs> {
     buf.truncate(n.max(0) as usize);
     buf
 }
+
+/// Refuses a folder with a disk image or a network share mounted somewhere in it: deleting or
+/// moving the folder would take that disk's files too
+pub(in crate::sources) fn mounted_inside(p: &Path) -> Result<(), String> {
+    if !std::fs::symlink_metadata(p).is_ok_and(|m| m.is_dir()) { return Ok(()); }
+    let p = p.canonicalize().unwrap_or_else(|_| p.into());
+    let at = mounts().iter().map(|m| PathBuf::from(unsafe { std::ffi::CStr::from_ptr(m.f_mntonname.as_ptr()) }.to_string_lossy().into_owned())).collect::<Vec<_>>();
+    #[cfg(test)]
+    let at = [at, MOUNTED.lock().unwrap().clone()].concat();
+    match at.iter().find(|m| **m != p && m.starts_with(&p)) {
+        Some(m) => Err(format!("A disk is mounted inside it, at {}. Eject that disk first", m.display())),
+        None => Ok(()),
+    }
+}
+/// Mounts a test pretends are there
+#[cfg(test)]
+pub(in crate::sources) static MOUNTED: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(vec![]);
 
 /// One Disk Arbitration session per listing, made on the first question
 #[derive(Default)]

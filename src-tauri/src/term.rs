@@ -11,18 +11,17 @@ use tokio::sync::mpsc::UnboundedSender;
 /// Set by multiplexers: Hunt started inside one would make the attach refuse to nest
 const NESTING_VARS: &[&str] = &["TMUX", "TMUX_PANE", "ZELLIJ", "ZELLIJ_SESSION_NAME", "STY", "HERDR_SESSION", "HERDR_SOCKET_PATH"];
 
-type Writer = Arc<Mutex<Box<dyn Write + Send>>>;
-
 pub struct Term {
     master: Box<dyn MasterPty + Send>,
-    writer: Writer,
+    /// what's typed, for a thread of its own: a program that isn't reading blocks the write, not the page
+    writer: std::sync::mpsc::Sender<Vec<u8>>,
     child: Arc<Mutex<Box<dyn Child + Send + Sync>>>,
     /// false once the page closed it, so its exit isn't reported
     open: Arc<AtomicBool>,
 }
 
 impl Term {
-    pub fn write(&self, data: &str) { let _ = self.writer.lock().unwrap().write_all(data.as_bytes()); }
+    pub fn write(&self, data: &str) { let _ = self.writer.send(data.into()); }
     pub fn resize(&self, cols: u16, rows: u16) {
         let _ = self.master.resize(PtySize { cols: cols.max(20), rows: rows.max(5), pixel_width: 0, pixel_height: 0 });
     }
@@ -33,6 +32,12 @@ impl Drop for Term {
         self.open.store(false, Ordering::SeqCst);
         let _ = self.child.lock().unwrap().kill();
     }
+}
+
+fn queue(mut to: Box<dyn Write + Send>) -> std::sync::mpsc::Sender<Vec<u8>> {
+    let (tx, rx) = std::sync::mpsc::channel::<Vec<u8>>();
+    std::thread::spawn(move || for data in rx { if to.write_all(&data).is_err() { break; } });
+    tx
 }
 
 /// Bytes to text across reads: a character split between two reads waits for its other half
@@ -93,7 +98,7 @@ pub async fn open(c: &Ctx, m: &Value, out: UnboundedSender<String>) -> Option<Te
         Ok(x) => x,
         Err(e) => { send(&out, generation, json!({ "type": "term-exit", "reason": format!("Could not start: {e}") })); return None; }
     };
-    let term = Term { master, writer: Arc::new(Mutex::new(writer)), child: Arc::new(Mutex::new(child)), open: Arc::new(AtomicBool::new(true)) };
+    let term = Term { master, writer: queue(writer), child: Arc::new(Mutex::new(child)), open: Arc::new(AtomicBool::new(true)) };
 
     // typed in, so it never shows in a command line; input_when waits until the far side is ready
     let mut input = spec.input.clone();
@@ -113,7 +118,7 @@ pub async fn open(c: &Ctx, m: &Value, out: UnboundedSender<String>) -> Option<Te
             // macOS's Local Network privacy shows up in ssh as this odd error
             if !blocked && data.contains("connect to host") && data.contains("Undefined error: 0") { blocked = true; data.push_str(BLOCKED); }
             if when.as_deref().is_some_and(|w| data.contains(w)) {
-                if let Some(i) = input.take() { let _ = writer.lock().unwrap().write_all(i.as_bytes()); }
+                if let Some(i) = input.take() { let _ = writer.send(i.into_bytes()); }
             }
             if !open.load(Ordering::SeqCst) { return; }
             send(&out, generation, json!({ "type": "term-out", "data": data }));
@@ -150,6 +155,42 @@ mod tests {
             if let Some(g) = generation { expected["gen"] = json!(g); }
             assert_eq!(q.try_recv().unwrap(), expected.to_string());
         }
+    }
+
+    #[cfg(unix)] // it needs /bin/sleep
+    #[test]
+    fn a_program_that_reads_nothing_holds_up_neither_typing_nor_closing() {
+        use std::time::{Duration, Instant};
+        let pair = native_pty_system().openpty(PtySize::default()).unwrap();
+        let mut cmd = CommandBuilder::new("/bin/sleep");
+        cmd.arg("20");
+        let child = pair.slave.spawn_command(cmd).unwrap();
+        drop(pair.slave);
+        let mut reader = pair.master.try_clone_reader().unwrap();
+        std::thread::spawn(move || while matches!(reader.read(&mut [0; 4096]), Ok(n) if n > 0) {});
+        let writer = queue(pair.master.take_writer().unwrap());
+        let term = Term { master: pair.master, writer, child: Arc::new(Mutex::new(child)), open: Arc::new(AtomicBool::new(true)) };
+        let (at, child) = (Instant::now(), term.child.clone());
+        for _ in 0..50 { term.write(&"pasted line\n".repeat(400)); }
+        drop(term);
+        assert!(at.elapsed() < Duration::from_secs(5), "{:?}", at.elapsed());
+        while child.lock().unwrap().try_wait().unwrap().is_none() { assert!(at.elapsed() < Duration::from_secs(10)); std::thread::sleep(Duration::from_millis(20)); }
+    }
+
+    #[test]
+    fn typing_arrives_whole_and_in_order() {
+        let got = Arc::new(Mutex::new(vec![]));
+        struct Slow(Arc<Mutex<Vec<u8>>>);
+        impl Write for Slow {
+            fn write(&mut self, b: &[u8]) -> std::io::Result<usize> { std::thread::yield_now(); let n = b.len().min(3); self.0.lock().unwrap().extend(&b[..n]); Ok(n) }
+            fn flush(&mut self) -> std::io::Result<()> { Ok(()) }
+        }
+        let tx = queue(Box::new(Slow(got.clone())));
+        let want: String = (0..200).map(|i| format!("line {i}\n")).collect();
+        for l in want.split_inclusive('\n') { tx.send(l.into()).unwrap(); }
+        drop(tx);
+        for _ in 0..500 { if got.lock().unwrap().len() >= want.len() { break; } std::thread::sleep(std::time::Duration::from_millis(10)); }
+        assert_eq!(String::from_utf8(got.lock().unwrap().clone()).unwrap(), want);
     }
 
     #[test]

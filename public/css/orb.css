@@ -57,8 +57,13 @@ html[data-theme="light"] .orb-ask[data-sev="warning"] em { color: #b45309; }
 
 .orb-turn + .orb-turn { margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--border-row); }
 .orb-q { font-size: .8rem; font-weight: 550; line-height: 1.45; color: var(--text-muted); overflow-wrap: anywhere; }
-.orb-answer { margin-top: 8px; display: grid; gap: 8px; font-size: .9rem; line-height: 1.55; overflow-wrap: anywhere; }
-.orb-answer ul { padding-left: 18px; display: grid; gap: 5px; }
+.orb-answer { margin-top: 6px; display: grid; gap: 9px; font-size: .86rem; line-height: 1.55; overflow-wrap: anywhere; }
+.orb-answer { color: var(--text-muted); } .orb-answer b { color: var(--text); font-weight: 600; }
+.orb-lead { color: var(--text); font-size: 1.06rem; font-weight: 600; line-height: 1.4; letter-spacing: -.005em; text-wrap: pretty; } .orb-lead b { font-weight: 700; }
+.orb-answer ul { padding: 0; list-style: none; display: grid; gap: 6px; }
+.orb-answer li { position: relative; padding-left: 14px; }
+.orb-answer li::before { content: ''; position: absolute; left: 2px; top: .62em; width: 5px; height: 5px; border-radius: 50%; background: var(--text-dim); }
+.orb-answer .orb-unknown { font-size: .8rem; color: var(--text-dim); }
 .orb-answer code { font: .82em var(--mono); padding: 1px 5px; border-radius: 5px; background: var(--bg-hover); }
 .orb-nb { white-space: nowrap; }
 .orb-cite { min-width: 16px; height: 16px; margin: 0 1px 0 4px; padding: 0 4px; border: 0; border-radius: 5px; background: var(--bg-hover); color: var(--text-muted); font: 600 .66rem/16px system-ui, sans-serif; vertical-align: 1px; cursor: pointer; }
@@ -66,20 +71,45 @@ html[data-theme="light"] .orb-ask[data-sev="warning"] em { color: #b45309; }
 .orb-tip { margin-top: 8px !important; padding: 8px 11px; border-radius: 9px; font-size: .8rem; line-height: 1.5; background: color-mix(in srgb, var(--yellow) 10%, transparent); }
 .orb-wait { margin-top: 8px; font-size: .82rem; color: var(--text-dim); }
 
-.orb-facts { list-style: none; margin-top: 12px !important; padding: 0; border: 1px solid var(--border-row); border-radius: 10px; overflow: hidden; }
+.orb-facts { margin-top: 14px; display: grid; gap: 14px; }
 .orb-facts.is-known { opacity: .75; }
-.orb-fact { position: relative; display: flex; align-items: center; gap: 9px; padding: 0 9px 0 11px; }
-.orb-fact + .orb-fact { border-top: 1px solid var(--border-row); }
-.orb-fact:has(button.orb-what):hover { background: var(--bg-hover); }
-.orb-n { flex: none; min-width: 7px; font-size: .7rem; font-weight: 600; color: var(--text-dim); font-variant-numeric: tabular-nums; }
-.orb-n:empty::before { content: ''; display: block; width: 7px; height: 7px; border-radius: 50%; background: var(--text-dim); }
-[data-sev="critical"] > .orb-n { color: var(--red); } [data-sev="critical"] > .orb-n:empty::before { background: var(--red); }
-[data-sev="warning"] > .orb-n { color: var(--yellow); } [data-sev="warning"] > .orb-n:empty::before { background: var(--yellow); }
-.orb-what { flex: 1; min-width: 0; display: grid; gap: 2px; padding: 9px 0; border: 0; background: none; color: var(--text); font: inherit; text-align: left; }
+.orb-facts ul { list-style: none; padding: 0; display: grid; gap: 2px; }
+.orb-facts h4 { margin: 0 0 4px; font-size: .72rem; font-weight: 550; color: var(--text-dim); }
+.orb-facts .orb-gauges { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; }
+.orb-fact { display: flex; align-items: center; gap: 9px; min-width: 0; border-radius: 9px; }
+/* a button never shortens a bar: they're compared by length */
+.is-bar { position: relative; }
+.is-bar > .hbtn { position: absolute; right: 8px; bottom: 5px; height: 24px; padding: 0 9px; font-size: .74rem; }
+.is-bar:has(> .hbtn) small { min-height: 24px; padding: 3px 88px 0 0; }
+.orb-fact:is(.is-bar, .is-line) { margin: 0 -8px; padding: 0 8px; }
+.orb-fact.is-gauge { background: var(--bg-hover); padding: 0 11px; }
+.orb-fact:not(.is-gauge):has(button.orb-what:hover) { background: var(--bg-hover); }
+.orb-fact.is-gauge:has(button.orb-what:hover) { background: color-mix(in srgb, var(--text) 5%, var(--bg-hover)); }
+.orb-what { flex: 1; min-width: 0; display: flex; align-items: flex-start; gap: 10px; padding: 7px 0; border: 0; background: none; color: var(--text); font: inherit; text-align: left; }
+.is-gauge .orb-what { flex-direction: column; align-items: stretch; gap: 0; padding: 10px 0; }
 button.orb-what { cursor: pointer; }
-.orb-what b { font-size: .81rem; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.orb-what small { font-size: .75rem; line-height: 1.4; color: var(--text-muted); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-.orb-go { flex: none; display: grid; color: var(--text-dim); }
+.orb-body { flex: 1; min-width: 0; display: grid; gap: 4px; }
+.orb-name { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
+.orb-name b { min-width: 0; font-size: .83rem; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.is-gauge .orb-name b { font-size: .75rem; font-weight: 550; color: var(--text-muted); }
+.orb-name strong { margin-left: auto; padding-left: 8px; flex: none; font-size: .83rem; font-weight: 650; font-variant-numeric: tabular-nums; }
+.is-gauge strong { margin: 1px 0 6px; font-size: 1.3rem; font-weight: 650; line-height: 1.25; letter-spacing: -.01em; }
+.orb-n { flex: none; min-width: 15px; padding: 0 4px; border-radius: 5px; background: color-mix(in srgb, var(--text) 8%, transparent); color: var(--text-muted); font: 600 .64rem/15px system-ui, sans-serif; text-align: center; }
+.orb-what small { font-size: .75rem; line-height: 1.4; color: var(--text-muted); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+.is-gauge small { margin-top: 5px; }
+.orb-ico { flex: none; width: 20px; height: 20px; margin-top: 0; display: grid; place-items: center; color: var(--text-muted); object-fit: contain; }
+/* one hue for how much; red only for what Hunt itself flagged, or a whole that's nearly full */
+.orb-track { display: block; height: 6px; border-radius: 2px 4px 4px 2px; background: color-mix(in srgb, var(--text) 9%, transparent); overflow: hidden; }
+.orb-track i { display: block; height: 100%; border-radius: 0 4px 4px 0; background: var(--accent); }
+.orb-track.is-full i, [data-sev="critical"]:not(.is-line) .orb-track i { background: var(--red); } [data-sev="warning"].is-gauge .orb-track i { background: var(--yellow); }
+.is-line[data-sev="critical"] .orb-ico { color: var(--red); } .is-line[data-sev="warning"] .orb-ico { color: var(--yellow); }
+.orb-minis { display: grid; grid-template-columns: repeat(auto-fit, minmax(86px, 1fr)); gap: 6px 12px; padding: 2px 0; }
+.orb-minis > span { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 3px 6px; align-items: baseline; }
+.orb-minis small { -webkit-line-clamp: 1; font-size: .7rem; } .orb-minis em { font-style: normal; font-size: .72rem; font-weight: 600; font-variant-numeric: tabular-nums; }
+.orb-minis .orb-track { grid-column: 1 / -1; height: 4px; }
+/* the bars grow once, when the answer lands */
+.orb-turn:last-child .orb-facts:not(.is-known) .orb-track i { animation: orbGrow .5s cubic-bezier(.2,.8,.2,1); transform-origin: left; }
+@keyframes orbGrow { from { transform: scaleX(0); } }
 
 .orb-error { margin-top: 10px; padding: 11px 13px; border-radius: 10px; border: 1px solid color-mix(in srgb, var(--red) 30%, transparent); background: color-mix(in srgb, var(--red) 6%, transparent); font-size: .82rem; line-height: 1.5; overflow-wrap: anywhere; }
 .orb-error p { color: var(--text-muted); }
@@ -108,6 +138,6 @@ button.orb-what { cursor: pointer; }
 .orb-panel :is(button, summary, pre):focus-visible { outline: 2px solid var(--brand); outline-offset: -2px; }
 .orb-live { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 @media (prefers-reduced-motion: reduce) {
-  .orb-panel { animation: none; } .moon i { transition: none; }
+  .orb-panel, .orb-turn .orb-facts .orb-track i { animation: none !important; } .moon i { transition: none; }
   [data-moon="thinking"] .moon i { animation: none; transform: translateX(0) scaleX(.5); }
 }

@@ -94,9 +94,9 @@ fn notify(words: &str) -> String {
 }
 
 /// Things directly in `dir` that match `like` and were left alone for `days`, to the Trash (or only listed). A folder
-/// goes whole, and only when nothing inside is newer and it holds no git repository. `guard`: more shell to pass first
+/// goes whole, and only when nothing inside is newer, it holds no git repository and no disk is mounted in it. `guard`: more shell to pass first
 fn trash_old(trash: &str, dir: &str, guard: &str, like: &str, days: u64) -> (String, String) {
-    let list = format!(r#"{}{guard}{FIND} "$d" -mindepth 1 -maxdepth 1 {like} -ctime +{days} -exec /bin/sh -c 'x=$({FIND} "$1" \( -ctime -{} ! -name .DS_Store -o -name .git \)) && [ -z "$x" ]' _ {{}} \; -print"#, same_folder(dir), days + 1);
+    let list = format!(r#"{}{guard}{FIND} "$d" -mindepth 1 -maxdepth 1 {like} -ctime +{days} -exec /bin/sh -c 'x=$({FIND} "$1" \( -ctime -{} ! -name .DS_Store -o -name .git \)) && [ -z "$x" ] && ! /sbin/mount | /usr/bin/grep -qF " on $1"' _ {{}} \; -print"#, same_folder(dir), days + 1);
     (format!("{list}0 | /usr/bin/xargs -0 {trash} -s"), list)
 }
 

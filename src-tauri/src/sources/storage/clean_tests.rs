@@ -444,14 +444,13 @@ async fn timeout_allows_cleanup_and_uses_singular_second() {
         "fixture-timeout",
         r#"
         trap 'echo finished > "$HOME/term"; exit 0' TERM
-        echo ready > "$HOME/ready"
         /bin/sleep 86400 &
         wait
     "#,
     );
-    // under load the 1s limit can fire before sh has even installed its trap; that run proves nothing, so rerun
+    // under load the 1s limit can hit sh before its trap is in place, or as it forks; that run proves nothing,
+    // so rerun. Killing without TERM first would fail all five
     for _ in 0..5 {
-        let _ = fs::remove_file(home().join("ready"));
         let outcome = tools
             .run(
                 bin.to_str().unwrap(),
@@ -465,15 +464,9 @@ async fn timeout_allows_cleanup_and_uses_singular_second() {
             outcome,
             tool::Outcome::TimedOut("fixture-timeout timed out after 1 second".into())
         );
-        if home().join("ready").exists() {
-            assert_eq!(
-                fs::read_to_string(home().join("term")).unwrap(),
-                "finished\n"
-            );
-            return;
-        }
+        if fs::read_to_string(home().join("term")).is_ok_and(|t| t == "finished\n") { return; }
     }
-    panic!("the fixture never installed its TERM trap within 1s in 5 runs");
+    panic!("the tool never got to finish its cleanup in 5 runs");
 }
 
 async fn wait_for_file(name: &str) {
@@ -1332,4 +1325,106 @@ fn a_crash_leaves_no_half_files_and_a_live_hunt_keeps_its_own() {
     let mut left: Vec<_> = fs::read_dir(&d).unwrap().flatten().map(|e| e.file_name().into_string().unwrap()).collect();
     left.sort();
     assert_eq!(left, [mine, "notes.txt".into()]);
+}
+
+#[tokio::test]
+async fn nothing_goes_while_a_disk_is_mounted_inside() {
+    let Some(c) = in_fixture("nothing_goes_while_a_disk_is_mounted_inside") else { return };
+    let app = home().join("code/app");
+    let mnt = app.join("target/mnt");
+    fs::create_dir_all(&mnt).unwrap();
+    fs::create_dir_all(app.join(".git")).unwrap();
+    fs::write(app.join("Cargo.toml"), "").unwrap();
+    fs::write(app.join("target/obj"), vec![1u8; 25 << 20]).unwrap();
+    fs::write(mnt.join("precious.txt"), "only copy").unwrap();
+    super::volumes::MOUNTED.lock().unwrap().push(mnt.clone());
+    map_now(c);
+    let t = c.sources.storage.st.lock().unwrap().tree.clone().unwrap();
+    let mut items = findings(&t, home().to_str().unwrap(), now_ms(), &[], |_| false);
+    settle(&mut items);
+    let id = items[0].id.clone();
+    c.sources.storage.st.lock().unwrap().items = items;
+    let why = |e: crate::util::ApiErr| assert!(e.msg.contains("mounted inside it"), "{}", e.msg);
+    why(c.sources.storage.clean_item(c, &id, "", || Some(0)).await.unwrap_err());
+    // the bin says so before it takes it, for the folder and any above it
+    for p in [app.join("target"), app.clone()] { for a in ["trashCheck", "trash"] { why(ask(c, a, json!({ "path": p })).await.unwrap_err()); } }
+    assert!(delete(&app.join("target")).is_err(), "the delete itself refuses too");
+    assert!(mnt.join("precious.txt").exists() && app.join("target/obj").exists(), "nothing touched");
+    assert_eq!(fs::read_dir(&app).unwrap().count(), 3, "nothing renamed aside");
+    // the mounted folder's neighbours are fine
+    super::volumes::MOUNTED.lock().unwrap()[0] = home().join("code/app2/mnt");
+    c.sources.storage.clean_item(c, &id, "", || Some(0)).await.unwrap();
+    assert!(!app.join("target").exists());
+}
+
+#[tokio::test]
+async fn an_ide_cache_goes_without_its_local_history() {
+    let Some(c) = in_fixture("an_ide_cache_goes_without_its_local_history") else { return };
+    let caches = home().join("Library/Caches");
+    let put = |p: &str, mb: usize| { let p = caches.join(p); fs::create_dir_all(p.parent().unwrap()).unwrap(); fs::write(p, vec![1u8; mb << 20]).unwrap(); };
+    for (ide, mb) in [("JetBrains/IntelliJIdea2026.1", 30), ("Google/AndroidStudio2026.1", 120)] {
+        put(&format!("{ide}/index/a"), mb);
+        put(&format!("{ide}/LocalHistory/changes.storageData"), 40);
+    }
+    put("JetBrains/old/b", 1);
+    map_now(c);
+    let t = c.sources.storage.st.lock().unwrap().tree.clone().unwrap();
+    let h = home();
+    let open = [("IntelliJ IDEA".to_string(), "com.jetbrains.intellij".to_string()), ("Android Studio".into(), "com.google.android.studio".into())];
+    let mut items = findings(&t, h.to_str().unwrap(), now_ms(), &open, |_| false);
+    assert_eq!(items.iter().map(|i| i.blocked.clone().unwrap()).collect::<Vec<_>>(), ["Quit IntelliJ IDEA first", "Quit Android Studio first"]);
+    for i in &mut items { i.blocked = None; }
+    c.sources.storage.st.lock().unwrap().items = items.clone();
+    for (i, mb, dir) in [(&items[0], 31u64, "JetBrains"), (&items[1], 120, "Google")] {
+        assert!(!i.pick && i.after.contains("Local History stays"), "{i:?}");
+        assert_eq!(i.size >> 20, mb, "only what goes is counted");
+        let r = c.sources.storage.clean_item(c, &i.id, "", || Some(0)).await.unwrap();
+        assert_eq!(r["freed"].as_u64().unwrap() >> 20, mb);
+        // off the map, the history still on it
+        assert_eq!(c.sources.storage.size_of(caches.join(dir).to_str().unwrap()) >> 20, 40);
+    }
+    assert!(c.sources.storage.st.lock().unwrap().items.is_empty());
+    for ide in ["JetBrains/IntelliJIdea2026.1", "Google/AndroidStudio2026.1"] {
+        assert_eq!(names(&format!("Library/Caches/{ide}")), ["LocalHistory"]);
+        assert_eq!(fs::metadata(caches.join(ide).join("LocalHistory/changes.storageData")).unwrap().len(), 40 << 20);
+    }
+    assert_eq!(names("Library/Caches/JetBrains"), ["IntelliJIdea2026.1"]);
+}
+
+async fn find_dupes(c: &'static Ctx) -> Value {
+    map_now(c);
+    ask(c, "dupes", json!({ "start": true })).await.unwrap();
+    timeout(Duration::from_secs(30), async { loop { let r = ask(c, "dupes", json!({})).await.unwrap(); if r["running"] == false { return r; } sleep(Duration::from_millis(20)).await; } }).await.unwrap()
+}
+
+#[tokio::test]
+async fn duplicates_and_the_bin_leave_whats_inside_a_document() {
+    let Some(c) = in_fixture("duplicates_and_the_bin_leave_whats_inside_a_document") else { return };
+    let bands = home().join("Documents/Backup.sparsebundle/bands");
+    let put = |p: &Path| { fs::create_dir_all(p.parent().unwrap()).unwrap(); fs::write(p, vec![7u8; 2 << 20]).unwrap(); p.to_string_lossy().into_owned() };
+    let (a, _) = (put(&bands.join("1a")), put(&bands.join("1b")));
+    let (keep, copy) = (put(&home().join("Pictures/p.jpg")), put(&home().join("Pictures/copy.jpg")));
+    let r = find_dupes(c).await;
+    let files: Vec<&str> = r["groups"][0]["files"].as_array().unwrap().iter().map(|f| f["path"].as_str().unwrap()).collect();
+    assert!(files.len() == 2 && files.contains(&&*keep) && files.contains(&&*copy), "{files:?}");
+    // a search from before the rule: the move refuses it as well
+    c.sources.storage.dupes.lock().unwrap().2[0].files.push((a.clone(), 0, false, 2 << 20));
+    let r = ask(c, "dupesTrash", json!({ "paths": [a] })).await.unwrap();
+    assert!(r["moved"] == json!([]) && r["failed"][0]["error"].as_str().unwrap().contains("Part of Backup.sparsebundle"), "{r}");
+    assert!(ask(c, "trash", json!({ "path": bands })).await.unwrap_err().msg.contains("Part of Backup.sparsebundle"), "a folder inside it too");
+    assert_eq!(fs::read_dir(&bands).unwrap().count(), 2);
+    ask(c, "trash", json!({ "path": bands.parent().unwrap() })).await.unwrap(); // the whole document is yours to bin
+}
+
+#[tokio::test]
+async fn a_kept_copy_that_is_now_the_same_file_doesnt_count() {
+    let Some(c) = in_fixture("a_kept_copy_that_is_now_the_same_file_doesnt_count") else { return };
+    let h = home();
+    for d in ["Pictures", "Archive"] { fs::create_dir_all(h.join(d)).unwrap(); fs::write(h.join(d).join("p.jpg"), vec![7u8; 3 << 20]).unwrap(); }
+    find_dupes(c).await;
+    fs::remove_dir_all(h.join("Archive")).unwrap();
+    std::os::unix::fs::symlink(h.join("Pictures"), h.join("Archive")).unwrap();
+    let r = ask(c, "dupesTrash", json!({ "paths": [h.join("Pictures/p.jpg")] })).await.unwrap();
+    assert!(r["moved"] == json!([]) && r["failed"][0]["error"].as_str().unwrap().contains("the last one"), "{r}");
+    assert!(h.join("Pictures/p.jpg").exists());
 }

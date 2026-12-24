@@ -160,7 +160,7 @@
         <td class="col-user code">${bytes(c.size)}</td>
         <td class="actions-cell" style="text-align:right;">${menu(`ctr-${i}`, [
           // Kubernetes owns its containers: hand over the kubectl command instead
-          c.k8s ? k8sCtx && `<button onclick="copyText(this.dataset.cmd, 'kubectl command')" data-cmd="${esc(`kubectl --context ${k8sCtx} -n ${c.k8s.namespace} logs ${c.k8s.pod} -c ${c.k8s.container}`)}">${ICON.copy}Copy kubectl logs command</button>`
+          c.k8s ? k8sCtx && `<button onclick="copyText(this.dataset.cmd, 'kubectl command')" data-cmd="${esc(`kubectl --context ${shq(k8sCtx)} -n ${shq(c.k8s.namespace)} logs ${shq(c.k8s.pod)} -c ${shq(c.k8s.container)}`)}">${ICON.copy}Copy kubectl logs command</button>`
             : stopped(c) ? item('start', c.id, ICON.play, 'Start') : item('stop', c.id, ICON.stop, 'Stop'),
           c.k8s && Hunt.sourceData.containers?.k8sStop && `<button class="danger" onclick="HuntViews.containers.stopK8s()">${ICON.stop}Stop Kubernetes</button>`,
           !stopped(c) && (!c.k8s || k8sCtx) && `<button onclick="HuntViews.containers.shell(this.dataset.v)" data-v="${esc(c.id)}">${ICON.term}Open a shell</button>`,
@@ -825,15 +825,15 @@
       showToast(`${{ Start: 'Started', Stop: 'Stopped', Restart: 'Restarted' }[verb] || 'Removed'} ${plural(done, 'item')}`);
       return true;
     };
-    const k = c => `kubectl --context ${ctx} -n ${c.k8s.namespace}`;
+    const k = c => `kubectl --context ${shq(ctx)} -n ${shq(c.k8s.namespace)}`;
     return [
       idle.length && { label: `Start ${idle.length}`, icon: ICON.play, run: () => run('Start', idle.map(c => ['start', { id: c.id }, c.name])) },
       running.length && { label: `Restart ${running.length}`, icon: ICON.restart, run: () => run('Restart', running.map(c => ['restart', { id: c.id }, c.name])) },
       running.length && { label: `Stop ${running.length}`, icon: ICON.stop, run: () => run('Stop', running.map(c => ['stop', { id: c.id }, c.name])) },
-      pods.length && ctx && { label: 'Copy kubectl logs', icon: ICON.copy, run: () => copyText([...new Set(pods.map(c => `${k(c)} logs ${c.k8s.pod} -c ${c.k8s.container}`))].join('\n'), 'kubectl commands') },
+      pods.length && ctx && { label: 'Copy kubectl logs', icon: ICON.copy, run: () => copyText([...new Set(pods.map(c => `${k(c)} logs ${shq(c.k8s.pod)} -c ${shq(c.k8s.container)}`))].join('\n'), 'kubectl commands') },
       pods.length && ctx && { label: 'Copy restart', icon: ICON.copy, title: 'kubectl delete pod: its Deployment starts a fresh one',
         // one line per pod: a pod's sidecars and old restarts are the same pod, deleted once
-        run: () => copyText([...new Set(pods.map(c => `${k(c)} delete pod ${c.k8s.pod}`))].join('\n'), 'kubectl commands') },
+        run: () => copyText([...new Set(pods.map(c => `${k(c)} delete pod ${shq(c.k8s.pod)}`))].join('\n'), 'kubectl commands') },
       pods.length && Hunt.sourceData.containers?.k8sStop && { label: 'Stop Kubernetes', icon: ICON.stop, danger: true, title: 'Stops the whole cluster: Kubernetes restarts any single pod you kill', run: stopK8s },
       removable.length && { label: `Remove ${removable.length}`, icon: ICON.trash, danger: true,
         run: () => run('Remove', removable, of('volume').length ? 'Volume data cannot be recovered.' : 'This cannot be undone.') },

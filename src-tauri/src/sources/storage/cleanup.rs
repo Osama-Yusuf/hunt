@@ -1,26 +1,24 @@
 //! Runs cleanup operations and accounts for recovered bytes in the storage log.
 use crate::sources::action_body::{CleanStep, ThinningRequest, TrashSelection};
 use super::applications::running;
-use super::findings::{How, docker_size, open_app};
+use super::findings::{How, cache_folder, docker_size, open_app};
 use super::hidden::Snapshots;
-use super::remove::{delete, project_still_there, safe, trash};
+use super::remove::{delete_around, histories, project_still_there, safe, trash};
 use super::state::Storage;
 use super::tool;
 use super::volumes::free_bytes;
 use crate::state::Ctx;
 use crate::util::{ApiErr, ApiResult, find_bin, now_ms, run};
 use serde_json::{Value, json};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 pub(super) const LOG: &str = "storage-log.jsonl";
 
-/// What the bin may take: `safe`, and never one file out of an app, a photo library or a project
-fn movable(path: &str, data: &Path) -> ApiResult<std::path::PathBuf> {
-    let p = safe(path, data).map_err(ApiErr::bad)?;
-    if p.is_file() && let Some(why) = super::large::locked(path, data) { return Err(ApiErr::bad(why)); }
-    Ok(p)
+/// What the bin and Duplicates may take: `safe`, and never a file or a folder out of an app, a photo library or a project
+pub(super) fn movable(path: &str, data: &Path) -> ApiResult<PathBuf> {
+    match super::large::locked(path, data) { Some(why) => Err(ApiErr::bad(why)), None => Ok(path.into()) }
 }
 
 impl Storage {
@@ -97,10 +95,11 @@ impl Storage {
         if let Some(b) = &item.blocked { return Err(ApiErr::bad(b.clone())); }
         if c.demo { return Err(ApiErr::bad("Not in the demo")); }
         // the app may have opened since the scan
-        if item.group == "apps" { if let Some(b) = open_app(item.path.as_deref().and_then(|p| p.rsplit('/').next()).unwrap_or(""), &running(c).await) { return Err(ApiErr::bad(b)); } }
+        if let Some(folder) = cache_folder(id) { if let Some(b) = open_app(folder, &running(c).await) { return Err(ApiErr::bad(b)); } }
         let _clean = self.cleans.start();
         let finished = self.thinnings.finishes.load(Ordering::SeqCst);
         let before = available();
+        let mut gone: Vec<PathBuf> = item.path.iter().map(PathBuf::from).collect();
         let measured = match &item.how {
             How::Command(argv) => {
                 let bin = find_bin(&argv[0]).ok_or_else(|| ApiErr::gone(format!("Hunt couldn't find {} on its PATH", argv[0])))?;
@@ -125,9 +124,22 @@ impl Storage {
                 if item.how == How::Trash { trash(&p).map_err(|e| ApiErr::new(500, e))?; Some(0) } // nothing until the Trash is emptied
                 else {
                     // what it holds now, which may not be what the scan saw; the disk's free space moves with everything else running
-                    let held = tokio::task::spawn_blocking(move || { let held = crate::sources::uninstall::size(&p); delete(&p).map(|()| held) }).await
-                        .unwrap_or_else(|e| Err(std::io::Error::other(e))).map_err(|e| ApiErr::new(500, format!("Couldn't delete it: {e}")))?;
-                    Some(held.saturating_sub(item.shared))
+                    let history = cache_folder(id).is_some();
+                    let (went, held) = tokio::task::spawn_blocking(move || {
+                        use crate::sources::uninstall::size;
+                        let mut went = vec![];
+                        let held = if history { histories(&p) } else { Ok(vec![]) }.and_then(|kept| {
+                            let held = size(&p).saturating_sub(kept.iter().map(|k| size(k)).sum());
+                            delete_around(&p, &kept, &mut went).map(|()| held)
+                        });
+                        (went, held)
+                    }).await.unwrap_or_else(|e| (vec![], Err(std::io::Error::other(e))));
+                    gone = went;
+                    match held {
+                        Ok(held) => Some(held.saturating_sub(item.shared)),
+                        // what went before it stopped is off the map all the same
+                        Err(e) => { for p in &gone { let p = p.to_string_lossy(); self.forget(&p, self.size_of(&p)); } return Err(ApiErr::new(500, format!("Couldn't delete it: {e}"))); }
+                    }
                 }
             }
         };
@@ -139,7 +151,8 @@ impl Storage {
         let how = match item.how { How::Delete => "delete", How::Trash => "trash", How::Command(_) => "command" };
         let size = if item.how == How::Delete { freed } else { item.size };
         log(c, json!({ "do": id, "title": item.title, "size": size, "freed": freed, "unattributed": unattributed, "how": how, "status": "done" }));
-        match &item.path { Some(p) => self.forget(p, item.size), None => { self.st.lock().unwrap().items.retain(|i| i.id != id); } }
+        for p in &gone { let p = p.to_string_lossy(); self.forget(&p, if item.path.as_deref() == Some(&*p) { item.size } else { self.size_of(&p) }); }
+        self.st.lock().unwrap().items.retain(|i| i.id != id);
         Ok(json!({ "freed": freed, "size": size }))
     }
 }

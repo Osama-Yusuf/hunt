@@ -1,5 +1,5 @@
 //! Lists installed apps and duplicate files and handles their removal.
-use super::cleanup::log;
+use super::cleanup::{log, movable};
 use super::remove::{safe, trash};
 use super::state::Storage;
 use super::volumes::full_disk_access;
@@ -107,6 +107,7 @@ impl Storage {
         if !keep && uninstall::protected(Path::new(&app.path)) { return Err(ApiErr::bad(format!("macOS protects {}: it can't be removed", app.name))); }
         if open_pid(c, &app.bid).await.is_some() { return Err(ApiErr::bad(format!("Quit {} first", app.name))); }
         let others: Vec<uninstall::App> = others.into_iter().filter(|o| o.path != app.path).collect();
+        if !keep { super::volumes::mounted_inside(Path::new(&app.path)).map_err(ApiErr::bad)?; }
         let path = app.path.clone();
         // walking and moving take seconds for a big app: off the async workers
         let out = tokio::task::spawn_blocking(move || -> ApiResult<Value> {
@@ -170,14 +171,16 @@ impl Storage {
             let (mut moved, mut failed) = (vec![], vec![]);
             for path in &picks {
                 let Some(g) = groups.iter().find(|g| g.files.iter().any(|f| &f.0 == path)) else { failed.push(json!({ "path": path, "error": "Not in the last search" })); continue };
-                let keep = g.files.iter().find(|f| !picks.contains(&f.0) && same(&f.0, g));
+                // a folder swapped for a link since the search can make the two paths one file
+                let file = |f: &str| std::fs::symlink_metadata(f).ok().map(|m| (std::os::unix::fs::MetadataExt::dev(&m), std::os::unix::fs::MetadataExt::ino(&m)));
+                let keep = g.files.iter().find(|f| !picks.contains(&f.0) && file(&f.0) != file(path) && same(&f.0, g));
                 // another name or clone of it would keep its blocks: trashing it frees nothing
                 let shared = g.files.iter().any(|f| &f.0 == path && f.2) || std::fs::symlink_metadata(path).is_ok_and(|m| std::os::unix::fs::MetadataExt::nlink(&m) > 1)
                     || crate::walk::shared_clone(path).is_some();
                 let r = if shared { Err("Another copy shares its space on disk, so trashing it frees nothing".to_string()) }
                     else if keep.is_none() { Err("Its other copies are gone or changed: this is the last one".to_string()) }
                     else if !twin(path, &keep.unwrap().0, g) { Err("Not the same bytes as the copy that stays: it changed since the search".to_string()) }
-                    else { safe(path, &c.data).and_then(|p| trash(&p)) };
+                    else { movable(path, &c.data).map_err(|e| e.msg).and_then(|p| trash(&p)) };
                 let size = g.files.iter().find(|f| &f.0 == path).map_or(0, |f| f.3);
                 match r {
                     Ok(to) => { log(c, json!({ "do": "trash", "path": path, "size": size, "to": to, "of": "duplicate", "kept": keep.map(|k| &k.0) })); moved.push(json!({ "path": path, "size": size })); }
