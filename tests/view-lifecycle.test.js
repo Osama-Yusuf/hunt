@@ -2366,3 +2366,18 @@ test('a failed worktree listing is asked for once, not on every render', async (
   await settle();
   assert.equal(asked, 2);
 });
+
+test('a worktree listing dropped by leaving mid-read is asked for again on return', async () => {
+  const { context } = dashboard();
+  let asked = 0;
+  const list = { worktrees: Array.from({ length: 300 }, (_, i) => ({ path: `/r/w${i}`, repo: '/r', state: 'active', base: 'main', ahead: 1, keep: [] })) };
+  context.sourceAction = async (_, action) => { if (action === 'worktrees') asked++; return list; };
+  context.setTab('coding');
+  context.HuntViews.coding.setFilter('worktrees');
+  await settle();
+  assert.equal(asked, 1);
+  context.setTab('servers'); // too long a list to keep
+  context.setTab('coding');
+  await settle();
+  assert.equal(asked, 2);
+});

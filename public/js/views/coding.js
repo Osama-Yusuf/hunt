@@ -108,6 +108,7 @@
   // ── Worktrees: what agents (and you) left in git worktrees, and what removing each would lose ──
   const MAX_CACHED_ITEMS = 256; // worktrees plus their listed ignored paths
   let wt = null, wtAt = 0, wtBusy = false, wtFailed = false, wtGeneration = 0;
+  const dropWt = () => { wt = null; wtAt = 0; }; // together, or nothing asks for a new list
   async function loadWt(fresh) {
     if (wtBusy || Hunt.tab !== 'coding') return;
     const current = wtGeneration;
@@ -189,7 +190,7 @@
       $('.st-review-btns').innerHTML = `${failed ? `<span class="st-fail">${failed} stayed</span>` : ''}<button class="st-go" id="wtDone">Done</button>`;
       $('#wtDone').onclick = close; $('#wtDone').focus();
       wtGeneration++;
-      wt = null;
+      dropWt();
       wtBusy = false;
       loadWt(true);
     };
@@ -254,7 +255,7 @@
     render, jump, openHere,
     leave() {
       wtGeneration++;
-      if (wtBusy || (wt && wt.reduce((n, w) => n + 1 + (w.keep?.length || 0), 0) > MAX_CACHED_ITEMS)) { wt = null; wtAt = 0; }
+      if (wtBusy || (wt && wt.reduce((n, w) => n + 1 + (w.keep?.length || 0), 0) > MAX_CACHED_ITEMS)) dropWt();
       wtBusy = false;
     },
     canOpenHere: pid => canOpenHere(byPid(String(pid))),

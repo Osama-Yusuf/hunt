@@ -1,6 +1,8 @@
 // ── Row menu placement and keys (shared by dashboard and history) ────
 // Below the button when it fits, else on the side with more room, never past the window
+let menuTrigger = null; // kept here: a live refresh rewrites the button's classes
 function placeMenu(menu, trigger) {
+  menuTrigger = trigger;
   const rect = trigger.getBoundingClientRect(), gap = 4, edge = 8;
   const below = window.innerHeight - rect.bottom - gap - edge, above = rect.top - gap - edge;
   menu.style.maxHeight = '';
@@ -17,9 +19,8 @@ function menuKey(e, menu, close) {
   if (!menu.classList.contains('open')) return false;
   const step = { ArrowDown: 1, ArrowUp: -1, Tab: e.shiftKey ? -1 : 1 }[e.key];
   if (e.key === 'Escape') {
-    const trigger = document.querySelector('.actions-trigger.open');
     close();
-    trigger?.focus();
+    menuTrigger?.focus();
   } else if (step) {
     const all = [...menu.querySelectorAll('button:not([disabled])')], i = all.indexOf(document.activeElement);
     all[i < 0 ? (step > 0 ? 0 : all.length - 1) : (i + step + all.length) % all.length]?.focus();
@@ -29,7 +30,8 @@ function menuKey(e, menu, close) {
   return true;
 }
 // ── Dialogs: Tab stays inside the one on top, and closing it goes back to what opened it ──
-const DIALOGS = '.modal, [role="dialog"], [role="alertdialog"]';
+// Only modal ones: Ask Hunt's panel sits beside the page, which stays usable
+const DIALOGS = '.modal, [aria-modal="true"], [role="alertdialog"]';
 const shownIn = (root, sel) => [...root.querySelectorAll(sel)].filter(x => x.getClientRects().length && !x.closest('[inert]'));
 function keepTab(e, dialog) {
   const all = shownIn(dialog, 'button, input, select, textarea, a[href], summary, [tabindex="0"]')
@@ -44,8 +46,12 @@ document.addEventListener('keydown', e => {
   const top = shownIn(document, DIALOGS).at(-1);
   if (top && !top.matches('.term-modal')) keepTab(e, top); // a terminal's Tab is the shell's
 });
-let dialogFrom = null; // the last thing focused outside any dialog or menu
+let dialogFrom = null; // what has focus outside any dialog or menu, or had it when one opened
 document.addEventListener('focusin', e => { if (!e.target.closest(`${DIALOGS}, .actions-menu`)) dialogFrom = e.target; });
+document.addEventListener('focusout', e => {
+  // focus went nowhere (a click on empty space): nothing to go back to. Switching apps keeps activeElement
+  if (e.target === dialogFrom && !e.relatedTarget) setTimeout(() => { if (document.activeElement === document.body && !shownIn(document, DIALOGS).length) dialogFrom = null; });
+});
 // The ones built on the spot, straight into the body
 new MutationObserver(changes => {
   const dialogs = nodes => [...nodes].flatMap(n => n.querySelector ? [n.matches(DIALOGS) ? n : n.querySelector(DIALOGS)] : []).filter(Boolean);
