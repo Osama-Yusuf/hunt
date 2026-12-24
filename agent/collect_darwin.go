@@ -127,7 +127,7 @@ func memory() (*Mem, error) {
 
 // APFS volumes share their container's space: "/" reports used as total minus free,
 // which matches Finder; external drives under /Volumes are listed as they are.
-func disks() ([]Disk, error) {
+func (c *Collector) disks() ([]Disk, error) {
 	var out []Disk
 	for _, l := range strings.Split(cmd("/bin/df", "-kPl"), "\n") {
 		f := strings.Fields(l)

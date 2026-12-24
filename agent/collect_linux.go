@@ -95,33 +95,19 @@ func memory() (*Mem, error) {
 	return readMeminfo("/proc/meminfo")
 }
 
-var realFS = map[string]bool{"ext2": true, "ext3": true, "ext4": true, "xfs": true, "btrfs": true, "zfs": true, "f2fs": true,
-	"vfat": true, "exfat": true, "ntfs": true, "ntfs3": true, "fuseblk": true, "bcachefs": true, "nfs": true, "nfs4": true, "cifs": true}
-
-func disks() ([]Disk, error) {
-	f, err := os.Open("/proc/self/mounts")
+func (c *Collector) disks() ([]Disk, error) {
+	mounts, err := os.ReadFile("/proc/self/mounts")
 	if err != nil {
 		return nil, err
 	}
-	defer f.Close()
-	var out []Disk
-	seen := map[string]bool{}
-	sc := bufio.NewScanner(f)
-	for sc.Scan() {
-		p := strings.Fields(sc.Text())
-		if len(p) < 3 || !realFS[p[2]] || seen[p[0]] {
-			continue
-		}
-		mount := mountPath(p[1])
+	return c.mounts.readDisks(string(mounts), mountWait, func(mount string) (uint64, uint64, error) {
 		var st syscall.Statfs_t
-		if syscall.Statfs(mount, &st) != nil || st.Blocks == 0 {
-			continue
+		if err := syscall.Statfs(mount, &st); err != nil {
+			return 0, 0, err
 		}
-		seen[p[0]] = true
 		total, used := diskUsage(st.Blocks, st.Bavail, uint64(cmp.Or(st.Frsize, st.Bsize))) // blocks are counted in fragments
-		out = append(out, Disk{Mount: mount, FS: p[2], Total: total, Used: used})
-	}
-	return out, nil
+		return total, used, nil
+	})
 }
 
 // virtual links that would double-count traffic
