@@ -791,7 +791,7 @@ impl Machines {
                     Some(m.str_of("host").to_owned())
                 }.ok_or_else(|| bad("Unknown machine"))?;
                 let host = host.trim_matches(['[', ']']);
-                if name == "portPhone" { return Ok(crate::phone::info(&json!({"port":port,"boundIp":host}))); }
+                if name == "portPhone" { return Ok(crate::phone::info(&json!({"port":port,"boundIp":host}), || None)); }
                 let Ok(_slot) = PORT_CHECKS.try_acquire() else { return Ok(json!({"up":null})); };
                 let up = tokio::time::timeout(Duration::from_secs(1), connect_any(host, port, Duration::from_secs(1))).await.is_ok_and(|r| r.is_ok());
                 Ok(json!({"up":up}))
