@@ -173,9 +173,19 @@ fn programs(cmd: &str) -> String {
 /// One number to draw. `cpu` (percent of one core), `mem`, `net` and `size` compare with others like them; `share` is a percent of a whole
 fn bar(unit: &str, value: f64, label: String, rest: &str) -> Value { json!({ "unit": unit, "value": value.max(0.0), "label": label, "rest": clean(rest, 160) }) }
 fn cpu_bar(cpu: f64, rest: &str) -> Value { bar("cpu", cpu, format!("{cpu:.0}%"), rest) }
+/// What a question is about: "mem", "net" or "cpu"
+pub fn measure(q: &str) -> &'static str {
+    let w = words(&q.to_lowercase().replace("wi-fi", "wifi"));
+    let has = |l: &[&str]| w.iter().any(|w| w == "ram" || l.iter().any(|x| w.starts_with(x))); // "program" isn't RAM
+    if has(&["memory", "leak", "swap"]) { "mem" } else if has(&["network", "wifi", "download", "upload"]) { "net" } else { "cpu" }
+}
+/// A process by what was asked about: its memory (MB), or else its CPU
+fn load(by: &str, cpu: f64, mem: f64, rest: Vec<String>) -> Value {
+    let lead = |s: String| join([vec![s], rest].concat());
+    if by == "mem" { bar("mem", mem, mb(mem), &lead(format!("{cpu:.0}% CPU"))) } else { cpu_bar(cpu, &lead(mb(mem))) }
+}
 /// A server or container that's hardly working isn't about its CPU: it stays a line of text
-fn busy(cpu: f64, rest: &str) -> Vec<Value> { if cpu >= 10.0 { vec![cpu_bar(cpu, rest)] } else { vec![] } }
-
+fn busy(by: &str, cpu: f64, mem: f64, rest: Vec<String>) -> Vec<Value> { if by == "mem" || cpu >= 10.0 { vec![load(by, cpu, mem, rest)] } else { vec![] } }
 fn limit_bar(used: f64, l: &Value, more: &str) -> Value { bar("share", used, format!("{used:.0}%"), &format!("of its {} limit used{more}", l.str_of("label"))) }
 /// Which logo: an agent's or a runtime's name, or the app whose icon it is
 fn icon(s: &Value) -> Value { json!({ "agent": s["agent"], "runtime": s["runtime"], "color": s["runtimeColor"] }) }
@@ -194,7 +204,7 @@ impl Out {
 
 /// Everything the question needs, what it names and what Hunt already flagged first
 pub fn gather(q: &str, areas: &[&'static str], d: &Data, now: i64) -> Vec<Fact> {
-    let (low, w) = (q.to_lowercase(), words(q));
+    let (low, w, asked) = (q.to_lowercase(), words(q), measure(q));
     let nth: Option<usize> = NTH.captures(&low).and_then(|c| c[1].parse().ok());
     let has = |a: &str| areas.contains(&a);
     let mut o = Out { facts: vec![] };
@@ -285,7 +295,7 @@ pub fn gather(q: &str, areas: &[&'static str], d: &Data, now: i64) -> Vec<Fact> 
             let cpu = num(&p["cpu"]);
             o.add(if hit { 0 } else { 5 }, "ports", "server", &name, join(vec![p.str_of("runtimeName").into(), format!("CPU {:.0}%", num(&p["cpu"])), mb(num(&p["memMB"])), format!("up {}", since(&p["startedAt"], now)),
                 state.clone(), if p.str_of("scriptPath").len() > 1 { format!("in {}", folder(p.str_of("scriptPath"))) } else { String::new() }]), "", to("servers", format!("{}:", pid(&p["pid"]))), vec![]);
-            o.draw(busy(cpu, &join(vec![state, mb(num(&p["memMB"])), format!("up {}", since(&p["startedAt"], now))])), icon(p));
+            o.draw(busy(asked, cpu, num(&p["memMB"]), vec![state, format!("up {}", since(&p["startedAt"], now))]), icon(p));
         }
         if d.ports.is_null() { o.unread("ports", "Dev servers", "servers"); }
         else if list.is_empty() { o.add(2, "ports", "servers", "Dev servers", "none are listening right now".into(), "", to("servers", ""), vec![]); }
@@ -318,14 +328,15 @@ pub fn gather(q: &str, areas: &[&'static str], d: &Data, now: i64) -> Vec<Fact> 
             let (st, running) = (&c["stats"], c.str_of("state") == "running");
             o.add(if named(&w, c.str_of("name")) { 0 } else if running { 5 } else { 6 }, "containers", "container", c.str_of("name"), join(vec![c.str_of("state").into(), c.str_of("status").into(), format!("image {}", c.str_of("image")),
                 if st.is_object() { format!("CPU {:.0}%, {}", num(&st["cpu"]), mb(num(&st["mem"]))) } else { String::new() }]), "", to("containers", format!("c:{}", c.str_of("id"))), vec![]);
-            if st.is_object() { o.draw(busy(num(&st["cpu"]), &join(vec![mb(num(&st["mem"])), c.str_of("status").into()])), Value::Null); }
+            if st.is_object() { o.draw(busy(asked, num(&st["cpu"]), num(&st["mem"]), vec![c.str_of("status").into()]), Value::Null); }
         }
     }
 
     if has("machines") {
+        let by = asked;
         let list: Vec<(usize, &Value, bool)> = d.machines["machines"].as_array().into_iter().flatten().enumerate().map(|(i, m)| (i, m, named(&w, m.str_of("name")) || nth == Some(i + 1))).collect();
         let one = list.iter().any(|x| x.2); // asked about by name: the others stay out of it
-        for (i, m, asked) in list { if asked || !one { machine(&mut o, m, i, asked, now); } }
+        for (i, m, asked) in list { if asked || !one { machine(&mut o, m, i, asked, by, now); } }
     }
 
     if has("jobs") {
@@ -381,7 +392,7 @@ pub fn gather(q: &str, areas: &[&'static str], d: &Data, now: i64) -> Vec<Fact> 
 }
 
 /// One line for every machine; the one asked about (or one in trouble) in detail
-fn machine(o: &mut Out, m: &Value, i: usize, asked: bool, now: i64) {
+fn machine(o: &mut Out, m: &Value, i: usize, asked: bool, by: &str, now: i64) {
     let s = &m["snap"];
     let name = m.str_of("name");
     let at = |k: &str| if asked { 0 } else { match k { "alert" => 1, _ => 5 } };
@@ -421,17 +432,18 @@ fn machine(o: &mut Out, m: &Value, i: usize, asked: bool, now: i64) {
     if !asked || !s.is_object() { return; }
     let flagged: HashSet<String> = m["items"].as_array().into_iter().flatten().filter(|it| matches!(it.str_of("type"), "cpu" | "mem")).map(|it| pid(&it["subject"]["pid"])).collect();
     let mut procs: Vec<&Value> = s["processes"].as_array().into_iter().flatten().filter(|p| !flagged.contains(&pid(&p["pid"]))).collect();
-    procs.sort_by(|a, b| num(&b["cpu"]).total_cmp(&num(&a["cpu"])));
+    let key = if by == "mem" { "mem" } else { "cpu" };
+    procs.sort_by(|a, b| num(&b[key]).total_cmp(&num(&a[key])));
     for p in procs.into_iter().take(6) {
         o.add(1, "machines", "process on a machine", &format!("{} on {name}", p.str_of("name")), format!("CPU {:.0}% of one core, {}, user {}", num(&p["cpu"]), mb(num(&p["mem"]) / 1048576.0), p.str_of("user")), "", on_machine(m, "processes", format!("p:{}", pid(&p["pid"]))), vec![]);
-        o.draw(vec![cpu_bar(num(&p["cpu"]), &format!("{}, user {}", mb(num(&p["mem"]) / 1048576.0), p.str_of("user")))], Value::Null);
+        o.draw(vec![load(by, num(&p["cpu"]), num(&p["mem"]) / 1048576.0, vec![format!("user {}", p.str_of("user"))])], Value::Null);
     }
     for a in m["agents"].as_array().into_iter().flatten().take(8) {
         o.add(1, "machines", "coding agent on a machine", &format!("{} on {name}", a.str_of("name")), format!("{} for {}, CPU {:.0}%", a["state"].str_of("status"), since(&a["state"]["since"], now), num(&a["cpu"])), "", on_machine(m, "agents", format!("g:{}", pid(&a["pid"]))), vec![]);
     }
     for c in s["containers"].as_array().into_iter().flatten().take(12) {
         o.add(2, "machines", "container on a machine", &format!("{} on {name}", c.str_of("name")), format!("{}, CPU {:.0}%, {}", c.str_of("status"), num(&c["cpu"]), mb(num(&c["mem"]) / 1048576.0)), "", on_machine(m, "containers", format!("c:{}", c.str_of("id"))), vec![]);
-        o.draw(busy(num(&c["cpu"]), &join(vec![mb(num(&c["mem"]) / 1048576.0), c.str_of("status").into()])), Value::Null);
+        o.draw(busy(by, num(&c["cpu"]), num(&c["mem"]) / 1048576.0, vec![c.str_of("status").into()]), Value::Null);
     }
 }
 
@@ -576,6 +588,20 @@ mod tests {
         for n in ["curl", "api", "Codex"] { for part in one(n).bars[0].str_of("rest").split(", ") { assert!(one(n).text.contains(part), "{part} wasn't sent: {}", one(n).text); } }
         assert!(one("curl").text.contains(one("curl").bars[0].str_of("label")));
         assert!(one("api").bars[0].str_of("rest").contains("failing: HTTP 500, orphaned"));
+    }
+
+    #[test]
+    fn a_question_about_memory_is_drawn_by_memory() {
+        let p = |name: &str, cpu: f64, gb: f64| json!({ "pid": 1, "name": name, "user": "u", "cpu": cpu, "mem": gb * 1073741824.0 });
+        let mut procs: Vec<Value> = (0..6).map(|i| p(&format!("busy{i}"), 90.0, 0.1)).collect();
+        procs.push(p("postgres", 1.0, 22.0));
+        let d = Data { machines: json!({ "machines": [{ "id": "m", "name": "Steve", "status": "online", "snap": { "processes": procs } }] }),
+            containers: json!({ "containers": [{ "id": "a", "name": "pg", "state": "running", "stats": { "cpu": 3, "mem": 9000 } }] }), ..Default::default() };
+        let unit = |q: &str, n: &str| gather(q, &["machines", "containers"], &d, NOW).iter().find(|f| f.name.starts_with(n)).and_then(|f| f.bars.first().map(|b| b.str_of("unit").to_string()));
+        assert_eq!(unit("what uses the most memory on Steve?", "postgres"), Some("mem".into()), "sent though it's the quietest");
+        assert_eq!(unit("which container uses the most memory?", "pg"), Some("mem".into()));
+        assert_eq!(["Which program is slow?", "how much RAM?", "is my Wi-Fi busy"].map(measure), ["cpu", "mem", "net"]);
+        assert_eq!((unit("why is Steve slow?", "busy0"), unit("why is Steve slow?", "pg")), (Some("cpu".into()), None));
     }
 
     #[test]

@@ -240,10 +240,7 @@ fn data(c: &Ctx) -> Data {
 async fn more(c: &Ctx, d: &mut Data, areas: &[&'static str], q: &str) {
     if areas.contains(&"storage") { d.clean = if c.demo { c.demo_data.get("storageClean") } else { c.sources.storage.action(c, "clean", &json!({})).await.unwrap_or(Value::Null) }; }
     if areas.contains(&"mac") {
-        let q = q.to_lowercase();
-        let has = |l: &[&str]| l.iter().any(|w| q.contains(w));
-        let by = if has(&["memory", "ram", "leak", "swap"]) { "mem" } else if has(&["network", "wifi", "wi-fi", "download", "upload"]) { "net" } else { "cpu" };
-        d.top = c.sources.home.top.scan(c, by).await;
+        d.top = c.sources.home.top.scan(c, facts::measure(q)).await;
     }
 }
 
