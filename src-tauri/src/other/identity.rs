@@ -73,15 +73,18 @@ mod tests {
         check_identity(pid, Some(2000), || Some((uid, Some(2000)))).unwrap();
     }
 
+    /// The whole path, on a process Hunt didn't start, is in scripts/cross-platform/check.mjs
     #[test]
-    fn a_signal_stops_the_process_that_was_picked_and_no_other() {
+    fn what_hunt_started_is_refused_and_a_signal_ends_a_process() {
+        use super::super::libc::{kill, SIGTERM};
         let mut child = crate::other::sleeper();
         let pid = child.id() as i32;
         let started = crate::procs::read(pid).unwrap().started.unwrap() as i64 * 1000;
-        assert!(signal_selected(pid, Some(started + 5000), super::super::libc::SIGTERM).is_err(), "a reused pid");
+        assert_eq!(signal_selected(pid, Some(started), SIGTERM).unwrap_err().msg, "That's Hunt itself");
+        assert_eq!(unsafe { kill(pid, 0) }, 0);
         assert!(child.try_wait().unwrap().is_none());
-        signal_selected(pid, Some(started), super::super::libc::SIGTERM).unwrap();
+        assert_eq!(unsafe { kill(pid, SIGTERM) }, 0);
         child.wait().unwrap();
-        assert!(signal_selected(pid, Some(started), super::super::libc::SIGTERM).is_err(), "gone");
+        assert_ne!(unsafe { kill(pid, 0) }, 0);
     }
 }

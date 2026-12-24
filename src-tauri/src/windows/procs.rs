@@ -182,7 +182,7 @@ impl Reader {
         let f = &self.fixed[&p.pid];
         Proc {
             pid: p.pid, ppid: p.ppid, uid: f.uid, comm: f.comm.clone(), nfiles: (f.uid == ME) as u32, started: epoch(p.created),
-            name: p.name.strip_suffix(".exe").map(String::from).unwrap_or(p.name),
+            name: match p.name.rsplit_once('.') { Some((n, e)) if e.eq_ignore_ascii_case("exe") => n.into(), _ => p.name }, // PING.EXE too
             cpu_ns: Some(p.cpu), footprint: Some(p.private), rss: Some(p.working), disk: None,
         }
     }
