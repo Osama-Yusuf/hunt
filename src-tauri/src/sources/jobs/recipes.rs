@@ -211,9 +211,15 @@ impl Jobs {
             }
             "docker" => {
                 let (t, days) = (tool("docker"), num(p, "days", "Days", 3650)?);
-                let what = if pick(p, "what", &["build", "all"])? == "all" { "system" } else { "builder" };
+                let all = pick(p, "what", &["build", "all"])? == "all";
                 let up = format!(r#"{t} info >/dev/null 2>&1 || {{ echo "Docker isn't running: skipped"; exit 0; }}; "#);
-                (format!("{up}{t} {what} prune -f --filter until={}h", days * 24), format!("{up}{t} system df"))
+                // Docker's own `until` counts from when a container was made, so one stopped last night could go: ask when each stopped
+                let idle = |show: &str| format!(r#"{t} ps -aq --no-trunc --filter status=exited | /usr/bin/xargs {t} inspect --type container -f '{{{{.Id}}}} {{{{.Name}}}} {{{{.State.FinishedAt}}}}' | /usr/bin/awk -v d="$(/bin/date -u -v-{days}d +%Y-%m-%d)" '$3 < d {{{show}}}'"#);
+                let prune = |what: &str| format!("{t} {what} prune -f --filter until={}h", days * 24);
+                if all {
+                    (format!("{up}{} | /usr/bin/xargs {t} container rm && {} && {}", idle("print $1"), prune("image"), prune("builder")),
+                        format!(r#"{up}echo "Stopped containers that would go:"; {}; echo; {t} system df"#, idle(r#"print substr($2, 2) "  stopped " substr($3, 1, 10)"#)))
+                } else { (format!("{up}{}", prune("builder")), format!("{up}{t} system df")) }
             }
             "simulators" => {
                 if !self.has("xcrun", demo) || !(demo || home.join("Library/Developer/CoreSimulator").is_dir()) { missing.push("Xcode simulators".into()); }
@@ -236,9 +242,11 @@ impl Jobs {
                 let (from, to) = (own(&raw_dir("from")?)?, dest(&one_line(p, "to", "where to save")?)?);
                 if from.starts_with(&to) || to.starts_with(&from) { return Err(ApiErr::bad("The copy can't be inside the folder it copies, or around it")); }
                 note = private_note(home, &[&from, &to]);
-                let (f, t) = (shq(&format!("{}/", text(&from)?)), shq(&format!("{}/", text(&to)?)));
+                // either one may have become a link to somewhere else since: rsync would follow it, and write over what is there
+                let start = format!("{}{}t={}; ", drive(&to)?, same_folder(&text(&from)?), shq(&text(&to)?));
+                let still = r#"cd "$t" && [ "$(/bin/pwd -P)" = "$t" ] || { echo "The backup folder moved: skipped"; exit 1; }"#;
                 // -E: extended attributes and resource forks. Not in the dry run, where macOS's rsync trips over it
-                (format!("{}/bin/mkdir -p {t} && /usr/bin/rsync -aE {f} {t}", drive(&to)?), format!("{}/usr/bin/rsync -anv {f} {t}", drive(&to)?))
+                (format!(r#"{start}/bin/mkdir -p "$t" && {still}; /usr/bin/rsync -aE "$d/" "$t/""#), format!(r#"{start}if [ -e "$t" ]; then {still}; fi; /usr/bin/rsync -anv "$d/" "$t/""#))
             }
             "zip" => {
                 let (from, to, keep) = (own(&raw_dir("from")?)?, dest(&one_line(p, "to", "where to save")?)?, num(p, "keep", "Copies to keep", 365)?);
@@ -251,8 +259,8 @@ impl Jobs {
                 let (t, up) = (shq(&text(&to)?), shq(&text(from.parent().unwrap_or(Path::new("/")))?));
                 // two folders with one name saved to one place keep their own copies
                 let (own, own_glob) = { let h = &short_hash(&text(&from)?)[..6]; (format!("{name}-{h}"), format!("{glob}-{h}")) };
-                (format!(r#"{}/bin/mkdir -p {t} && f={t}/{}-$(/bin/date +%Y-%m-%d).tar.gz && p=$(/usr/bin/mktemp "$f.XXXXXX") && {{ {{ /usr/bin/tar -czf "$p" -C {up} {} && /bin/mv -f "$p" "$f"; }} || {{ /bin/unlink "$p"; exit 1; }}; }} && echo "$f" && {FIND} {t} -maxdepth 1 -type f -name {} | /usr/bin/sort -r | /usr/bin/tail -n +{} | /usr/bin/tr '\n' '\0' | /usr/bin/xargs -0 {trash} -s"#,
-                    drive(&to)?, shq(&own), shq(&format!("./{name}")), shq(&format!("{own_glob}-????-??-??.tar.gz")), keep + 1), format!("/usr/bin/du -sh {up}/{}", shq(&name)))
+                (format!(r#"{}{}/bin/mkdir -p {t} && f={t}/{}-$(/bin/date +%Y-%m-%d).tar.gz && p=$(/usr/bin/mktemp "$f.XXXXXX") && {{ {{ /usr/bin/tar -czf "$p" -C {up} {} && /bin/mv -f "$p" "$f"; }} || {{ /bin/unlink "$p"; exit 1; }}; }} && echo "$f" && {FIND} {t} -maxdepth 1 -type f -name {} | /usr/bin/sort -r | /usr/bin/tail -n +{} | /usr/bin/tr '\n' '\0' | /usr/bin/xargs -0 {trash} -s"#,
+                    drive(&to)?, same_folder(&text(&from)?), shq(&own), shq(&format!("./{name}")), shq(&format!("{own_glob}-????-??-??.tar.gz")), keep + 1), format!("/usr/bin/du -sh {up}/{}", shq(&name)))
             }
             "brewfile" => {
                 let (t, d) = (tool("brew"), dest(&one_line(p, "to", "where to save")?)?);

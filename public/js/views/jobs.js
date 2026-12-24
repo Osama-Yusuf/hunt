@@ -791,7 +791,7 @@
 
     // ── run once now: the same /bin/sh -c the job runs, its output inline ──
     const out = f.querySelector('.jc-out'), tryBtn = f.querySelector('[data-try]');
-    const stopTry = () => { if (trying) sourceAction('jobs', 'tryStop', {}, () => {}); };
+    const stopTry = () => { if (trying) sourceAction('jobs', 'tryStop', { run: trying }, () => {}); };
     tryBtn.onclick = async () => {
       if (trying) return stopTry();
       const { adv, clean, command, sch } = payload();
@@ -801,9 +801,9 @@
       out.className = 'jc-out busy';
       out.querySelector('.jc-out-st').textContent = sch === 'cron' ? 'Running (no folder, env or log: cron gives none)…' : 'Running…';
       out.querySelector('pre').textContent = '';
-      trying = true; tryBtn.textContent = '■ Stop';
+      const run = trying = Math.random().toString(36).slice(2); tryBtn.textContent = '■ Stop';
       let e;
-      const r = await sourceAction('jobs', 'try', { ...(clean ? {} : { command }), clean, advanced: sch === 'cron' ? {} : adv }, m => { e = m; });
+      const r = await sourceAction('jobs', 'try', { ...(clean ? {} : { command }), clean, advanced: sch === 'cron' ? {} : adv, run }, m => { e = m; });
       trying = false; tryBtn.textContent = '▶ Run once now';
       if (!el.isConnected) return;
       out.className = `jc-out ${r && r.code === 0 ? 'ok' : 'bad'}`;

@@ -24,7 +24,26 @@ pub type Runner = Box<dyn Fn(&str, &[&str], Option<&str>) -> Out + Send + Sync>;
 pub type Tryer = std::sync::Arc<dyn Fn(&str, u64) -> Out + Send + Sync>;
 
 /// The process group of the running Run once now, for Stop
-static TRY_PG: Mutex<Option<i32>> = Mutex::new(None);
+static TRY: Mutex<Try> = Mutex::new(Try { id: String::new(), pg: None, stopped: vec![] });
+/// `id`: the page's own name for its run. `stopped`: runs told to stop, even before they began
+struct Try { id: String, pg: Option<i32>, stopped: Vec<String> }
+
+/// Stop that run and no other: another window's keeps going, one still waiting its turn never starts
+fn stop_try(id: &str) {
+    if id.is_empty() { return; }
+    let mut t = TRY.lock().unwrap();
+    if let Some(pg) = t.pg.filter(|_| t.id == id) { unsafe { libc::killpg(pg, libc::SIGKILL); } }
+    if t.stopped.len() >= 64 { t.stopped.remove(0); }
+    t.stopped.push(id.into());
+}
+
+/// `run`, unless `id` was stopped while it waited
+fn run_try(id: &str, run: impl FnOnce() -> Out) -> Out {
+    { let mut t = TRY.lock().unwrap(); if t.stopped.iter().any(|s| s == id) { return Out { code: -1, stdout: String::new(), stderr: "Stopped".into() }; } t.id = id.into(); }
+    let o = run();
+    TRY.lock().unwrap().id.clear();
+    o
+}
 /// One at a time, so Stop can only ever mean this one
 static TRY_ONE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
@@ -43,7 +62,11 @@ fn real_try(script: &str, secs: u64) -> Out {
     let child = Command::new("/bin/sh").args(["-c", script]).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).process_group(0).spawn();
     let mut child = match child { Ok(c) => c, Err(e) => return Out { code: -1, stdout: String::new(), stderr: e.to_string() } };
     let pg = child.id() as i32;
-    *TRY_PG.lock().unwrap() = Some(pg);
+    {
+        let mut t = TRY.lock().unwrap();
+        t.pg = Some(pg);
+        if t.stopped.contains(&t.id) { unsafe { libc::killpg(pg, libc::SIGKILL); } } // stopped just before it had a group
+    }
     // each pipe drains to the end so the command never gets SIGPIPE; past 1 MiB the rest is dropped
     let read = |r: Option<Box<dyn std::io::Read + Send>>| {
         let (tx, rx) = std::sync::mpsc::channel();
@@ -64,7 +87,7 @@ fn real_try(script: &str, secs: u64) -> Out {
     unsafe { libc::killpg(pg, libc::SIGKILL); }
     let code = if late { -1 } else { child.wait().ok().and_then(|s| s.code()).unwrap_or(-1) };
     if late { let _ = child.wait(); }
-    *TRY_PG.lock().unwrap() = None;
+    TRY.lock().unwrap().pg = None;
     // a grandchild that left the group could still hold a pipe: wait at most 2s, then give up on it
     let wait = |rx: std::sync::mpsc::Receiver<String>| rx.recv_timeout(Duration::from_secs(2)).unwrap_or_default();
     let stderr = wait(e);
@@ -454,11 +477,11 @@ impl Jobs {
                 let (s, secs) = if name == "try" { self.try_script(p) } else { self.recipe_dry(p) }?;
                 // a run just stopped needs a moment to end
                 let Ok(one) = tokio::time::timeout(Duration::from_secs(3), TRY_ONE.lock()).await else { return Err(ApiErr::new(409, "Another test run is still going. Stop it or let it finish")) };
-                let t = self.tryer.clone();
-                let o = tokio::task::spawn_blocking(move || { let _one = one; t(&s, secs) }).await.unwrap_or_default();
+                let (t, id) = (self.tryer.clone(), p["run"].as_str().unwrap_or("").to_string());
+                let o = tokio::task::spawn_blocking(move || { let _one = one; run_try(&id, || t(&s, secs)) }).await.unwrap_or_default();
                 return Ok(json!({ "code": o.code, "stdout": o.stdout, "stderr": o.stderr }));
             }
-            "tryStop" => { if let Some(pg) = *TRY_PG.lock().unwrap() { unsafe { libc::killpg(pg, libc::SIGKILL); } } return Ok(json!({})); }
+            "tryStop" => { stop_try(p["run"].as_str().unwrap_or("")); return Ok(json!({})); }
             "create" => Self::create, "save" => Self::save, "toggle" => Self::toggle, "delete" => Self::delete, "run" => Self::run_now, "bulk" => Self::bulk,
         };
         // demo mode never gets here (server.rs refuses jobs writes), but say no twice
