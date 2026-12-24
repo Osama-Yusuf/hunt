@@ -208,6 +208,57 @@ async fn stopping_ends_every_process_it_started_and_nothing_else() {
     other.wait().unwrap();
 }
 
+/// A child in a session of its own, like Node's `detached: true`
+const DETACHED: &str = "/usr/bin/perl -MPOSIX=setsid -e 'setsid(); $SIG{TERM}=\"IGNORE\" if @ARGV; open F,\">d\"; print F $$; close F; sleep 64'";
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_child_that_left_the_group_ends_with_the_server() {
+    let p = place();
+    for (stubborn, by_hand) in [("", true), ("x", false)] {
+        let _ = std::fs::remove_file(Path::new(&p.project).join("d"));
+        let id = p.start(&format!("{DETACHED} {stubborn} & wait"), true).await;
+        let pid = p.read_pid("d").await;
+        assert_eq!(unsafe { libc::getpgid(pid) }, pid, "it has a group of its own");
+        if by_hand {
+            *p.c.table.write().unwrap() = Sampler::default().sample();
+            let started = crate::procs::start_time(pid).map(|s| s as i64 * 1000);
+            p.c.sources.servers.stop_owner(&p.c, pid, started).unwrap().unwrap();
+        } else { p.act("stop", json!({ "id": id })).await.unwrap(); }
+        assert!(!alive(pid), "told it stopped, so it has");
+        assert_eq!(p.row(&id)["status"], "stopped");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_whose_keeper_was_killed_is_still_known() {
+    let p = place();
+    let id = p.start("echo $$ > pid; exec sleep 60", true).await;
+    let (pid, dir) = (p.read_pid("pid").await, root(&p.c).join(&id));
+    unsafe { libc::kill(keeper::holder(&dir).unwrap(), libc::SIGKILL); }
+    for _ in 0..200 { if keeper::holder(&dir).is_none() { break; } tokio::time::sleep(Duration::from_millis(20)).await; }
+    assert!(alive(pid));
+    assert_eq!(p.row(&id)["status"], "running");
+    assert_eq!(p.act("start", json!({ "id": id })).await.unwrap_err().status, 409, "no second one");
+    assert_eq!(p.act("remove", json!({ "id": id })).await.unwrap_err().status, 409);
+    let next = test_ctx(&p.c.data); // and after Hunt restarts
+    assert_eq!(next.sources.servers.refresh(&next).0, [(pid, id.clone())]);
+    next.sources.servers.action(&next, "stop", &json!({ "id": id })).await.unwrap();
+    assert!(!alive(pid));
+    assert_eq!(p.row(&id)["status"], "stopped");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn killing_a_keeper_is_a_stop() {
+    let p = place();
+    let id = p.start("echo $$ > pid; exec sleep 60", true).await;
+    let (pid, keeper) = (p.read_pid("pid").await, keeper::holder(&root(&p.c).join(&id)).unwrap());
+    assert!(p.c.sources.servers.stop_owner(&p.c, keeper, Some(1000)).unwrap().is_err(), "another start time is another process");
+    assert!(alive(pid));
+    p.c.sources.servers.stop_owner(&p.c, keeper, crate::procs::start_time(keeper).map(|s| s as i64 * 1000)).unwrap().unwrap();
+    assert!(!alive(pid));
+    assert_eq!(p.row(&id)["status"], "stopped");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn shell_files_that_hand_over_to_another_shell_keep_the_login_environment() {
     let p = place();
@@ -270,7 +321,7 @@ async fn a_pid_in_an_old_file_is_never_signalled() {
     // the files say it runs, and its numbers now belong to somebody else
     let mut other = std::process::Command::new("sleep").arg("60").spawn().unwrap();
     let (pid, dir) = (other.id() as i32, root(&p.c).join(&id));
-    write_json(&dir.join("state.json"), &json!({ "status": "running", "pid": pid, "started": crate::procs::start_time(pid), "child": pid })).unwrap();
+    write_json(&dir.join("state.json"), &json!({ "status": "running", "pid": pid, "started": crate::procs::start_time(pid), "child": pid, "childStarted": crate::procs::start_time(pid).unwrap() - 1 })).unwrap();
     let next = test_ctx(&p.c.data);
     assert!(next.sources.servers.refresh(&next).0.is_empty());
     assert_eq!(next.sources.servers.list(&next).unwrap()[0]["status"], "stopped");
@@ -284,7 +335,8 @@ async fn a_pid_in_an_old_file_is_never_signalled() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_taken_port_says_by_what_and_stops_only_that() {
     let p = place();
-    let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    // below what macOS hands out: another test's connection could take one of those between two starts
+    let port = (20_000 + (std::process::id() % 20_000) as u16..).find(|p| std::net::TcpListener::bind(("0.0.0.0", *p)).is_ok()).unwrap();
     let serve = format!("exec /usr/bin/perl -MIO::Socket::INET -e '$s=IO::Socket::INET->new(Listen=>5,LocalPort=>{port},ReuseAddr=>1) or die \"EADDRINUSE :{port}\"; sleep 60'");
     let mut other = std::process::Command::new("/bin/sh").args(["-c", &serve]).current_dir(&p.project).spawn().unwrap();
     for _ in 0..200 { if holder(port).is_some_and(|h| h["pid"].is_number()) { break; } std::thread::sleep(Duration::from_millis(20)); }
@@ -307,5 +359,5 @@ async fn a_taken_port_says_by_what_and_stops_only_that() {
     for _ in 0..200 { if holder(port).is_some() { break; } std::thread::sleep(Duration::from_millis(20)); }
     // and now it is Hunt's own: another server that wants the port is offered to stop that one
     let held = p.act("start", json!({ "dir": p.project, "command": format!("echo PORT={port}") })).await.unwrap()["conflict"].clone();
-    assert_eq!(held["run"], id.as_str());
+    assert_eq!(held["run"], id.as_str(), "{held}\n{}", p.log(&id));
 }

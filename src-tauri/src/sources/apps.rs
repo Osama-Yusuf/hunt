@@ -409,6 +409,8 @@ impl Apps {
     async fn kill(&self, c: &Ctx, selection: ProcessSelection) -> ApiResult<Value> {
         let pid = selection.pid()?;
         let key = pid.to_string();
+        let started = selection.started.or_else(|| c.table().get(&pid)?.started_at);
+        if let Some(stopped) = c.sources.servers.stop_owner(c, pid, started) { return stopped.map(|()| json!({})); }
         if me(&key) { return Err(bad("That's Hunt itself")); }
         let row = self.fresh(c, |apps| apps.iter().flat_map(|a| a["processes"].as_array().into_iter().flatten())
             .find(|row| row["pid"] == key).cloned()).await.ok_or_else(|| ApiErr::gone("That process is gone"))?;

@@ -12,6 +12,7 @@
 //! give its number to anything else.
 use crate::util::{now_ms, shq};
 use serde_json::{json, Value};
+use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
@@ -213,13 +214,42 @@ impl State {
 /// Anything alive in this group. A leader that ended and isn't reaped yet doesn't count
 fn group_alive(pgid: i32) -> bool { unsafe { libc::kill(-pgid, 0) == 0 } }
 
-/// End a whole group: ask, wait, insist. The caller holds its leader unreaped, or has just checked it
-fn end_group(pgid: i32) {
+/// Started by this group and gone to a group of its own (Node's `detached: true`): pid and start time.
+/// Adds to what's known, and looks under those too
+fn strays(pgid: i32, known: &mut Vec<(i32, u64)>) {
+    let t = crate::procs::snapshot();
+    let mut kids: HashMap<i32, Vec<i32>> = HashMap::new();
+    for p in t.values() { kids.entry(p.ppid).or_default().push(p.pid); }
+    let inside = |p: i32| unsafe { libc::getpgid(p) == pgid };
+    known.retain(|(p, at)| t.get(p).is_some_and(|x| x.started == Some(*at)));
+    let roots: Vec<i32> = t.keys().copied().filter(|p| inside(*p)).chain(known.iter().map(|k| k.0)).collect();
+    for p in roots.into_iter().flat_map(|r| crate::table::tree(r, &kids)) {
+        let Some(at) = t.get(&p).and_then(|x| x.started) else { continue };
+        if !inside(p) && !known.iter().any(|k| k.0 == p) { known.push((p, at)); }
+    }
+}
+
+/// End a whole group and what it started outside it: ask, wait, insist. The caller holds its leader
+/// unreaped, or has just checked it. ponytail: a daemon whose parent had already ended isn't found,
+/// nothing links it to the server any more; Ports shows it as a process of its own
+pub fn end_group(pgid: i32) {
     if !group_alive(pgid) { return; }
-    unsafe { libc::kill(-pgid, libc::SIGTERM); }
-    let until = Instant::now() + GRACE;
-    while group_alive(pgid) && Instant::now() < until { std::thread::sleep(ms(20)); }
-    unsafe { libc::kill(-pgid, libc::SIGKILL); }
+    let mut out = vec![];
+    strays(pgid, &mut out);
+    let same = |k: &(i32, u64)| crate::procs::read(k.0).is_some_and(|p| p.started == Some(k.1));
+    let send = |out: &[(i32, u64)], sig| unsafe {
+        if group_alive(pgid) { libc::kill(-pgid, sig); }
+        for k in out.iter().filter(|k| same(k)) { libc::kill(k.0, sig); }
+    };
+    let wait = |out: &[(i32, u64)], most: Duration| {
+        let until = Instant::now() + most;
+        while (group_alive(pgid) || out.iter().any(same)) && Instant::now() < until { std::thread::sleep(ms(20)); }
+    };
+    send(&out, libc::SIGTERM);
+    wait(&out, GRACE);
+    strays(pgid, &mut out); // started while it was ending
+    send(&out, libc::SIGKILL);
+    wait(&out, ms(1000));
 }
 
 /// How one run ended

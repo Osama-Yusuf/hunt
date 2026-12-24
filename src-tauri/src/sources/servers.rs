@@ -26,6 +26,8 @@ struct Run {
     state: Value,
     /// the process keeping it, while there is one
     pid: Option<i32>,
+    /// the server itself, when it lives on after its keeper was killed
+    left: Option<i32>,
     /// the port its last output says something else had
     taken: Option<u16>,
     /// ports seen since it started
@@ -232,14 +234,19 @@ impl Run {
         self.pid = keeper::holder(dir);
         if let Some(s) = read_json(&dir.join("state.json")) { self.state = s; }
         self.taken = None;
+        // by its start time: the number alone could be anybody's by now
+        self.left = self.state["child"].as_i64().map(|p| p as i32)
+            .filter(|p| self.pid.is_none() && self.state["childStarted"].is_u64() && crate::procs::read(*p).is_some_and(|x| x.uid == unsafe { libc::getuid() } && json!(x.started) == self.state["childStarted"]));
         if self.pid.is_none() && matches!(self.state.str_of("status"), "crashed" | "gaveup") { self.taken = taken_in(&log_text(dir)); }
     }
     fn status(&self) -> &str {
         let s = self.state.str_of("status");
+        if self.left.is_some() { return "running"; }
         // it says it runs and nobody keeps it: the Mac restarted, or its keeper was killed
         if self.pid.is_none() && !matches!(s, "exited" | "crashed" | "gaveup") { "stopped" } else { s }
     }
-    fn child(&self) -> Option<i32> { self.pid?; self.state["child"].as_i64().map(|p| p as i32) }
+    fn on(&self) -> bool { self.pid.is_some() || self.left.is_some() }
+    fn child(&self) -> Option<i32> { self.on().then_some(())?; self.state["child"].as_i64().map(|p| p as i32) }
     fn name(&self) -> &str { basename(self.spec.str_of("dir")) }
     fn json(&self) -> Value {
         json!({ "id": self.id, "name": self.name(), "dir": self.spec["dir"], "command": self.spec["command"], "restart": self.spec["restart"], "ports": self.spec["ports"],
@@ -269,9 +276,9 @@ impl Servers {
         if c.demo { return Default::default(); }
         let mut runs = self.loaded(c);
         let mut news = vec![];
-        for r in runs.list.iter_mut().filter(|r| r.pid.is_some()) {
+        for r in runs.list.iter_mut().filter(|r| r.on()) {
             r.look(&root(c).join(&r.id));
-            if r.pid.is_some() { continue; }
+            if r.on() { continue; }
             match r.status() {
                 "gaveup" => news.push((format!("{} keeps crashing", r.name()), format!("Hunt stopped restarting it: {}", r.spec.str_of("command")))),
                 "crashed" => news.push((format!("{} crashed", r.name()), r.spec.str_of("command").to_string())),
@@ -302,7 +309,7 @@ impl Servers {
                 let (dir, id) = (e.path(), e.file_name().to_string_lossy().into_owned());
                 let Some(spec) = read_json(&dir.join("spec.json")).filter(|s| id == id_of(s.str_of("dir"), s.str_of("command"))) else { continue };
                 let seen = spec["ports"].as_array().into_iter().flatten().filter_map(|p| p.as_u64().map(|p| p as u16)).collect();
-                let mut r = Run { id, spec, state: Value::Null, pid: None, taken: None, seen };
+                let mut r = Run { id, spec, state: Value::Null, pid: None, left: None, taken: None, seen };
                 r.look(&dir);
                 runs.list.push(r);
             }
@@ -354,12 +361,18 @@ impl Servers {
         Ok(true)
     }
 
-    /// Killing part of a server Hunt keeps stops the server: anything less, and it would come
-    /// back as a crash. None when this process isn't one of those
+    /// Killing part of a server Hunt keeps, or its keeper, stops the server: anything less, and it
+    /// would come back as a crash or live on unseen. Ok once that process is gone. None when it isn't
+    /// one of those
     pub fn stop_owner(&self, c: &Ctx, pid: i32, started: Option<i64>) -> Option<ApiResult<()>> {
         let runs = self.children_now(c);
-        let id = owner(pid, &c.table(), &runs)?;
-        Some(crate::procs::check_selected(pid, started).and_then(|()| self.ask_stop(c, id)).map(|_| ()))
+        let same = || crate::procs::read(pid).is_some_and(|p| p.started.map(|s| s as i64 * 1000) == started);
+        let keeps = self.runs.lock().unwrap().list.iter().find(|r| r.pid == Some(pid)).map(|r| r.id.clone());
+        let id = match &keeps { Some(id) => id, None => owner(pid, &c.table(), &runs)? };
+        // Hunt's own helpers can't be killed by hand, but ending a keeper is only a stop
+        let known = if keeps.is_none() { crate::procs::check_selected(pid, started) } else if same() { Ok(()) } else { Err(ApiErr::gone("That process is gone")) };
+        Some(known.and_then(|()| tokio::task::block_in_place(|| tokio::runtime::Handle::current().block_on(self.stop(c, id))))
+            .and_then(|()| if same() { Err(ApiErr::new(500, "It didn't stop")) } else { Ok(()) }))
     }
 
     async fn stop(&self, c: &Ctx, id: &str) -> ApiResult<()> {
@@ -371,7 +384,12 @@ impl Servers {
                 tokio::time::sleep(Duration::from_millis(50)).await;
             }
         }
-        self.with(c, id, |r| r.look(&dir))?;
+        let look = || self.with(c, id, |r| { r.look(&dir); r.left });
+        // its keeper was killed: the same end from here, on a process just checked
+        if let Some(child) = look()? {
+            tokio::task::spawn_blocking(move || keeper::end_group(child)).await.map_err(bad)?;
+            if look()?.is_some() { return Err(ApiErr::new(504, "It didn't stop")); }
+        }
         c.poke_ports();
         Ok(())
     }
@@ -382,7 +400,7 @@ impl Servers {
         let id = id_of(&dir, &command);
         let _busy = self.hold(&id)?;
         let run_dir = root(c).join(&id);
-        if keeper::holder(&run_dir).is_some() { return Err(ApiErr::new(409, "That server is already running")); }
+        if keeper::holder(&run_dir).is_some() || self.with(c, &id, |r| { r.look(&run_dir); r.on() }).unwrap_or(false) { return Err(ApiErr::new(409, "That server is already running")); }
         let (known, taken, created) = self.with(c, &id, |r| (r.spec["ports"].clone(), r.taken, r.spec["createdAt"].clone())).unwrap_or_default();
         if p["anyway"] != true {
             let mut want: Vec<u16> = known.as_array().into_iter().flatten().filter_map(|x| x.as_u64().map(|x| x as u16)).collect();
@@ -445,12 +463,12 @@ impl Servers {
             }
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
-        let mut run = Run { id: id.into(), spec, state: Value::Null, pid: None, taken: None, seen: vec![] };
+        let mut run = Run { id: id.into(), spec, state: Value::Null, pid: None, left: None, taken: None, seen: vec![] };
         run.look(&dir);
         let mut runs = self.loaded(c);
         match runs.list.iter_mut().find(|r| r.id == id) { Some(r) => *r = run, None => runs.list.insert(0, run) }
         while runs.list.len() > KEEP {
-            let Some(i) = runs.list.iter().enumerate().filter(|(_, r)| r.pid.is_none() && !self.busy.lock().unwrap().contains(&r.id)).min_by_key(|(_, r)| r.state["since"].as_i64()).map(|x| x.0) else { break };
+            let Some(i) = runs.list.iter().enumerate().filter(|(_, r)| !r.on() && !self.busy.lock().unwrap().contains(&r.id)).min_by_key(|(_, r)| r.state["since"].as_i64()).map(|x| x.0) else { break };
             let old = runs.list.remove(i);
             let _ = std::fs::remove_dir_all(root(c).join(&old.id));
         }
@@ -515,8 +533,8 @@ impl Servers {
             "remove" => {
                 let _busy = self.hold(id)?;
                 let dir = root(c).join(id);
-                self.with(c, id, |_| ())?; // only a folder of a server Hunt knows
-                if keeper::holder(&dir).is_some() { return Err(ApiErr::new(409, "Stop it first")); }
+                // only a folder of a server Hunt knows
+                if self.with(c, id, |r| { r.look(&dir); r.on() })? { return Err(ApiErr::new(409, "Stop it first")); }
                 std::fs::remove_dir_all(&dir).map_err(bad)?;
                 self.loaded(c).list.retain(|r| r.id != id);
                 c.poke_ports();
