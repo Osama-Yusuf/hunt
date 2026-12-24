@@ -525,12 +525,14 @@ impl Machines {
         if let Some(m) = self.master.lock().unwrap().clone() { return Ok(m); }
         let p = paths(&c.data);
         mkdir(&p.dir).map_err(|e| ApiErr::new(500, e.to_string()))?;
+        let (new_key, new_cert) = (p.key.with_extension("pem.new"), p.cert.with_extension("pem.new"));
+        // Hunt ended between the two moves below: finish them
+        if p.key.exists() && !p.cert.exists() && !new_key.exists() && new_cert.exists() { let _ = std::fs::rename(&new_cert, &p.cert); }
         let exists = |path: &Path| path.try_exists().map_err(|e| ApiErr::new(500, format!("Could not access machine identity: {e}")));
         let (key_exists, cert_exists) = (exists(&p.key)?, exists(&p.cert)?);
         if key_exists != cert_exists { return Err(ApiErr::new(409, "Machine identity is incomplete. Restore the matching master key and certificate from backup.")); }
         if !key_exists {
             // made aside, then moved in together: half an identity would lock Machines for good
-            let (new_key, new_cert) = (p.key.with_extension("pem.new"), p.cert.with_extension("pem.new"));
             let (k, ce) = (new_key.to_string_lossy().into_owned(), new_cert.to_string_lossy().into_owned());
             let r = run("/usr/bin/openssl", &["req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1",
                 "-pkeyopt", "ec_param_enc:named_curve", "-nodes", // LibreSSL's default spells the curve out, which Go rejects

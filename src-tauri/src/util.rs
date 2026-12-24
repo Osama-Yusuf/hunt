@@ -50,6 +50,14 @@ pub fn find_bin(name: &str) -> Option<String> {
     search_path().split(':').map(|d| Path::new(d).join(name)).find(|p| executable(p)).map(|p| p.to_string_lossy().into_owned())
 }
 
+/// Replaces a file whole or not at all, readable by you only
+pub fn save_whole(f: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let mut tmp = f.as_os_str().to_owned();
+    tmp.push(".tmp");
+    crate::sources::machines::write_private(Path::new(&tmp), bytes)?;
+    std::fs::rename(tmp, f)
+}
+
 /// For work that reads other people's folders: one on a network disk that stopped answering holds up
 /// its own scan, never the rest of Hunt
 pub fn aside<T>(f: impl FnOnce() -> T) -> T {

@@ -186,7 +186,7 @@ impl Usage {
             *pr = (now, days);
             prune(dir, keys, now - days as i64 * 86_400_000)?;
         } else if new {
-            std::fs::write(dir.join(KEYS), serde_json::to_vec(&*keys)?)?;
+            crate::util::save_whole(&dir.join(KEYS), &serde_json::to_vec(&*keys)?)?;
         }
         Ok(())
     }
@@ -211,7 +211,7 @@ pub(crate) fn append(path: &Path, line: &Value) -> std::io::Result<()> {
 /// Drops minutes older than `cutoff`, and who's no longer in what's left
 fn prune(dir: &Path, keys: &mut Map<String, Value>, cutoff: i64) -> std::io::Result<()> {
     prune_file(&dir.join(FILE), cutoff, Some(keys))?;
-    std::fs::write(dir.join(KEYS), serde_json::to_vec(&*keys)?)
+    crate::util::save_whole(&dir.join(KEYS), &serde_json::to_vec(&*keys)?)
 }
 
 pub(crate) fn prune_file(path: &Path, cutoff: i64, keys: Option<&mut Map<String, Value>>) -> std::io::Result<()> {
