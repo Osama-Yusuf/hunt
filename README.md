@@ -40,14 +40,16 @@ On first run Hunt shows what it already found on your Mac and lets you pick whic
 - **Home** `⌘1`: only what needs you. Runaway CPU, memory leaks, crash loops, agents waiting on you, coding plans running low. Each card has its fix. [Screenshot](docs/home.png), [light mode](docs/hero.png)
 - **Ports** `⌘2`: every listening port with its project, git branch, runtime, CPU and memory. Group by project or by the agent session that started it. Idle, orphaned and duplicate servers get flagged. [Screenshot](docs/ports.png)
 - **Sessions** `⌘3`: tmux, Zellij, screen, Herdr and Rex sessions with folders, branches and ports. Open one, rename it, close it, or jump to the Ghostty, iTerm2 or Terminal window it lives in. [Screenshot](docs/sessions.png)
-- **Containers** `⌘4`: Docker containers, stacks, images, volumes and build cache, with cleanup. Switch to Kubernetes for pods, workloads, jobs and services, with Describe, YAML and Logs. [Docker](docs/containers.png), [pod logs](docs/k8s-logs.png), [jobs](docs/k8s-jobs.png), [sign-in error](docs/k8s-error.png)
+- **Containers** `⌘4`: Docker containers, stacks, images, volumes and build cache, with cleanup. **Browse apps** installs databases, developer tools and media servers as Compose stacks you can edit. Switch to Kubernetes for pods, workloads, jobs and services, with Describe, YAML and Logs, or create a local cluster with kind, k3d, minikube or OrbStack. [Docker](docs/containers.png), [pod logs](docs/k8s-logs.png), [jobs](docs/k8s-jobs.png), [sign-in error](docs/k8s-error.png)
 - **Apps** `⌘5`: running Mac apps, menu bar apps and background agents with every PID they own. Quit, force quit or kill one process. [Screenshot](docs/apps.png)
 - **Agents** `⌘6`: Claude Code, Codex and OpenCode. What each one is doing, its folder and branch, what it started, and how much of your plan is left. Click one to jump to its terminal. [Screenshot](docs/agents.png)
-- **Machines** `⌘7`: other Macs, Linux servers and homelab boxes running a small Hunt agent. CPU, memory, disk, network and their own problems. [Screenshot](docs/machines.png)
-- **Storage** `⌘8`: what fills your disk as a map you can drill into, caches you can clean, apps to uninstall and duplicate files. Clean tells you what each item really frees, not just its size. Full Disk Access is optional. [Map](docs/storage.png), [Clean](docs/storage-clean.png)
-- **Jobs** `⌘9`: launchd agents and cron entries with schedule, status and last exit. Create a job from a simple form. App and system jobs stay hidden unless you ask. [Screenshot](docs/jobs.png)
+- **Machines** `⌘7`: other Macs, Linux servers and homelab boxes running a small Hunt agent. CPU, memory, disk, network and their own problems. Update an agent with one button. [Screenshot](docs/machines.png)
+- **Storage** `⌘8`: what fills your disk as a map you can drill into, caches you can clean, apps to uninstall and duplicate files. **Large files** lists the biggest ones and compresses video, photos and audio, with a before and after preview. The original stays until you replace it, then goes to the Trash. Clean tells you what each item really frees, not just its size. Full Disk Access is optional. [Map](docs/storage.png), [Clean](docs/storage-clean.png)
+- **Jobs** `⌘9`: launchd agents and cron entries with schedule, status and last exit. Create a job from a simple form, or start from a recipe: clean a folder, back one up, keep Homebrew current, check that a site is up. App and system jobs stay hidden unless you ask. [Screenshot](docs/jobs.png)
 
 Claude Code reports its own state, so Hunt shows whether a session is working, waiting on a prompt or done. Codex and OpenCode don't, so they show no state. Handing work to an agent from Hunt uses tmux. If you don't have it, Hunt offers the Homebrew command to install it.
+
+**Ask Hunt** `⌘K` answers questions about what's happening on your Mac, using the Claude Code, Codex or OpenCode you already have. It can't run anything itself. Any action it suggests waits for your click.
 
 Also: a menu bar icon with a count, launch at login, history to restart stopped servers, and a QR code that opens a dev server on your phone over your local network.
 
@@ -64,6 +66,7 @@ Hold `⌘`, `⌥` or `⌃` and every button shows its key. Press `?` for the ful
 | `⌘1` to `⌘9` | Switch tab, in the order shown |
 | `⌥1` to `⌥9` | Switch inside a tab (grouping, kind, state, Kubernetes resource) |
 | `⌘F` | Search |
+| `⌘K` | Ask Hunt |
 | `⇧⌘G` | Next server grouping |
 | `C` / `N` | Kubernetes context / namespace |
 | `⌘,` / `⌘Y` | Settings / history |
@@ -76,6 +79,9 @@ Hunt runs locally. Its API listens on 127.0.0.1 only and needs a key the app hol
 - GitHub, for app and agent updates
 - GitHub, when Worktrees scans a repository with multiple worktrees, a GitHub origin and the GitHub CLI (`gh`) installed. At most once every five minutes per repository, `gh` queries GitHub with the repository from `origin` and its base branch for up to 200 merged pull requests. Hunt compares the returned head branch names and commit IDs with local worktrees to recognize squash merges.
 - Anthropic and OpenAI, only to read your Claude Code and Codex plan usage, with the logins those tools already have
+- the provider behind your coding agent, only when you use Ask Hunt and after you allow it. It gets a short list of facts such as process names, CPU and memory. Anything that looks like a password or token is removed first, and you can read what was sent under each answer
+- container registries and tool download sites, when you install an app or create a cluster
+- the sites you name in a site or certificate recipe. The site recipe also asks captive.apple.com whether your Mac is online
 - machines and Kubernetes clusters you add yourself
 
 ## Build from source
