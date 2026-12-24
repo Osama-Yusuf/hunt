@@ -77,21 +77,29 @@ fn when(x: &Value) -> Value { x["metadata"]["creationTimestamp"].clone() }
 pub fn pod(p: &Value) -> Value {
     let list = |k: &str| p["status"][k].as_array().cloned().unwrap_or_default();
     let (st, init) = (list("containerStatuses"), list("initContainerStatuses"));
-    let total = p["spec"]["containers"].as_array().map_or(st.len(), |a| a.len());
-    let ready = st.iter().filter(|c| c["ready"] == true).count();
+    let specs = p["spec"]["initContainers"].as_array().map_or(&[][..], |a| a);
+    let condition = |t: &str| p["status"]["conditions"].as_array().is_some_and(|a| a.iter().any(|c| c["type"] == t && c["status"] == "True"));
     let reason = |c: &Value| c["state"]["waiting"]["reason"].as_str().or_else(|| c["state"]["terminated"]["reason"].as_str()).map(String::from);
-    // like kubectl's STATUS column: Init:CrashLoopBackOff, OOMKilled and friends say more than "Running"
-    // native sidecars (restartPolicy Always) keep running: they never "finish" init
-    let sidecar = |c: &Value| p["spec"]["initContainers"].as_array().is_some_and(|a| a.iter().any(|s| s["name"] == c["name"] && s["restartPolicy"] == "Always"));
-    let init: Vec<&Value> = init.iter().filter(|c| !sidecar(c)).collect();
-    let pending = init.iter().position(|c| c["state"]["terminated"]["exitCode"] != 0);
+    // READY, STATUS and RESTARTS as `kubectl get pods` prints them: Init:CrashLoopBackOff, OOMKilled and friends say more than "Running".
+    // Native sidecars (restartPolicy Always) keep running: they never "finish" init, and count with the pod's own containers.
+    // An init container that finished no longer counts
+    let sidecar = |name: &Value| specs.iter().any(|s| s["name"] == *name && s["restartPolicy"] == "Always");
+    let up = |c: &Value| sidecar(&c["name"]) && c["started"] != false && c["state"]["running"].is_object();
+    let pending = init.iter().position(|c| c["state"]["terminated"]["exitCode"] != 0 && !up(c)).filter(|_| !condition("Initialized"));
+    let restarts = |l: &mut dyn Iterator<Item = &Value>| l.filter_map(|c| c["restartCount"].as_u64()).sum::<u64>();
+    let total = p["spec"]["containers"].as_array().map_or(st.len(), |a| a.len()) + specs.iter().filter(|s| sidecar(&s["name"])).count();
+    let ready = st.iter().chain(init.iter().filter(|c| up(c))).filter(|c| c["ready"] == true).count();
+    let whole = ["reason", "phase"].iter().find_map(|k| p["status"][*k].as_str().filter(|s| !s.is_empty())).unwrap_or("Unknown");
     let phase = if !p["metadata"]["deletionTimestamp"].is_null() { "Terminating".to_string() }
-        else if let Some(i) = pending { format!("Init:{}", reason(&init[i]).unwrap_or_else(|| format!("{i}/{}", init.len()))) }
-        else { st.iter().find_map(reason).or_else(|| p["status"]["phase"].as_str().map(String::from)).unwrap_or_else(|| "Unknown".into()) };
+        else if let Some(i) = pending { format!("Init:{}", reason(&init[i]).filter(|r| r != "PodInitializing").unwrap_or_else(|| format!("{i}/{}", init.len()))) }
+        else { match st.iter().find_map(reason) {
+            Some(r) if r == "Completed" && st.iter().any(|c| c["ready"] == true && c["state"]["running"].is_object()) => if condition("Ready") { "Running" } else { "NotReady" }.into(),
+            r => r.unwrap_or_else(|| whole.into()),
+        } };
     let owner = p["metadata"]["ownerReferences"].get(0).map(|o| format!("{}/{}", o["kind"].as_str().unwrap_or(""), o["name"].as_str().unwrap_or("")));
     json!({
         "name": p["metadata"]["name"], "phase": phase, "ready": format!("{ready}/{total}"),
-        "restarts": st.iter().chain(list("initContainerStatuses").iter()).filter_map(|c| c["restartCount"].as_u64()).sum::<u64>(),
+        "restarts": match pending { Some(i) => restarts(&mut init[..=i].iter()), None => restarts(&mut st.iter().chain(init.iter().filter(|c| sidecar(&c["name"])))) },
         "node": p["spec"]["nodeName"], "age": when(p), "owner": owner,
         // what a ReplicaSet appends to its Deployment's name: Hide strips exactly this (js/rowmenu.js k8sWho)
         "hash": p["metadata"]["labels"]["pod-template-hash"],
@@ -613,7 +621,26 @@ mod tests {
         assert_eq!(p(r#"{"status":{"phase":"Pending","initContainerStatuses":[{"state":{"terminated":{"exitCode":0}}},{"state":{"running":{}}}]}}"#), "Init:1/2");
         assert_eq!(p(r#"{"status":{"phase":"Running","containerStatuses":[{"state":{"terminated":{"reason":"OOMKilled","exitCode":137}}}]}}"#), "OOMKilled");
         assert_eq!(p(r#"{"spec":{"initContainers":[{"name":"proxy","restartPolicy":"Always"}]},"status":{"phase":"Running","initContainerStatuses":[{"name":"proxy","state":{"running":{}}}],"containerStatuses":[{"state":{"running":{}}}]}}"#), "Running");
-        assert_eq!(pod(&json!({ "status": { "initContainerStatuses": [{ "restartCount": 4, "state": { "terminated": { "exitCode": 0 } } }], "containerStatuses": [{ "restartCount": 1 }] } }))["restarts"], 5);
+    }
+
+    #[test]
+    fn pods_read_as_kubectl_prints_them() {
+        let row = |spec: Value, status: Value| { let p = pod(&json!({ "spec": spec, "status": status })); (p["ready"].clone(), p["phase"].clone(), p["restarts"].clone()) };
+        let run = |n: u64| json!({ "name": "app", "ready": true, "started": true, "restartCount": n, "state": { "running": {} } });
+        let done = |n: u64| json!({ "name": "migrate", "restartCount": n, "state": { "terminated": { "exitCode": 0, "reason": "Completed" } } });
+        let mesh = json!({ "name": "mesh", "ready": true, "started": true, "restartCount": 2, "state": { "running": {} } });
+        let spec = json!({ "containers": [{}], "initContainers": [{ "name": "migrate" }, { "name": "mesh", "restartPolicy": "Always" }] });
+        assert_eq!(row(spec.clone(), json!({ "phase": "Running", "initContainerStatuses": [done(4), mesh], "containerStatuses": [run(1)] })), (json!("2/2"), json!("Running"), json!(3)));
+        // still on its first init container: only that one's restarts are on show
+        let failing = json!({ "name": "migrate", "restartCount": 4, "state": { "waiting": { "reason": "CrashLoopBackOff" } } });
+        let waiting = |name: &str| json!({ "name": name, "ready": false, "restartCount": 0, "state": { "waiting": { "reason": "PodInitializing" } } });
+        assert_eq!(row(spec.clone(), json!({ "phase": "Pending", "initContainerStatuses": [failing, waiting("mesh")], "containerStatuses": [waiting("app")] })), (json!("0/2"), json!("Init:CrashLoopBackOff"), json!(4)));
+        let starting = json!({ "name": "mesh", "ready": false, "started": false, "restartCount": 0, "state": { "running": {} } });
+        assert_eq!(row(spec, json!({ "phase": "Pending", "initContainerStatuses": [done(0), starting], "containerStatuses": [waiting("app")] })), (json!("0/2"), json!("Init:1/2"), json!(0)));
+        let two = json!({ "containers": [{}, {}] });
+        let mix = json!({ "phase": "Running", "conditions": [{ "type": "Ready", "status": "False" }], "containerStatuses": [done(0), run(0)] });
+        assert_eq!(row(two, mix), (json!("1/2"), json!("NotReady"), json!(0)));
+        assert_eq!(row(json!({ "containers": [{}] }), json!({ "phase": "Failed", "reason": "Evicted" })), (json!("0/1"), json!("Evicted"), json!(0)));
     }
 
     #[test]
