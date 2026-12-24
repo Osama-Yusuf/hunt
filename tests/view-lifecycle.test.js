@@ -2184,6 +2184,32 @@ test('socket drops sends before connecting and outside OPEN', () => {
   assert.deepEqual(socket.sent[0], { type: 'term-in', data: 'x' });
 });
 
+test('names from a server never reach inline JS', async () => {
+  const { context, document } = dashboard();
+  const evil = `"><img src=x onerror=PWNED=1>`, id = `',PWNED=1,'`;
+  const box = (over) => ({ id: 'a'.repeat(64), name: 'web', image: 'web', state: 'running', status: 'Up', ports: [], cpu: 0, mem: 0, limit: 0, rx: 0, tx: 0, ...over });
+  context.Hunt.sourceData.machines = { machines: [{ id: 'demo', name: 'Demo', host: 'demo.invalid', status: 'online', scope: { actions: true, containers: true, docker: true },
+    snap: { ports: [], processes: [], containers: [box({ project: evil }), box({ id, name: evil }), box({ id: 'b'.repeat(64), name: 'db', project: 'my_app' })] } }] };
+  context.setTab('machines');
+  const view = context.HuntViews.machines;
+  view.open('demo'); view.tab('containers');
+  let menus = 0;
+  for (const tab of ['containers', 'stacks']) {
+    view.csub('tab', tab);
+    await settle();
+    const all = document.getElementById('machinesView').querySelectorAll('*');
+    assert.ok(!all.some(el => el.getAttribute('onerror')), tab + ': no markup from a name');
+    for (const el of all) {
+      const click = el.getAttribute('onclick') || '';
+      if (!click.includes('toggleActionsMenu')) continue;
+      menus++;
+      const [, menu] = click.match(/^event\.stopPropagation\(\);toggleActionsMenu\('([\w-]+)',this\)$/) || assert.fail(click);
+      assert.ok(document.getElementById('menu-' + menu), 'the button still finds its menu');
+    }
+  }
+  assert.ok(menus >= 4, `${menus} menus`);
+});
+
 test('socket routes snapshots and updates, shows disconnect and reconnects after 2s', () => {
   const { context, document, timers } = dashboard();
   const sockets = connectDashboard(context), socket = sockets[0];

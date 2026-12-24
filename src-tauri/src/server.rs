@@ -353,8 +353,13 @@ fn dir_param(b: &Value) -> Result<String, ApiErr> {
 
 /// Terminal.app runs this command in a new window; it rides as an argument, never as script text
 pub async fn in_terminal_app(cmd: &str) -> bool {
+    if !typeable(cmd) { return false; }
     run("/usr/bin/osascript", &["-e", "on run argv", "-e", "tell application \"Terminal\"", "-e", "activate", "-e", "do script (item 1 of argv)", "-e", "end tell", "-e", "end run", cmd], secs(15)).await.code == 0
 }
+
+/// Terminal types the command, so a Ctrl-C or Ctrl-U in a folder's name would act before its quotes
+/// count. A line break is only text inside them.
+fn typeable(cmd: &str) -> bool { !cmd.chars().any(|c| c.is_control() && c != '\n') }
 
 async fn start_server(b: Bytes) -> R {
     if ctx().demo {
@@ -670,6 +675,12 @@ mod tests {
         assert!(!h("evil.com:4003", None)); // DNS rebinding
         assert!(!h("localhost:4003", Some("https://evil.com")));
         assert!(!h("localhost:4003", Some("http://localhost:4003.evil.com")));
+    }
+    #[test]
+    fn only_text_is_typed_into_terminal() {
+        assert!(typeable("cd '/tmp/é dir; x' && npm run dev"));
+        assert!(typeable("/bin/sh -c 'one\ntwo'"));
+        for c in ['\u{3}', '\u{15}', '\u{4}', '\u{1b}', '\r', '\t', '\u{7f}'] { assert!(!typeable(&format!("cd '/tmp/x{c}\ntouch y'")), "{c:?}"); }
     }
     #[test]
     fn decodes_paths() {

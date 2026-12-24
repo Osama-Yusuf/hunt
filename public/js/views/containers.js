@@ -160,7 +160,7 @@
         <td class="col-user code">${bytes(c.size)}</td>
         <td class="actions-cell" style="text-align:right;">${menu(`ctr-${i}`, [
           // Kubernetes owns its containers: hand over the kubectl command instead
-          c.k8s ? k8sCtx && `<button onclick="copyText(this.dataset.cmd, 'kubectl command')" data-cmd="${esc(`kubectl --context ${k8sCtx} -n ${c.k8s.namespace} logs ${c.k8s.pod} -c ${c.k8s.container}`)}">${ICON.copy}Copy kubectl logs command</button>`
+          c.k8s ? k8sCtx && `<button onclick="copyText(this.dataset.cmd, 'kubectl command')" data-cmd="${esc(`kubectl --context ${shq(k8sCtx)} -n ${shq(c.k8s.namespace)} logs ${shq(c.k8s.pod)} -c ${shq(c.k8s.container)}`)}">${ICON.copy}Copy kubectl logs command</button>`
             : stopped(c) ? item('start', c.id, ICON.play, 'Start') : item('stop', c.id, ICON.stop, 'Stop'),
           c.k8s && Hunt.sourceData.containers?.k8sStop && `<button class="danger" onclick="HuntViews.containers.stopK8s()">${ICON.stop}Stop Kubernetes</button>`,
           !stopped(c) && (!c.k8s || k8sCtx) && `<button onclick="HuntViews.containers.shell(this.dataset.v)" data-v="${esc(c.id)}">${ICON.term}Open a shell</button>`,
@@ -825,7 +825,7 @@
       showToast(`${{ Start: 'Started', Stop: 'Stopped', Restart: 'Restarted' }[verb] || 'Removed'} ${plural(done, 'item')}`);
       return true;
     };
-    const k = c => `kubectl --context ${ctx} -n ${c.k8s.namespace}`;
+    const k = c => `kubectl --context ${shq(ctx)} -n ${shq(c.k8s.namespace)}`;
     return [
       idle.length && { label: `Start ${idle.length}`, icon: ICON.play, run: () => run('Start', idle.map(c => ['start', { id: c.id }, c.name])) },
       running.length && { label: `Restart ${running.length}`, icon: ICON.restart, run: () => run('Restart', running.map(c => ['restart', { id: c.id }, c.name])) },
