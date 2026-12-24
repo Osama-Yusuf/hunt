@@ -119,7 +119,7 @@ fn real_run(file: &str, args: &[&str], stdin: Option<&str>) -> Out {
     // stdin on its own thread: a command that doesn't read it can't block us past the timeout
     if let (Some(text), Some(mut w)) = (stdin.map(String::from), child.stdin.take()) { std::thread::spawn(move || { let _ = w.write_all(text.as_bytes()); }); }
     // read both pipes off-thread so a chatty command can't block; like util::run, a timeout kills it and reads as -1
-    let read = |r: Option<Box<dyn std::io::Read + Send>>| std::thread::spawn(move || { let mut s = String::new(); if let Some(mut r) = r { let _ = r.read_to_string(&mut s); } s });
+    let read = |r: Option<Box<dyn std::io::Read + Send>>| std::thread::spawn(move || { let mut b = vec![]; r.map_or(Ok(0), |mut r| r.read_to_end(&mut b)).map(|_| b) });
     let (o, e) = (read(child.stdout.take().map(|x| Box::new(x) as _)), read(child.stderr.take().map(|x| Box::new(x) as _)));
     let end = std::time::Instant::now() + Duration::from_secs(10);
     let (code, late) = loop {
@@ -129,8 +129,16 @@ fn real_run(file: &str, args: &[&str], stdin: Option<&str>) -> Out {
             _ => { let _ = child.kill(); let _ = child.wait(); break (-1, true); }
         }
     };
-    let stderr = e.join().unwrap_or_default();
-    Out { code, stdout: o.join().unwrap_or_default(), stderr: if late { format!("timed out after 10s {stderr}").trim().into() } else { stderr } }
+    let stderr = e.join().ok().and_then(Result::ok).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default();
+    if late { return Out { code, stdout: String::new(), stderr: format!("timed out after 10s {stderr}").trim().into() }; }
+    // output that can't be read whole is a failure, never an empty answer
+    match o.join() {
+        Ok(Ok(b)) => match String::from_utf8(b) {
+            Ok(stdout) => Out { code, stdout, stderr },
+            Err(e) => Out { code: -1, stdout: String::from_utf8_lossy(e.as_bytes()).into_owned(), stderr: "it holds text that isn't UTF-8".into() },
+        },
+        _ => Out { code: -1, stdout: String::new(), stderr: "its output couldn't be read".into() },
+    }
 }
 
 /// Prefix Hunt puts on a cron line it disables, so the row stays listed and can come back
@@ -141,6 +149,8 @@ const LAUNCHCTL: &str = "/bin/launchctl";
 const CRONTAB: &str = "/usr/bin/crontab";
 const PLUTIL: &str = "/usr/bin/plutil";
 const KEEP: usize = 10;
+/// How long a job may take to stop: launchd kills one that ignores it after 20s
+const STOPS: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 25 });
 
 /// `launchctl list`: label -> (pid, last exit status)
 pub fn parse_list(out: &str) -> HashMap<String, (Option<i64>, Option<i64>)> {
@@ -205,10 +215,18 @@ fn cron_row(i: usize, l: &str) -> Option<Value> {
     let rest = cron_split(l).1;
     // cron turns a bare % into a newline: commands are stored with \% and shown without
     let (when, cmd) = (f[..n].join(" "), rest.trim().replace("\\%", "%"));
-    Some(json!({
+    let mut row = json!({
         "id": short_hash(&format!("cron:{i}:{l}")), "kind": "cron", "scope": "user", "label": cmd, "name": cmd, "origin": "You", "path": null,
         "program": cmd, "schedule": { "cron": when }, "loaded": on, "pid": null, "lastExit": null, "stdout": null, "stderr": null,
-    }))
+    });
+    if bare_percent(rest) { row["barePercent"] = json!(true); }
+    Some(row)
+}
+
+/// A % cron reads as a newline: what follows the first one is the command's input
+fn bare_percent(cmd: &str) -> bool {
+    let mut esc = false;
+    cmd.chars().any(|c| { let bare = c == '%' && !esc; esc = c == '\\' && !esc; bare })
 }
 
 /// A user LaunchAgent an app installed (helpers, updaters), not one of your own: it runs from
@@ -725,17 +743,34 @@ impl Jobs {
 
     fn call(&self, file: &str, args: &[&str], stdin: Option<&str>) -> ApiResult<Out> { checked(file, args, (self.runner)(file, args, stdin)) }
 
-    /// Is the job in launchd right now (not what the last scan saw), and is it running
-    fn live(&self, label: &str) -> (bool, bool) {
+    /// Is the job in launchd right now (not what the last scan saw), and is it running. launchd goes by
+    /// label alone: Err when it's another plist, a copy with the same label, that is loaded
+    fn live(&self, label: &str, path: &Path) -> ApiResult<(bool, bool)> {
         let o = (self.runner)(LAUNCHCTL, &["print", &format!("{}/{label}", domain())], None);
-        (o.code == 0, o.code == 0 && o.stdout.contains("state = running"))
+        if o.code != 0 { return Ok((false, false)); }
+        // a plist that's gone (renamed since) can't be another job's
+        let from = o.stdout.lines().find_map(|l| l.trim().strip_prefix("path = ")).and_then(|p| Path::new(p).canonicalize().ok());
+        if let Some(from) = from.filter(|f| path.canonicalize().is_ok_and(|p| p != *f)) {
+            return Err(ApiErr::new(409, format!("{} uses the same label and is the one that's loaded. Give one of them its own label first", from.display())));
+        }
+        Ok((true, o.stdout.contains("state = running")))
     }
 
     /// bootout, where a job that's already gone counts as done
     fn stop(&self, label: &str) -> ApiResult<()> {
         match self.unload(label) {
-            Err(e) if e.msg.contains("No such process") || e.msg.contains("not found") || e.msg.contains("Could not find") => Ok(()),
+            Err(e) if ["No such process", "not found", "Could not find", "now in progress"].iter().any(|w| e.msg.contains(w)) => Ok(()),
             r => r,
+        }
+    }
+
+    /// Wait for launchd to let go of a job after `stop`: loading it again before that fails
+    fn stopped(&self, label: &str) -> bool {
+        let end = std::time::Instant::now() + STOPS;
+        loop {
+            if (self.runner)(LAUNCHCTL, &["print", &format!("{}/{label}", domain())], None).code != 0 { return true; }
+            if std::time::Instant::now() >= end { return false; }
+            std::thread::sleep(Duration::from_millis(100));
         }
     }
 }
@@ -984,7 +1019,10 @@ impl Jobs {
     fn crontab(&self) -> ApiResult<String> {
         let o = (self.runner)(CRONTAB, &["-l"], None);
         // a user with no crontab yet: start from empty
-        if o.code == 0 { Ok(o.stdout) } else if o.stderr.contains("no crontab") { Ok(String::new()) } else { checked(CRONTAB, &["-l"], o).map(|o| o.stdout) }
+        if o.code == 0 { return Ok(o.stdout); }
+        if o.stderr.contains("no crontab") { return Ok(String::new()); }
+        // whatever is written would replace the lines that couldn't be read
+        Err(ApiErr::new(500, format!("Hunt couldn't read your crontab, so it changed nothing: {}", if o.stderr.trim().is_empty() { "crontab -l failed" } else { o.stderr.trim() })))
     }
 
     fn set_crontab(&self, data: &Path, old: &str, new: &str) -> ApiResult<Value> {
@@ -1054,7 +1092,8 @@ impl Jobs {
         if p["command"].is_null() && p["schedule"].is_null() && p["advanced"].is_null() { return Ok(json!({ "message": "Nothing changed" })); }
         if j["kind"] == "cron" {
             // no command sent: it didn't change, so its text stays byte for byte
-            let cmd = if p["command"].is_null() { None } else { Some(cron_cmd(&command(p)?)) };
+            let cmd = if p["command"].is_null() || p["command"] == j["program"] { None } else { Some(cron_cmd(&command(p)?)) };
+            if cmd.is_some() && j["barePercent"] == true { return Err(ApiErr::bad("This line has a % that cron reads as a new line, so Hunt can't edit its command. Edit it in the crontab itself (crontab -e)")); }
             let when = if p["schedule"].is_null() { j["schedule"]["cron"].as_str().unwrap_or("").to_string() } else { cron_expr(&p["schedule"])? };
             let off = if j["loaded"] == false { OFF } else { "" };
             return self.edit_cron(data, j["id"].as_str().unwrap_or(""), |l| format!("{off}{when} {}", cmd.unwrap_or_else(|| cron_split(l).1.to_string())), false);
@@ -1085,20 +1124,19 @@ impl Jobs {
         if let (Some(path), Some(env)) = (p["managed"]["path"].as_str(), d.get_mut("EnvironmentVariables").and_then(Value::as_object_mut)) { env.insert("PATH".into(), json!(path)); }
         backup(data, &format!("launchd.{label}"), &cur)?;
         make_dir(mkdir)?;
-        let loaded = self.live(&label).0;
-        if loaded { self.stop(&label)?; }
-        if let Err(e) = self.write_plist(&path, &d) {
-            // the old plist may be half-written: put it back, then load it again
-            let _ = self.write("user", &path, Some(&cur));
-            if loaded { let _ = self.load(&path); }
-            return Err(e);
+        let loaded = self.live(&label, &path).is_ok_and(|l| l.0);
+        if loaded {
+            self.stop(&label)?;
+            if !self.stopped(&label) { return Err(ApiErr::new(500, "Nothing was saved, and the job is off now: it was told to stop and still hasn't. Enable it again once it has")); }
         }
-        if let Err(e) = if loaded { self.load(&path) } else { self.lint(&path) } {
-            // put the old plist back as it was
-            self.write("user", &path, Some(&cur))?;
-            if loaded { let _ = self.load(&path); }
-            return Err(e);
-        }
+        self.write_plist(&path, &d).and_then(|_| if loaded { self.load(&path) } else { self.lint(&path) }).map_err(|e| {
+            // the old plist may be half-written: put it back as it was, then load it again
+            match self.write("user", &path, Some(&cur)).and_then(|_| if loaded { self.load(&path) } else { Ok(()) }) {
+                Err(b) if loaded => ApiErr::new(500, format!("Nothing was saved, and the job is off now: {}. Loading it as it was failed too: {}", e.msg, b.msg)),
+                Err(b) => ApiErr::new(500, format!("{}. Putting its file back failed too: {}", e.msg, b.msg)),
+                Ok(()) => e,
+            }
+        })?;
         Ok(json!({}))
     }
 
@@ -1164,7 +1202,7 @@ impl Jobs {
         let (label, path) = self.user_job(data, &j)?;
         // enable/disable also flip launchd's override so the choice survives a login
         let target = format!("{}/{label}", domain());
-        let loaded = self.live(&label).0;
+        let loaded = self.live(&label, &path)?.0;
         if on { self.call(LAUNCHCTL, &["enable", &target], None)?; if !loaded { self.load(&path)?; } }
         else { if loaded { self.stop(&label)?; } self.call(LAUNCHCTL, &["disable", &target], None)?; }
         Ok(json!({}))
@@ -1181,16 +1219,18 @@ impl Jobs {
         let (label, path) = self.user_job(data, j)?;
         let path = self.guard("user", &path)?;
         backup(data, &format!("launchd.{label}"), &std::fs::read(&path).map_err(io)?)?;
-        if j["loaded"] == true { self.stop(&label)?; }
+        let live = self.live(&label, &path);
+        if live.as_ref().is_ok_and(|l| l.0) { self.stop(&label)?; }
         self.write("user", &path, None)?;
-        // no disabled override left for a future job with this label
-        let _ = self.call(LAUNCHCTL, &["enable", &format!("{}/{label}", domain())], None);
+        // no disabled override left for a future job with this label, unless a copy with it is still here
+        let twin = |o: &Value| o["label"] == j["label"] && o["id"] != j["id"] && o["path"].as_str().is_some_and(|p| Path::new(p).exists());
+        if live.is_ok() && !self.last.lock().unwrap().iter().any(twin) { let _ = self.call(LAUNCHCTL, &["enable", &format!("{}/{label}", domain())], None); }
         Ok(json!({}))
     }
 
     pub fn run_now(&self, data: &Path, p: &Value) -> ApiResult<Value> {
-        let (label, _) = self.user_job(data, &self.job(p)?)?;
-        if self.live(&label).1 { return Err(ApiErr::bad("Already running")); }
+        let (label, path) = self.user_job(data, &self.job(p)?)?;
+        if self.live(&label, &path)?.1 { return Err(ApiErr::bad("Already running")); }
         self.call(LAUNCHCTL, &["kickstart", &format!("{}/{label}", domain())], None).map(|_| json!({}))
     }
 }
@@ -1391,16 +1431,17 @@ fn first_word(c: &str) -> Option<String> {
 /// Two passes, never -delete (it implies -depth, which turns -prune off): files and links not changed here
 /// for `days` go, then folders left empty (no age: removing files resets a folder's ctime), deepest first
 /// so nested empty ones go too; rmdir leaves any that aren't empty. Never the folder itself (-mindepth 1).
-/// Both walks prune any folder holding .git, so a repo inside is never touched. Exits as the file pass did
+/// Both walks prune any folder holding .git, so a repo inside is never touched, and stay on the folder's own
+/// disk (-x). Exits as the file pass did
 fn find_cmd(dir: &Path, days: u64) -> String {
     let (d, keep) = (shq(&dir.to_string_lossy()), r"-mindepth 1 -type d -exec /bin/test -e {}/.git \; -prune -o");
-    format!(r"/usr/bin/find {d} {keep} \( -type f -o -type l \) -ctime +{days} -exec /bin/rm -f {{}} + ; s=$?; /usr/bin/find {d} {keep} -type d -print0 | /usr/bin/sort -rz | /usr/bin/xargs -0 /bin/rmdir 2>/dev/null; [ $s -eq 0 ]")
+    format!(r"/usr/bin/find -x {d} {keep} \( -type f -o -type l \) -ctime +{days} -exec /bin/rm -f {{}} + ; s=$?; /usr/bin/find -x {d} {keep} -type d -print0 | /usr/bin/sort -rz | /usr/bin/xargs -0 /bin/rmdir 2>/dev/null; [ $s -eq 0 ]")
 }
 
 /// The cache cleaners a clean job can run: (id, tool, arguments). js/views/jobs.js shows the same list
 const CLEANERS: [(&str, &str, &str); 7] = [("pnpm", "pnpm", "store prune"), ("npm", "npm", "cache clean --force"), ("yarn", "yarn", "cache clean"), ("brew", "brew", "cleanup -s"), ("go", "go", "clean -cache"), ("pip", "pip3", "cache purge"), ("docker", "docker", "builder prune -f")];
 /// Only that one folder's contents, and only when it is there (a missing folder isn't a failure)
-const XCODE_CLEAN: &str = r#"d="$HOME/Library/Developer/Xcode/DerivedData"; [ ! -d "$d" ] || /usr/bin/find "$d" -mindepth 1 -maxdepth 1 -exec /bin/rm -rf {} +"#;
+const XCODE_CLEAN: &str = r#"d="$HOME/Library/Developer/Xcode/DerivedData"; [ ! -d "$d" ] || /usr/bin/find "$d" -mindepth 1 -maxdepth 1 -exec /bin/rm -rfx {} +"#;
 
 /// Several cleaners in a row: each runs even when one before it failed, then a summary line,
 /// and the exit is non-zero when any failed. One cleaner runs as itself
@@ -1412,7 +1453,7 @@ pub fn clean_seq(cmds: &[String]) -> String {
 
 /// The dry run's walk: the first pass of `find_cmd`, printing instead of removing. `age` is find's -ctime value
 fn dry_args(dir: &str, age: &str) -> Vec<String> {
-    [dir, "-mindepth", "1", "-type", "d", "-exec", "/bin/test", "-e", "{}/.git", ";", "-prune", "-o", "(", "-type", "f", "-o", "-type", "l", ")", "-ctime", age, "-print"].map(String::from).to_vec()
+    ["-x", dir, "-mindepth", "1", "-type", "d", "-exec", "/bin/test", "-e", "{}/.git", ";", "-prune", "-o", "(", "-type", "f", "-o", "-type", "l", ")", "-ctime", age, "-print"].map(String::from).to_vec()
 }
 
 /// Make a log's folder; answers the topmost folder it made, so a failed create can take it away again
@@ -1649,7 +1690,7 @@ mod tests {
         calls.lock().unwrap().clear();
         j.save(&data, &json!({ "id": id, "command": "echo bye", "schedule": { "RunAtLoad": true } })).unwrap();
         assert_eq!(on_disk(), json!({ "Label": "com.t.a", "ProgramArguments": ["/bin/sh", "-c", "echo bye"], "RunAtLoad": true, "EnvironmentVariables": { "A": "1" } }));
-        assert_eq!(*calls.lock().unwrap(), [format!("{PLUTIL} -convert json -o - {ps}"), format!("{LAUNCHCTL} print {d}/com.t.a"), format!("{LAUNCHCTL} bootout {d}/com.t.a"), xml1.clone(), format!("{PLUTIL} -lint {ps}"), format!("{LAUNCHCTL} bootstrap {d} {ps}")]);
+        assert_eq!(*calls.lock().unwrap(), [format!("{PLUTIL} -convert json -o - {ps}"), format!("{LAUNCHCTL} print {d}/com.t.a"), format!("{LAUNCHCTL} bootout {d}/com.t.a"), format!("{LAUNCHCTL} print {d}/com.t.a"), xml1.clone(), format!("{PLUTIL} -lint {ps}"), format!("{LAUNCHCTL} bootstrap {d} {ps}")]);
         assert_eq!(backups(&data), 1);
 
         calls.lock().unwrap().clear();
@@ -1662,9 +1703,152 @@ mod tests {
         let print = format!("{LAUNCHCTL} print {d}/com.t.a");
         assert_eq!(*calls.lock().unwrap(), [print.clone(), format!("{LAUNCHCTL} bootout {d}/com.t.a"), format!("{LAUNCHCTL} disable {d}/com.t.a"),
             print.clone(), format!("{LAUNCHCTL} enable {d}/com.t.a"), format!("{PLUTIL} -lint {ps}"), format!("{LAUNCHCTL} bootstrap {d} {ps}"),
-            print.clone(), format!("{LAUNCHCTL} kickstart {d}/com.t.a"), format!("{LAUNCHCTL} bootout {d}/com.t.a"), format!("{LAUNCHCTL} enable {d}/com.t.a")]);
+            print.clone(), format!("{LAUNCHCTL} kickstart {d}/com.t.a"), print.clone(), format!("{LAUNCHCTL} bootout {d}/com.t.a"), format!("{LAUNCHCTL} enable {d}/com.t.a")]);
         assert!(!path.exists());
         assert_eq!(backups(&data), 2);
+        std::fs::remove_dir_all(data.parent().unwrap()).unwrap();
+    }
+
+    /// One launchd for the tests below: which plist is loaded, how many more `print`s still see a job told to
+    /// stop, and how many `bootstrap`s fail. `plutil` reads the JSON the fake writes
+    #[derive(Default)]
+    struct Launchd { from: Option<PathBuf>, lingers: usize, refuses: usize }
+
+    fn launchd(tag: &str) -> (Jobs, PathBuf, Calls, Arc<Mutex<Launchd>>) {
+        let (mut j, data, calls, _) = fake(tag, "", "");
+        let state: Arc<Mutex<Launchd>> = Default::default();
+        let (c, st) = (calls.clone(), state.clone());
+        j.runner = Box::new(move |file, args, stdin| {
+            c.lock().unwrap().push(format!("{} {}", Path::new(file).file_name().unwrap().to_string_lossy(), args.join(" ")));
+            let ok = |s: String| Out { code: 0, stdout: s, stderr: String::new() };
+            let mut st = st.lock().unwrap();
+            match (file, args[0]) {
+                (PLUTIL, "-convert") if args[1] == "xml1" => { std::fs::write(args[3], stdin.unwrap()).unwrap(); ok(String::new()) }
+                (PLUTIL, "-convert") => ok(std::fs::read_to_string(args[4]).unwrap()),
+                (LAUNCHCTL, "bootout") => { if st.lingers == 0 { st.from = None; } ok(String::new()) }
+                (LAUNCHCTL, "bootstrap") if st.refuses > 0 || st.from.is_some() => { st.refuses = st.refuses.saturating_sub(1); Out { code: 5, stdout: String::new(), stderr: "Bootstrap failed: 5: Input/output error".into() } }
+                (LAUNCHCTL, "bootstrap") => { st.from = Some(args[2].into()); ok(String::new()) }
+                (LAUNCHCTL, "print") => match st.from.clone() {
+                    Some(p) => { if st.lingers > 0 { st.lingers -= 1; if st.lingers == 0 { st.from = None; } } ok(format!("x = {{\n\tpath = {}\n\tstate = running\n}}", p.display())) }
+                    None => Out { code: 113, stdout: String::new(), stderr: "Could not find service".into() },
+                },
+                _ => ok(String::new()),
+            }
+        });
+        (j, data, calls, state)
+    }
+
+    /// A plist on disk and its row, as a scan that saw nothing loaded would list it. Answers (path, id)
+    fn agent(j: &Jobs, file: &str) -> (PathBuf, Value) {
+        let path = j.home.join("Library/LaunchAgents").join(file);
+        std::fs::write(&path, r#"{"Label":"com.t.a","ProgramArguments":["/bin/sh","-c","serve"],"KeepAlive":true}"#).unwrap();
+        let row = launchd_job(&json!({ "Label": "com.t.a" }), &path.to_string_lossy(), "user", &HashMap::new());
+        let id = row["id"].clone();
+        j.last.lock().unwrap().push(row);
+        (path, id)
+    }
+
+    #[test]
+    fn deleting_a_job_loaded_since_the_scan_stops_it() {
+        let (j, data, _, st) = launchd("staledel");
+        let (path, id) = agent(&j, "com.t.a.plist");
+        st.lock().unwrap().from = Some(path.clone());
+        j.delete(&data, &json!({ "id": id })).unwrap();
+        assert!(!path.exists() && st.lock().unwrap().from.is_none(), "no plist and nothing left running");
+        std::fs::remove_dir_all(data.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn a_copy_with_the_same_label_never_stops_the_original() {
+        let (j, data, calls, st) = launchd("copylabel");
+        let (original, _) = agent(&j, "com.t.a.plist");
+        let (copy, id) = agent(&j, "com.t.a copy.plist");
+        st.lock().unwrap().from = Some(original.clone());
+        for on in [false, true] { assert!(j.toggle(&data, &json!({ "id": id, "enable": on })).unwrap_err().msg.contains("com.t.a.plist"), "{on}"); }
+        assert!(j.run_now(&data, &json!({ "id": id })).is_err(), "it would start the original");
+        j.save(&data, &json!({ "id": id, "command": "other" })).unwrap();
+        assert!(std::fs::read_to_string(&copy).unwrap().contains("other") && std::fs::read_to_string(&original).unwrap().contains("serve"));
+        j.delete(&data, &json!({ "id": id })).unwrap();
+        assert!(!copy.exists() && original.exists());
+        assert_eq!(st.lock().unwrap().from, Some(original), "the original is still loaded");
+        assert!(calls.lock().unwrap().iter().all(|c| !["bootout", "disable", "enable", "bootstrap", "kickstart"].iter().any(|w| c.contains(w))), "{:?}", calls.lock().unwrap());
+        // the original switched off, not loaded: deleting a copy doesn't switch it back on
+        st.lock().unwrap().from = None;
+        let (_, id) = agent(&j, "com.t.a copy.plist");
+        j.delete(&data, &json!({ "id": id })).unwrap();
+        assert!(!calls.lock().unwrap().iter().any(|c| c.contains("enable")));
+        std::fs::remove_dir_all(data.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn a_save_waits_for_the_job_to_stop_and_says_when_it_is_left_off() {
+        let (j, data, _, st) = launchd("slowstop");
+        let (path, id) = agent(&j, "com.t.a.plist");
+        let up = |lingers, refuses| *st.lock().unwrap() = Launchd { from: Some(path.clone()), lingers, refuses };
+        let save = |cmd: &str| j.save(&data, &json!({ "id": id, "command": cmd }));
+        up(4, 0);
+        save("serve2").unwrap();
+        assert!(st.lock().unwrap().from.is_some(), "loaded again once the old one was gone");
+        // the new plist is refused, the old one loads again
+        up(0, 1);
+        assert!(!save("serve3").unwrap_err().msg.contains("off now"));
+        assert!(st.lock().unwrap().from.is_some());
+        // neither loads
+        up(0, 2);
+        assert!(save("serve3").unwrap_err().msg.contains("the job is off now"));
+        // it never stops
+        up(usize::MAX, 0);
+        assert!(save("serve3").unwrap_err().msg.contains("the job is off now"));
+        assert!(std::fs::read_to_string(&path).unwrap().contains("serve2"), "nothing was saved by any of them");
+        std::fs::remove_dir_all(data.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn a_crontab_hunt_cannot_read_whole_is_never_written() {
+        let (mut j, data, _, _) = fake("latin", "", "");
+        let tab = j.home.join("tab");
+        let text = b"# sauvegarde caf\xe9\n0 3 * * * /usr/local/bin/backup\n";
+        std::fs::write(&tab, text).unwrap();
+        // the real runner over a file standing in for the crontab
+        let f = tab.to_string_lossy().into_owned();
+        j.runner = Box::new(move |file, args, stdin| match (file, args[0]) {
+            (CRONTAB, "-l") => real_run("/bin/cat", &[&f], None),
+            (CRONTAB, "-") => real_run("/bin/sh", &["-c", &format!("cat > '{f}'")], stdin),
+            _ => panic!("{file}"),
+        });
+        *j.last.lock().unwrap() = parse_crontab(&String::from_utf8_lossy(text));
+        let id = j.last.lock().unwrap()[0]["id"].clone();
+        let new = json!({ "scheduler": "cron", "command": "echo hi", "schedule": "0 9 * * *" });
+        for r in [j.create(&data, &new), j.toggle(&data, &json!({ "id": id, "enable": false })), j.delete(&data, &json!({ "id": id })),
+            j.save(&data, &json!({ "id": id, "schedule": "@daily" })), j.bulk(&data, &json!({ "ids": [id], "op": "delete" })), j.migrate_cron(&data).map(|_| json!({}))] {
+            assert!(r.unwrap_err().msg.contains("changed nothing: it holds text that isn't UTF-8"));
+        }
+        assert_eq!(std::fs::read(&tab).unwrap(), text);
+        assert_eq!(backups(&data), 0);
+        // no crontab yet is the one failure that means empty
+        for (stderr, fine) in [("crontab: no crontab for me", true), ("", false), ("timed out after 10s", false)] {
+            j.runner = Box::new(move |_, a, _| if a[0] == "-l" { Out { code: 1, stdout: String::new(), stderr: stderr.into() } } else { Out::default() });
+            assert_eq!(j.create(&data, &new).is_ok(), fine, "{stderr:?}");
+        }
+        std::fs::remove_dir_all(data.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn a_cron_line_with_input_keeps_its_command() {
+        let orig = "0 9 * * * /usr/bin/mail -s hi me%Good  morning\n";
+        let (j, data, _, cron) = fake("percent", orig, "");
+        *j.last.lock().unwrap() = parse_crontab(orig);
+        let row = j.last.lock().unwrap()[0].clone();
+        assert!(j.save(&data, &json!({ "id": row["id"], "command": "/usr/bin/mail -s hello me%Good  morning" })).unwrap_err().msg.contains("crontab -e"));
+        assert_eq!(*cron.lock().unwrap(), orig);
+        // only the schedule, also from a page that sends the command along unchanged
+        for (when, p) in [("0 8 * * *", json!({})), ("0 7 * * *", json!({ "command": row["program"] }))] {
+            *cron.lock().unwrap() = orig.into();
+            let mut p = p; p["id"] = row["id"].clone(); p["schedule"] = json!(when);
+            j.save(&data, &p).unwrap();
+            assert_eq!(*cron.lock().unwrap(), orig.replace("0 9 * * *", when));
+        }
+        assert!(bare_percent("a%b") && bare_percent(r"a\\%b") && !bare_percent(r"date +\%F") && !bare_percent("ls"));
         std::fs::remove_dir_all(data.parent().unwrap()).unwrap();
     }
 
@@ -1848,7 +2032,7 @@ mod tests {
         assert!(dir.join("a.bin").exists());
         let cmd = j.clean_cmd(&json!({ "clean": { "dir": "~/Library/Caches/x", "days": 14 } })).unwrap().unwrap();
         let keep = r"-mindepth 1 -type d -exec /bin/test -e {}/.git \; -prune -o";
-        assert_eq!(cmd, format!(r"/usr/bin/find '{ds}' {keep} \( -type f -o -type l \) -ctime +14 -exec /bin/rm -f {{}} + ; s=$?; /usr/bin/find '{ds}' {keep} -type d -print0 | /usr/bin/sort -rz | /usr/bin/xargs -0 /bin/rmdir 2>/dev/null; [ $s -eq 0 ]"));
+        assert_eq!(cmd, format!(r"/usr/bin/find -x '{ds}' {keep} \( -type f -o -type l \) -ctime +14 -exec /bin/rm -f {{}} + ; s=$?; /usr/bin/find -x '{ds}' {keep} -type d -print0 | /usr/bin/sort -rz | /usr/bin/xargs -0 /bin/rmdir 2>/dev/null; [ $s -eq 0 ]"));
         assert!(!cmd.contains("-delete") && !cmd.contains("-depth"), "-prune must stay in effect");
 
         // the real find, read-only (-print), over a folder with a repo inside: the repo's files never show up
