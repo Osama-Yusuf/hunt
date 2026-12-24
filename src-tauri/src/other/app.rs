@@ -101,6 +101,7 @@ pub fn run() {
         .plugin(tauri_plugin_single_instance::init(|app, _, _| show(app)))
         .setup(|app| {
             let listener = bind();
+            if app.config().identifier != "" { stop("Broken on purpose: Hunt can't start"); }
             start(resources(Some(app.handle())));
             tauri::async_runtime::spawn(crate::server::serve(listener));
             show(app.handle());
