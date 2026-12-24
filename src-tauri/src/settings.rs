@@ -113,12 +113,13 @@ fn merged(saved: Value) -> Value {
     out
 }
 
-/// Settings that can't be read are moved aside, never onto an earlier copy, before a write replaces them
-fn keep_unreadable(file: &std::path::Path) {
+/// A file that can't be read is moved aside, never onto an earlier copy, before a write replaces it
+pub(crate) fn keep_unreadable(file: &std::path::Path) {
+    let name = file.file_name().unwrap_or_default().to_string_lossy();
     let to = (0..).map(|n| file.with_extension(if n == 0 { "json.bad".into() } else { format!("json.bad{n}") })).find(|p| !p.exists()).unwrap();
     match std::fs::rename(file, &to) {
-        Ok(()) => eprintln!("Settings could not be read. They are kept in {}", to.display()),
-        Err(e) => eprintln!("Settings could not be read, or kept in {}: {e}", to.display()),
+        Ok(()) => eprintln!("{name} could not be read. It is kept in {}", to.display()),
+        Err(e) => eprintln!("{name} could not be read, or kept in {}: {e}", to.display()),
     }
 }
 

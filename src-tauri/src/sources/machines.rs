@@ -408,9 +408,8 @@ pub(crate) fn write_private(f: &Path, bytes: &[u8]) -> std::io::Result<()> {
     h.sync_all()
 }
 
-fn load(data: &Path) -> Vec<Value> {
-    std::fs::read_to_string(paths(data).file).ok().and_then(|s| serde_json::from_str::<Vec<Value>>(&s).ok()).unwrap_or_default()
-}
+fn load(data: &Path) -> Vec<Value> { read_list(&paths(data).file).unwrap_or_default() }
+fn read_list(file: &Path) -> Option<Vec<Value>> { serde_json::from_str(&std::fs::read_to_string(file).ok()?).ok() }
 fn save(c: &Ctx, list: &[Value]) -> ApiResult<()> {
     if c.demo { return Ok(()); } // the demo never touches your real machines
     save_locked(&c.data, list, &mut c.sources.machines.paired.lock().unwrap())
@@ -418,6 +417,7 @@ fn save(c: &Ctx, list: &[Value]) -> ApiResult<()> {
 fn save_locked(dir: &Path, list: &[Value], paired: &mut Option<Arc<[Value]>>) -> ApiResult<()> {
     let p = paths(dir);
     let tmp = p.file.with_extension("json.tmp");
+    if p.file.exists() && read_list(&p.file).is_none() { crate::settings::keep_unreadable(&p.file); } // the pairings in it may be worth saving
     mkdir(&p.dir).and_then(|_| write_private(&tmp, serde_json::to_string_pretty(list).unwrap().as_bytes())).and_then(|_| std::fs::rename(&tmp, &p.file))
         .and_then(|_| std::fs::File::open(&p.dir)?.sync_all())
         .map_err(|e| ApiErr::new(500, format!("Could not save your machines: {e}")))?;
@@ -1332,6 +1332,21 @@ mod tests {
         assert_eq!(super::action_label("agent-update-extra"), None);
     }
     use super::*;
+
+    #[test]
+    fn a_list_that_cannot_be_read_is_kept_before_a_new_one_is_saved() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = paths(dir.path()).file;
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        let (one, two) = ([json!({ "id": "a" })], [json!({ "id": "b" })]);
+        save_locked(dir.path(), &one, &mut None).unwrap();
+        save_locked(dir.path(), &two, &mut None).unwrap();
+        assert!(!file.with_extension("json.bad").exists() && load(dir.path()) == two);
+        std::fs::write(&file, "[{ half").unwrap();
+        save_locked(dir.path(), &one, &mut None).unwrap();
+        assert_eq!(std::fs::read_to_string(file.with_extension("json.bad")).unwrap(), "[{ half");
+        assert!(load(dir.path()) == one);
+    }
 
     #[test]
     fn process_actions_name_the_process_you_saw() {
