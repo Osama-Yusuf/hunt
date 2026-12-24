@@ -14,14 +14,13 @@ test('first questions come from what is wrong right now, then the everyday ones'
   assert.ok(calm.every(s => !s.sev));
 });
 
-test('an answer is only ever text, bold, code, bullets and numbered evidence', () => {
-  const html = answerHTML('**web** <img src=x onerror=alert(1)> [f3, f9] `a<b`\n- one [f1]\n- [x](javascript:alert(1))', ['f3', 'f1']);
+test('an answer is only ever text, bold, code, and bullets, with no evidence marks', () => {
+  const html = answerHTML('**web** <img src=x onerror=alert(1)> [f3, f9] `a<b`\n- one [f1]\n- [x](javascript:alert(1)) [f2');
   assert.ok(!html.includes('<img') && !html.includes('<a') && !html.includes('href'));
   assert.match(html, /<b>web<\/b>/);
   assert.match(html, /<code>a&lt;b<\/code>/);
-  assert.match(html, /data-fact="f3"[^>]*>1<\/button>/);
-  assert.match(html, /<ul><li><span class="orb-nb">one<button[^>]*>2<\/button><\/span><\/li>/);
-  assert.ok(!html.includes('f9'), 'a fact that was never sent has no number');
+  assert.match(html, /<ul><li>one<\/li>/);
+  assert.ok(!/\[f/.test(html), 'not even one still arriving');
 });
 
 test('evidence offers an action only where the fact has it and the answer asked for it', () => {
@@ -37,7 +36,7 @@ test('the first sentence is the headline, with its evidence and nothing cut in h
   assert.deepEqual(headline('- one\n- two'), ['', '- one\n- two']);
   assert.equal(headline('**Chrome** is using 2.4 GB, e.g. 60 tabs. [f1]')[1], '', 'an abbreviation does not end it');
   assert.equal(headline(`It is the web server on port 3000. [f1] ${'x '.repeat(90)}`)[0], 'It is the web server on port 3000. [f1]');
-  assert.equal(answerHTML('**Chro', []), '<p>Chro</p>', 'half a bold, still arriving');
+  assert.equal(answerHTML('**Chro'), '<p>Chro</p>', 'half a bold, still arriving');
   assert.equal(headline('x'.repeat(200) + '.')[0], '');
   assert.deepEqual(headline(undefined), ['', '']);
 });
