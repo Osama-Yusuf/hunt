@@ -1,6 +1,8 @@
 //! Seeded data for README screenshots (HUNT_DEMO=1). demo.json is the seeded data frozen with the
 //! clock at T0 and home at /HOME; each read shifts the times to now and the paths to your home.
 //! Every row still goes through the real UI; only the scans are replaced.
+#[cfg(not(target_os = "macos"))]
+use crate::other::libc;
 use crate::ports::Snapshot;
 use crate::sources::TermSpec;
 use crate::table::Table;

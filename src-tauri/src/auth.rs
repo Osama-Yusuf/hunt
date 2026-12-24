@@ -15,7 +15,10 @@ fn gone() -> &'static watch::Sender<u64> {
 /// A fresh key, replacing any old one
 pub fn issue() -> String {
     let mut b = [0u8; 32];
+    #[cfg(target_os = "macos")]
     unsafe { libc::arc4random_buf(b.as_mut_ptr().cast(), b.len()) };
+    #[cfg(not(target_os = "macos"))]
+    ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut b).expect("the system gave no random bytes");
     let k: String = b.iter().map(|x| format!("{x:02x}")).collect();
     *KEY.lock().unwrap() = Some(k.clone());
     k

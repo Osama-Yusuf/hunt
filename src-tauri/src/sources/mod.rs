@@ -20,21 +20,40 @@ macro_rules! source_action {
 }
 
 mod action_body;
+#[cfg(target_os = "macos")]
 pub mod agents;
+#[cfg(target_os = "macos")]
 pub mod apps;
+#[cfg(target_os = "macos")]
 pub mod coding;
+#[cfg(target_os = "macos")]
 mod focus;
+#[cfg(target_os = "macos")]
 pub mod containers;
 pub mod home;
+#[cfg(target_os = "macos")]
 pub mod jobs;
+#[cfg(target_os = "macos")]
 pub mod k8s;
+#[cfg(target_os = "macos")]
 pub mod limits;
+#[cfg(target_os = "macos")]
 pub mod machines;
+#[cfg(target_os = "macos")]
 pub mod sessions;
+#[cfg(target_os = "macos")]
 pub mod storage;
+#[cfg(target_os = "macos")]
 pub mod dupes;
+#[cfg(target_os = "macos")]
 pub mod uninstall;
+#[cfg(target_os = "macos")]
 pub mod worktrees;
+#[cfg(not(target_os = "macos"))]
+#[path = "../other/sources.rs"]
+mod not_yet;
+#[cfg(not(target_os = "macos"))]
+pub use not_yet::*;
 
 pub const IDS: [&str; 11] = ["sessions", "containers", "apps", "coding", "agents", "limits", "home", "machines", "storage", "jobs", "k8s"];
 
@@ -232,6 +251,7 @@ mod tests {
     }
 }
 
+#[cfg(target_os = "macos")]
 #[cfg(test)]
 #[test]
 fn refresh_notifications_for_each_source_action() {
@@ -264,6 +284,7 @@ fn refresh_notifications_for_each_source_action() {
     }
 }
 
+#[cfg(target_os = "macos")]
 #[cfg(test)]
 #[tokio::test]
 async fn failed_dispatch_uses_the_same_refresh_policy() {

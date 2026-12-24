@@ -29,13 +29,20 @@ reqwest = { version = "0.13", default-features = false, features = ["rustls-no-p
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 portable-pty = "0.9"
 libc = "0.2"
-xattr = "1"
-libproc = "0.15"
 sha2 = "0.10"
 hmac = "0.12"
 base64 = "0.22"
 ring = "0.17"
 regex-lite = "0.1"
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
+qrcode = { version = "0.15.0", default-features = false, features = ["svg"] }
+
+tempfile = "3"
+toml = { version = "1", default-features = false, features = ["parse", "serde", "std"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+libproc = "0.15"
+xattr = "1"
 objc2 = "0.6"
 objc2-foundation = { version = "0.3", features = ["NSString", "NSError", "NSNotification", "NSDistributedNotificationCenter", "NSOperation", "NSBundle", "NSUUID", "NSURL", "NSFileManager", "NSArray", "NSDictionary", "NSValue", "NSUserDefaults"] }
 objc2-local-authentication = { version = "0.3", features = ["LAContext", "LAError", "block2"] }
@@ -43,11 +50,9 @@ objc2-service-management = { version = "0.3", features = ["SMAppService"] }
 objc2-app-kit = { version = "0.3", features = ["NSWorkspace"] }
 objc2-user-notifications = { version = "0.3", default-features = false, features = ["std", "block2", "UNUserNotificationCenter", "UNNotificationRequest", "UNNotificationContent", "UNNotificationSettings", "UNNotificationTrigger"] }
 block2 = "0.6"
-futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
-qrcode = { version = "0.15.0", default-features = false, features = ["svg"] }
 
-tempfile = "3"
-toml = { version = "1", default-features = false, features = ["parse", "serde", "std"] }
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Wdk_System_SystemInformation", "Wdk_System_Threading", "Win32_Foundation", "Win32_NetworkManagement_IpHelper", "Win32_NetworkManagement_Ndis", "Win32_Networking_WinSock", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_Diagnostics_Debug", "Win32_System_SystemInformation", "Win32_System_Threading", "Win32_System_WindowsProgramming", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 
 [dev-dependencies]
 tower = { version = "0.5", features = ["util"] }

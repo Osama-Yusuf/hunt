@@ -1,6 +1,8 @@
 //! Home tab: only what needs attention right now. Every rule waits for a condition to hold
 //! for a while (a build pinning the CPU for 20s is normal), and every item has a fix next to it.
 //! Reads the other sources' latest scans; keeps 15 minutes of CPU and memory per process.
+#[cfg(not(target_os = "macos"))]
+use crate::other::libc;
 use crate::state::Ctx;
 use crate::sys::{self, CpuTicks};
 use crate::table::{children, tree, Table};
@@ -337,6 +339,10 @@ async fn tailscale_ip() -> Option<String> {
 }
 
 /// The interface the default route uses
+#[cfg(not(target_os = "macos"))]
+pub(crate) async fn default_iface() -> Option<String> { sys::default_iface() }
+
+#[cfg(target_os = "macos")]
 pub(crate) async fn default_iface() -> Option<String> {
     let out = run("/sbin/route", &["-n", "get", "default"], Duration::from_secs(3)).await.stdout;
     out.lines().find_map(|l| l.trim().strip_prefix("interface:")).map(|s| s.trim().to_string()).filter(|s| !s.is_empty())

@@ -1,0 +1,199 @@
+//! The dashboard is one set of files, written for the Mac. On the way out of the server this takes
+//! out what Linux and Windows don't have yet and changes the Mac's words and keys. The files
+//! themselves, and what a Mac serves, stay as they are.
+//!
+//! A tab that becomes ready loses its lines here. The test at the end fails when a rule stops
+//! matching the files, or when the Mac's words show up in a page people see here.
+use std::path::Path;
+
+type Drops = &'static [(&'static str, &'static [&'static str])];
+type Swaps = &'static [(&'static str, &'static [(&'static str, &'static str)])];
+
+/// Lines left out of a file: every line that holds the text
+const DROP: Drops = &[
+    ("public/index.html", &[
+        r#"data-tab="sessions""#, r#"data-tab="containers""#, r#"data-tab="apps""#, r#"data-tab="coding""#, r#"data-tab="machines""#, r#"data-tab="storage""#, r#"data-tab="jobs""#,
+        r#"<button data-pane="disk">"#, r#"<button data-pane="editor">"#, r#"<button data-pane="agents">"#,
+        "document.documentElement.classList.add('app')", // room for the Mac's window buttons
+        "0.05% CPU", // measured on a Mac
+        "Ask Hunt about this Mac", "Turn a discovered pattern", "Kubernetes: ", "Ask an agent about the selection", "Click a <b>session</b>",
+    ]),
+    ("js/tabprefs.js", &["{ id: 'sessions'", "{ id: 'containers'", "{ id: 'apps'", "{ id: 'coding'", "{ id: 'machines'", "{ id: 'storage'", "{ id: 'jobs'"]),
+    ("js/shortcuts.js", &["cmd: 'ask'"]),
+    ("js/settings.js", &["  loadAgentModels();"]),
+    ("js/views/vitals.js", &["net: { label: 'Network'"]),
+];
+
+/// Text changed in one file
+const SWAP: Swaps = &[
+    ("public/index.html", &[
+        ("Switch within a tab: grouping, multiplexer, Containers/Images, app kind, agent state", "Switch the grouping"),
+        ("Hold &#8984; &#8997; &#8963;", "Hold Ctrl or Alt"),
+        ("to copy it, right-click to open a terminal there.", "to copy it."),
+        ("before, with restart<", "before<"),
+    ]),
+    ("views/history.html", &[]),
+    ("views/lock.html", &[("Unlock with Touch ID", "Unlock")]),
+    // the buttons HIDE takes out can't have focus, so the arrow keys would stop at them
+    ("js/menus.js", &[
+        ("[...menu.querySelectorAll('button:not([disabled])')]", "shownIn(menu, 'button:not([disabled])')"),
+        ("menu.querySelector('button')?.focus()", "shownIn(menu, 'button')[0]?.focus()"),
+    ]),
+    ("js/keys.js", &[("{ Meta: 'meta', Alt: 'alt', Control: 'ctrl' }", "{ Control: 'meta', Alt: 'alt' }")]),
+    ("js/onboarding.js", &[(", ['containers', 'containers running'], ['sessions', 'terminal sessions'], ['coding', 'coding agents'], ['apps', 'apps open']", "")]),
+    ("js/history.js", &[(r#" oncontextmenu="event.preventDefault();openTerminal(this.dataset.path)""#, ""), (" · Right-click to open terminal", "")]),
+    ("js/views/servers.js", &[
+        (r#"'oncontextmenu="event.preventDefault();openTerminal(this.dataset.path)"', 'Click to copy \u00B7 Right-click to open terminal'"#, "'', 'Click to copy'"),
+    ]),
+    ("js/views/home.js", &[
+        ("<label>Agents · servers</label>", "<label>Servers</label>"),
+        ("value(agents, v.agents || 0, ` agents · ${v.servers || 0} servers`)", "value(agents, v.servers || 0, ' running')"),
+        ("servers and ${v.agents || 0} agents. Nothing", "servers. Nothing"),
+        ("`servers + agents: ${", "`servers: ${"), ("'servers + agents: '", "'servers: '"),
+        ("Your servers and coding agents, including", "Your servers, including"),
+        ("enableTile(net, 'net', !!network)", "enableTile(net, 'net', false)"),
+        ("Click for who's using it", "The interface that reaches the internet"),
+    ]),
+    ("js/views/vitals.js", &[
+        ("${!source && open === 'disk' ? space() : ''}", ""),
+        (r"p => /^\/(System|usr|bin|sbin|Library\/Apple)\/|^\/private\/var\/run\/com\.apple\./.test(p || '')", "() => false"),
+        ("macOS(g.path) ? 'macOS, running as you' : ", ""),
+        ("system: ['macOS']", "system: ['the system or another user']"),
+        ("g.path?.startsWith('/') && item('Show in Finder', `${V}.reveal('${g.pid}')`),", ""),
+        (" g.path && item('Show in Finder', `${V}.app('reveal','${g.pid}')`),", ""),
+        (r"'Traffic on every interface but loopback, so not Hunt talking to your dev servers. From macOS\'s nettop, which runs only while this is open.'", "''"),
+    ]),
+];
+
+const LINUX: Swaps = &[
+    ("js/dashboard.js", &[("Output goes to a pipe owned by its parent app,", "Output goes to a pipe or the system journal,")]),
+    ("js/views/home.js", &[
+        ("The whole Mac, like Activity Monitor's CPU load.", "The whole computer, all cores together."),
+        ("The whole Mac: Activity Monitor's app memory + wired + compressed. Cached files aren't counted: macOS frees them on demand.",
+         "The whole computer: total less available, as free counts it. Cached files aren't in it: the system frees them on demand."),
+        ("Startup disk. Finder may show a little more free: it counts space macOS can purge. Click for what's reading and writing it",
+         "The disk your system is on. 1 GB is a billion bytes, as df -H counts it. Click for what's reading and writing it"),
+    ]),
+    ("js/views/vitals.js", &[
+        ("like Activity Monitor. Grouped", "like top. Grouped"),
+        (r"Memory like Activity Monitor. macOS processes show resident memory: macOS doesn\'t share their exact footprint.",
+         "Memory each process holds alone. Libraries and files it shares with others aren\\'t counted, so top\\'s RES is higher."),
+        (r"macOS doesn\'t share other users\' disk use, so its own services aren\'t listed.", r"Linux doesn\'t share other users\' disk use, so system services aren\'t listed."),
+    ]),
+];
+
+const WINDOWS_DROP: Drops = &[
+    ("public/index.html", &[r#"data-g="session""#]),
+    ("js/views/vitals.js", &["disk: { label: 'Disk'", "disk: 'Reads and writes"]),
+];
+
+const WINDOWS: Swaps = &[
+    ("public/index.html", &[("Type <b>orphan</b> or <b>idle</b> in search", "Type <b>idle</b> in search"), ("CPU, memory, disk and", "CPU, memory and")]),
+    ("js/views/servers.js", &[("['none', 'project', 'session']", "['none', 'project']")]),
+    ("js/views/home.js", &[
+        ("The whole Mac, like Activity Monitor's CPU load.", "The whole computer, all cores together."),
+        ("The whole Mac: Activity Monitor's app memory + wired + compressed. Cached files aren't counted: macOS frees them on demand.",
+         "The whole computer, like In use in Task Manager. Cached files aren't in it: Windows frees them on demand."),
+        ("Startup disk. Finder may show a little more free: it counts space macOS can purge. Click for what's reading and writing it",
+         "The drive Windows is on. 1 GB is a billion bytes here, so Explorer's numbers are about 7% lower"),
+        ("enableTile(disk, 'disk', !!d)", "enableTile(disk, 'disk', false)"),
+    ]),
+    ("js/views/vitals.js", &[
+        ("% of one core, like Activity Monitor. Grouped", "% of one core, so one busy core reads 100%. Task Manager divides by all cores. Grouped"),
+        (r"Memory like Activity Monitor. macOS processes show resident memory: macOS doesn\'t share their exact footprint.",
+         "Memory each process holds alone, like Task Manager\\'s Memory column."),
+        ("name}?`, `PID ${pid}`, force", "name}?`, `PID ${pid}. Windows ends it at once, so unsaved work is lost.`, force"),
+        ("${pids.join(', ')}`, force", "${pids.join(', ')}. Windows ends them at once, so unsaved work is lost.`, force"),
+        ("SIGTERM: ask it to stop", "Ends it at once: unsaved work is lost"),
+    ]),
+];
+
+/// Then everywhere, in this order
+const WORDS: &[(&str, &str)] = &[
+    ("this Mac", "this computer"), ("This Mac", "This computer"), ("your Mac", "your computer"), ("my Mac", "my computer"), ("whole Mac", "whole computer"), ("the Mac's", "this computer's"),
+    ("&#8984;-", "Ctrl-"), ("&#8997;-", "Alt-"), ("&#8679;&#8984;", "Ctrl Shift "), ("&#8984;", "Ctrl "), ("&#8997;", "Alt "), ("&#8679;", "Shift"),
+    ("⌘⇧", "Ctrl Shift "), (r"\u2318\u21E7", "Ctrl Shift "), ("⌘", "Ctrl "), (r"\u2318", "Ctrl "), ("⌥", "Alt "),
+    ("metaKey", "\0"), ("ctrlKey", "metaKey"), ("\0", "ctrlKey"),
+];
+
+/// Buttons and rows for what isn't here yet, inside markup too long to take out line by line
+const HIDE: &str = "#orbBtn, #usageReveal, #updateCheck, #autoUpdateRow, .settings-row:has(#rexHintToggle), .settings-row:has(#netAlwaysToggle), .settings-row:has(#notificationsToggle), \
+    .ob-tile[data-free], #homeView .hagents, [onclick^=\"openEditor(\"], .actions-menu [onclick^=\"openTerminal(\"], [onclick^=\"startServer(\"]";
+/// Windows has no SIGHUP, can't show where a process writes, and has one way to end it
+const HIDE_WINDOWS: &str = ", [onclick^=\"restartProcess(\"], [onclick^=\"openLogs(\"], .tp-proc button.danger, .actions-menu [onclick^=\"HuntViews.vitals.killGroup\"][onclick$=\",true)\"]";
+
+fn change(path: &str, text: &str, windows: bool) -> String {
+    let path = path.replace('\\', "/");
+    let of = |file: &str| path == file || path.ends_with(&format!("/{file}"));
+    let drops: Vec<&str> = DROP.iter().chain(if windows { WINDOWS_DROP } else { &[] }).filter(|r| of(r.0)).flat_map(|r| r.1.iter().copied()).collect();
+    let mut out: String = text.split_inclusive('\n').filter(|l| !drops.iter().any(|d| l.contains(d))).collect();
+    for (_, swaps) in SWAP.iter().chain(if windows { WINDOWS } else { LINUX }).filter(|r| of(r.0)) {
+        for (from, to) in *swaps { out = out.replace(from, to); }
+    }
+    for (from, to) in WORDS { out = out.replace(from, to); }
+    if path.ends_with(".html") {
+        let hide = format!("<style>{HIDE}{} {{ display: none !important; }}</style>\n</head>", if windows { HIDE_WINDOWS } else { "" });
+        out = out.replacen("</head>", &hide, 1);
+    }
+    out
+}
+
+pub fn html(path: &str, text: &str) -> String { change(path, text, cfg!(windows)) }
+
+/// A file as this system should get it: Hunt's own pages and scripts change, the rest passes through
+pub fn rewrite(path: &Path, bytes: Vec<u8>) -> Vec<u8> {
+    let p = path.to_string_lossy();
+    if !(p.ends_with(".js") || p.ends_with(".html")) || p.contains("vendor") { return bytes; }
+    match String::from_utf8(bytes) { Ok(t) => html(&p, &t).into_bytes(), Err(e) => e.into_bytes() }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn file(name: &str) -> String {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        let p = if name.starts_with("js/") { root.join("public").join(name) } else { root.join(name) };
+        std::fs::read_to_string(p).unwrap().replace("\r\n", "\n")
+    }
+
+    #[test]
+    fn every_rule_still_matches_the_page() {
+        for (f, drops) in DROP.iter().chain(WINDOWS_DROP) {
+            for d in *drops { assert!(file(f).lines().any(|l| l.contains(d)), "{f} has no line with {d}"); }
+        }
+        for (f, swaps) in SWAP.iter().chain(LINUX).chain(WINDOWS) {
+            for (from, _) in *swaps { assert!(file(f).contains(from), "{f} doesn't have {from}"); }
+        }
+        for id in ["orbBtn", "usageReveal", "updateCheck", "autoUpdateRow", "rexHintToggle", "netAlwaysToggle", "notificationsToggle"] {
+            assert!(file("public/index.html").contains(&format!("id=\"{id}\"")), "{id}");
+        }
+    }
+
+    #[test]
+    fn no_mac_words_are_left_where_people_look() {
+        for windows in [false, true] {
+            for f in ["public/index.html", "views/history.html", "views/lock.html", "js/tabprefs.js", "js/onboarding.js", "js/keys.js", "js/history.js", "js/menus.js", "js/view-helpers.js",
+                "js/view-registry.js", "js/settings.js", "js/views/home.js", "js/views/servers.js", "js/views/vitals.js"] {
+                for (n, l) in change(f, &file(f), windows).lines().enumerate() {
+                    if l.trim_start().starts_with("//") { continue; } // and the notes at the end of a line
+                    let l = l.split(" // ").next().unwrap().replace("BlinkMacSystemFont", "");
+                    // the panes with no button to open them, and the word as a variable
+                    if ["The moon in the header", "Keeps macOS's nettop", "Show in Finder", "const macOS", "&& macOS("].iter().any(|ok| l.contains(ok)) { continue; }
+                    for w in ["Mac", "macOS", "Finder", "Touch ID", "Activity Monitor", "⌘", "⌥", "&#8984;", "launchd"] {
+                        assert!(!l.contains(w), "{f}:{} says {w}: {l}", n + 1);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn keys_move_from_command_to_control() {
+        let k = change("public/js/shortcuts.js", &file("js/shortcuts.js"), false);
+        assert!(k.contains("if (!e.ctrlKey || e.altKey || e.metaKey) return;") && !k.contains("'ask'"));
+        let r = change("public/js/view-registry.js", &file("js/view-registry.js"), false);
+        assert!(r.contains(r"replace(/  Ctrl \d$/, '') + '  Ctrl ' + (i + 1)"));
+        assert_eq!(rewrite(Path::new("/r/public/css/dashboard.css"), "⌘".into()), "⌘".as_bytes());
+        assert_eq!(rewrite(Path::new("/r/public/js/x.js"), vec![0x1f, 0x8b, 8]), [0x1f, 0x8b, 8], "a gzipped file");
+    }
+}

@@ -2,7 +2,11 @@
 //! the server only listens on localhost, the flag that opens it up.
 use serde_json::{json, Value};
 
+#[cfg(not(target_os = "macos"))]
+pub use crate::sys::lan_ip;
+
 /// This Mac's private IPv4 address on Wi-Fi or Ethernet (en0 first)
+#[cfg(target_os = "macos")]
 pub fn lan_ip() -> Option<String> {
     let mut found: Vec<(String, std::net::Ipv4Addr)> = vec![];
     let mut head: *mut libc::ifaddrs = std::ptr::null_mut();
