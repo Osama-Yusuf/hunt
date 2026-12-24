@@ -220,10 +220,11 @@ pub fn summary(d: &Value, containers: &[Value]) -> Value {
     let cache = arr("BuildCache");
     let cache: Vec<&Value> = cache.iter().collect();
     let free: Vec<&Value> = cache.iter().copied().filter(|c| !c.bool_of("InUse")).collect();
+    let own: Vec<&Value> = free.iter().copied().filter(|c| !c.bool_of("Shared")).collect(); // shared bytes stay with the image that has them
     let size = |x: &Value| num(&x["Size"]);
     let last_cache = cache.iter().filter_map(|c| c["LastUsedAt"].as_str().and_then(parse_time)).max().unwrap_or(0);
     let build = json!({
-        "count": cache.len(), "size": sum(&cache, size), "reclaimable": sum(&free, size),
+        "count": cache.len(), "size": sum(&cache, size), "reclaimable": sum(&own, size),
         "lastUsed": if last_cache > 0 { json!(last_cache) } else { Value::Null },
     });
     let stopped: Vec<&Value> = containers.iter().filter(|c| !["running", "paused", "restarting"].contains(&c.str_of("state"))).collect();
@@ -233,6 +234,7 @@ pub fn summary(d: &Value, containers: &[Value]) -> Value {
     let unique = |i: &Value| num(&i["unique"]);
     json!({
         "images": images, "volumes": volumes, "buildCache": build,
+        "imagesSize": d["LayersSize"].as_i64().filter(|n| *n > 0), // each layer once, however many images have it; older Podman always says 0
         "reclaimable": {
             "containers": { "count": stopped.len(), "size": sum(&stopped, |c| num(&c["size"])) },
             // ponytail: layers shared only between unused images are counted once per image
@@ -253,13 +255,15 @@ fn rate(s: &Value, prev: Option<Reading>, now: i64) -> (Option<Reading>, Option<
     let cur = Reading { t: now, cpu: num(&cpu["cpu_usage"]["total_usage"]), sys: num(&cpu["system_cpu_usage"]), rx, tx };
     // same as `docker stats`: page cache isn't the container's memory
     let m = &s["memory_stats"];
-    let inactive = m["stats"].get("inactive_file").or_else(|| m["stats"].get("total_inactive_file")).map_or(0.0, num);
-    let mem = (num(&m["usage"]) - inactive).max(0.0) / 1048576.0;
+    // (total_ is cgroup v1's whole tree; there inactive_file is the top group alone)
+    let (used, inactive) = (num(&m["usage"]), m["stats"].get("total_inactive_file").or_else(|| m["stats"].get("inactive_file")).map_or(0.0, num));
+    let mem = if inactive < used { used - inactive } else { used } / 1048576.0;
     let Some(prev) = prev.filter(|p| cur.sys > p.sys) else { return (Some(cur), None) }; // first reading: no rate yet
     let secs = match (now - prev.t) as f64 / 1000.0 { 0.0 => 1.0, s => s };
     let online = cpu["online_cpus"].as_f64().filter(|n| *n > 0.0).unwrap_or(1.0);
     (Some(cur), Some(Usage {
-        t: now, cpu: (cur.cpu - prev.cpu) / (cur.sys - prev.sys) * online * 100.0, mem, limit: num(&m["limit"]) / 1048576.0,
+        t: now, cpu: (cur.cpu - prev.cpu).max(0.0) / (cur.sys - prev.sys) * online * 100.0, mem, // a restart starts its counter over
+        limit: num(&m["limit"]) / 1048576.0,
         rx: (cur.rx - prev.rx).max(0.0) / secs, tx: (cur.tx - prev.tx).max(0.0) / secs,
     }))
 }
@@ -737,7 +741,8 @@ mod tests {
                 { "Name": "named", "CreatedAt": "2026-11-26T20:21:35+04:00", "UsageData": { "Size": 64, "RefCount": 1 }, "Labels": { "com.docker.compose.project": "shop" } },
                 { "Name": "a".repeat(64), "UsageData": { "Size": -1, "RefCount": 0 }, "Labels": null },
             ],
-            "BuildCache": [{ "Size": 10, "InUse": true, "LastUsedAt": "2026-01-01T00:00:00Z" }, { "Size": 20, "InUse": false, "LastUsedAt": null }],
+            "LayersSize": 140, // 180 added up, 40 of it shared
+            "BuildCache": [{ "Size": 10, "InUse": true, "LastUsedAt": "2026-01-01T00:00:00Z" }, { "Size": 20, "InUse": false, "LastUsedAt": null }, { "Size": 7, "InUse": false, "Shared": true }],
         });
         let s = summary(&d, &containers);
         let img = &s["images"];
@@ -751,8 +756,10 @@ mod tests {
         assert_eq!(r["images"], json!({ "count": 2, "size": 80.0 }));
         assert_eq!(r["dangling"], json!({ "count": 1, "size": 50.0 }));
         assert_eq!(r["volumes"], json!({ "count": 1, "size": 0.0 })); // Docker didn't measure it
-        assert_eq!(r["build"], json!({ "count": 1, "size": 20.0 }));
-        assert_eq!((s["buildCache"]["size"].clone(), s["buildCache"]["lastUsed"].clone()), (json!(30.0), json!(parse_time("2026-01-01T00:00:00Z").unwrap())));
+        assert_eq!(r["build"], json!({ "count": 2, "size": 20.0 }));
+        assert_eq!(s["imagesSize"], 140);
+        assert_eq!(summary(&json!({ "Images": d["Images"], "LayersSize": 0 }), &[])["imagesSize"], Value::Null, "the page adds the images up instead");
+        assert_eq!((s["buildCache"]["size"].clone(), s["buildCache"]["lastUsed"].clone()), (json!(37.0), json!(parse_time("2026-01-01T00:00:00Z").unwrap())));
     }
 
     #[test]
@@ -767,6 +774,11 @@ mod tests {
         let (_, u) = rate(&body(150.0, 1100.0, 500.0), first, 2000);
         assert_eq!(u.unwrap(), Usage { t: 2000, cpu: 200.0, mem: 2.0, limit: 1024.0, rx: 500.0, tx: 0.0 });
         assert_eq!(rate(&json!({}), None, 0), (None, None));
+        let (_, u) = rate(&body(20.0, 1100.0, 5.0), rate(&body(100.0, 1000.0, 90.0), None, 0).0, 2000);
+        assert_eq!((u.unwrap().cpu, u.unwrap().rx), (0.0, 0.0), "restarted: its counters began again");
+        let mem = |stats: Value| { let mut b = body(1.0, 2.0, 0.0); b["memory_stats"]["stats"] = stats; rate(&b, Some(Reading::default()), 1000).1.unwrap().mem };
+        assert_eq!(mem(json!({ "inactive_file": 1048576, "total_inactive_file": 2097152 })), 1.0, "cgroup v1");
+        assert_eq!((mem(json!({ "inactive_file": 9e9 })), mem(json!({}))), (3.0, 3.0), "docker stats shows it all when the cache is past it");
         let list: Vec<Usage> = (0..95).map(|i| Usage { t: i, cpu: i as f64 + 0.04, mem: 0.0, limit: 0.0, rx: 0.0, tx: 0.0 }).collect();
         let s = series(&list, |x| x.cpu);
         assert_eq!((s.len(), s[0], s[1], *s.last().unwrap()), (33, 0.0, 3.0, 94.0)); // every 3rd, plus the last

@@ -142,6 +142,11 @@ fn dur(ms: i64) -> String {
     let m = ms.max(0) / 60_000;
     if m < 1 { "under a minute".into() } else if m < 60 { format!("{m} min") } else if m < 1440 { format!("{} h", m / 60) } else { format!("{} d", m / 1440) }
 }
+/// A repeat, exactly: 90 minutes is not "every 1 h"
+fn every(s: i64) -> String {
+    let (n, unit) = [(86_400, "d"), (3600, "h"), (60, "min")].into_iter().find(|(n, _)| s % n == 0).unwrap_or((1, "seconds"));
+    format!("every {} {unit}", s / n)
+}
 fn since(v: &Value, now: i64) -> String { v.as_i64().map(|t| dur(now - t)).unwrap_or_else(|| "a while".into()) }
 /// The last two parts of a folder: enough to know it by, without the whole path
 fn folder(p: &str) -> String { let v: Vec<&str> = p.split('/').filter(|s| !s.is_empty()).collect(); v[v.len().saturating_sub(2)..].join("/") }
@@ -302,7 +307,7 @@ pub fn gather(q: &str, areas: &[&'static str], d: &Data, now: i64) -> Vec<Fact> 
             let failed = !running && exit.is_some_and(|x| x > 0); // below zero is a signal: stopped, not failed
             // a cron job has no name but its command, and a command line can hold anything
             let name = if cron { format!("cron job: {}", programs(j.str_of("program"))) } else { or(j.str_of("name"), j.str_of("label")) };
-            let every = j["schedule"].as_object().map(|s| s.iter().map(|(k, v)| match k.as_str() { "interval" => format!("every {}", dur(num(v) as i64 * 1000)), "runAtLoad" => "at login".into(), "keepAlive" => "kept running".into(), _ => format!("{k} {}", v.to_string().replace(['{', '}', '"'], "")) }).collect::<Vec<_>>().join(" and ")).unwrap_or_default();
+            let every = j["schedule"].as_object().map(|s| s.iter().map(|(k, v)| match k.as_str() { "interval" => every(num(v) as i64), "runAtLoad" => "at login".into(), "keepAlive" => "kept running".into(), _ => format!("{k} {}", v.to_string().replace(['{', '}', '"'], "")) }).collect::<Vec<_>>().join(" and ")).unwrap_or_default();
             let state = if running { "running now" } else { match j["loaded"].as_bool() { Some(true) => "on", Some(false) => "off", None => "state unknown" } };
             let last = match exit { None => String::new(), Some(0) => "last run succeeded".into(), Some(x) if x < 0 => "last run was stopped by a signal".into(), Some(x) => format!("last run failed with exit code {x}") };
             let hit = named(&w, &name) || (!cron && named(&w, j.str_of("label")));
@@ -359,7 +364,7 @@ fn machine(o: &mut Out, m: &Value, i: usize, asked: bool, now: i64) {
             "cpu" => (format!("runaway CPU: {:.0}% for {}", num(&it["value"]), since(&it["since"], now)), "processes", p),
             "mem" => (format!("memory leak: {}, up from {}, growing {} a minute", mb(num(&it["value"])), mb(num(&it["from"])), mb(num(&it["rate"]))), "processes", p),
             "crash" => ("crash loop: keeps restarting".to_string(), "containers", format!("c:{}", sub.str_of("id"))),
-            "disk" => (format!("disk {:.0}% full, {} left", num(&it["value"]), gb(num(&it["free"]))), "overview", String::new()),
+            "disk" => (format!("disk {:.0}% full, {} left", num(&it["value"]), mb(num(&it["free"]) / 1048576.0)), "overview", String::new()),
             "pressure" => ("memory over 90% for 5 minutes".into(), "processes", String::new()),
             "busy" => ("all cores over 90% busy for 5 minutes".into(), "processes", String::new()),
             _ => continue,
@@ -418,6 +423,12 @@ mod tests {
     }
 
     #[test]
+    fn a_machines_free_space_reads_as_on_its_page() {
+        let d = Data { machines: json!({ "machines": [{ "id": "m", "name": "NAS", "status": "online", "snap": {}, "items": [{ "type": "disk", "severity": "warning", "value": 90.0, "free": 107_374_182_400_i64, "subject": { "mount": "/" } }] }] }), ..Default::default() };
+        assert!(gather("nas disk", &["machines"], &d, NOW).iter().any(|f| f.text == "disk 90% full, 100.0 GB left"));
+    }
+
+    #[test]
     fn a_machine_by_name_or_number_comes_first_and_in_detail() {
         let mut d = demo();
         d.machines["machines"][2]["name"] = json!("Steve");
@@ -473,6 +484,7 @@ mod tests {
         assert!(f.iter().all(|x| x.text.contains("yet")) && f.len() == 4, "{f:?}");
         let d = Data { jobs: json!({ "jobs": [{ "name": "a", "lastExit": -15, "loaded": null }, { "name": "b", "lastExit": 2, "loaded": true }] }), ..Default::default() };
         let f = gather("jobs", &["jobs"], &d, NOW);
+        assert_eq!([45, 900, 5400, 7200, 129_600, 86_400].map(every), ["every 45 seconds", "every 15 min", "every 90 min", "every 2 h", "every 36 h", "every 1 d"]);
         assert_eq!(f.iter().map(|x| (x.name.as_str(), x.sev)).collect::<Vec<_>>(), [("b", "warning"), ("a", "")]);
         assert!(f[1].text.contains("state unknown") && f[1].text.contains("signal"));
     }

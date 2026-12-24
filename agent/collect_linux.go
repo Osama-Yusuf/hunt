@@ -4,35 +4,19 @@ package main
 
 import (
 	"bufio"
+	"cmp"
 	"fmt"
 	"os"
 	"os/user"
 	"path/filepath"
 	"strconv"
 	"strings"
-	"sync"
 	"syscall"
 )
 
 func readFile(p string) string {
 	b, _ := os.ReadFile(p)
 	return strings.TrimSpace(string(b))
-}
-
-func kv(path, sep string) map[string]string {
-	m := map[string]string{}
-	f, err := os.Open(path)
-	if err != nil {
-		return m
-	}
-	defer f.Close()
-	sc := bufio.NewScanner(f)
-	for sc.Scan() {
-		if k, v, ok := strings.Cut(sc.Text(), sep); ok {
-			m[strings.TrimSpace(k)] = strings.Trim(strings.TrimSpace(v), `"`)
-		}
-	}
-	return m
 }
 
 func hostInfo() *Host {
@@ -48,11 +32,7 @@ func hostInfo() *Host {
 	if m, err := memory(); err == nil {
 		h.MemTotal = m.Total
 	}
-	for _, l := range strings.Split(readFile("/proc/stat"), "\n") {
-		if v, ok := strings.CutPrefix(l, "btime "); ok {
-			h.BootTime, _ = strconv.ParseInt(v, 10, 64)
-		}
-	}
+	h.BootTime = bootTime()
 	h.Model = strings.TrimSpace(readFile("/sys/class/dmi/id/sys_vendor") + " " + readFile("/sys/class/dmi/id/product_name"))
 	if h.Model == "" {
 		h.Model = strings.TrimRight(readFile("/proc/device-tree/model"), "\x00")
@@ -95,26 +75,15 @@ func virt(flags, model string) string {
 }
 
 func (c *Collector) cpu(secs float64) (*CPU, error) {
-	f := strings.Fields(strings.SplitN(readFile("/proc/stat"), "\n", 2)[0])
-	if len(f) < 5 || f[0] != "cpu" {
+	cur, ok := cpuTicks(readFile("/proc/stat"))
+	if !ok {
 		return nil, fmt.Errorf("unexpected /proc/stat")
 	}
-	var total, idle uint64
-	for i, v := range f[1:] {
-		n, _ := strconv.ParseUint(v, 10, 64)
-		if i < 8 { // user nice system idle iowait irq softirq steal; guest is already in user
-			total += n
-		}
-		if i == 3 || i == 4 {
-			idle += n
-		}
-	}
-	busy := total - idle
 	out := &CPU{}
-	if secs > 0 && total > c.prevCPU[1] {
-		out.Usage = float64(busy-c.prevCPU[0]) / float64(total-c.prevCPU[1]) * 100
+	if secs > 0 {
+		out.Usage = cpuUsage(cur, c.prevCPU)
 	}
-	c.prevCPU = [2]uint64{busy, total}
+	c.prevCPU = cur
 	l := strings.Fields(readFile("/proc/loadavg"))
 	for i := 0; i < 3 && i < len(l); i++ {
 		out.Load[i], _ = strconv.ParseFloat(l[i], 64)
@@ -124,29 +93,6 @@ func (c *Collector) cpu(secs float64) (*CPU, error) {
 
 func memory() (*Mem, error) {
 	return readMeminfo("/proc/meminfo")
-}
-
-func readMeminfo(path string) (*Mem, error) {
-	m := kv(path, ":")
-	parseKB := func(k string) (uint64, error) {
-		n, err := strconv.ParseUint(strings.TrimSuffix(m[k], " kB"), 10, 64)
-		return n * 1024, err
-	}
-	kb := func(k string) uint64 { n, _ := parseKB(k); return n }
-	if kb("MemTotal") == 0 {
-		return nil, fmt.Errorf("no /proc/meminfo")
-	}
-	out := &Mem{Total: kb("MemTotal"), Available: kb("MemAvailable"), SwapTotal: kb("SwapTotal")}
-	buffers, eb := parseKB("Buffers")
-	cached, ec := parseKB("Cached")
-	reclaimable, er := parseKB("SReclaimable")
-	if eb == nil && ec == nil && er == nil {
-		cache := buffers + cached + reclaimable
-		out.Cache = &cache
-	}
-	out.Used = out.Total - out.Available
-	out.SwapUsed = out.SwapTotal - kb("SwapFree")
-	return out, nil
 }
 
 var realFS = map[string]bool{"ext2": true, "ext3": true, "ext4": true, "xfs": true, "btrfs": true, "zfs": true, "f2fs": true,
@@ -166,13 +112,14 @@ func disks() ([]Disk, error) {
 		if len(p) < 3 || !realFS[p[2]] || seen[p[0]] {
 			continue
 		}
+		mount := mountPath(p[1])
 		var st syscall.Statfs_t
-		if syscall.Statfs(p[1], &st) != nil || st.Blocks == 0 {
+		if syscall.Statfs(mount, &st) != nil || st.Blocks == 0 {
 			continue
 		}
 		seen[p[0]] = true
-		total, used := diskUsage(st.Blocks, st.Bavail, uint64(st.Bsize))
-		out = append(out, Disk{Mount: p[1], FS: p[2], Total: total, Used: used})
+		total, used := diskUsage(st.Blocks, st.Bavail, uint64(cmp.Or(st.Frsize, st.Bsize))) // blocks are counted in fragments
+		out = append(out, Disk{Mount: mount, FS: p[2], Total: total, Used: used})
 	}
 	return out, nil
 }
@@ -210,11 +157,11 @@ func (c *Collector) network(secs float64) ([]Iface, error) {
 		}
 		rx, _ := strconv.ParseUint(v[0], 10, 64)
 		tx, _ := strconv.ParseUint(v[8], 10, 64)
-		prev := c.prevNet[name]
-		c.prevNet[name] = [2]uint64{rx, tx}
-		out = append(out, Iface{Name: name, RX: rate(rx, prev[0], secs), TX: rate(tx, prev[1], secs), Addrs: addrsOf(name)})
+		i := Iface{Name: name, Addrs: addrsOf(name), Virtual: virtualLink("/sys/class/net", name)}
+		i.RX, i.TX = c.netRates(name, rx, tx, secs)
+		out = append(out, i)
 	}
-	return out, nil
+	return markVirtual(out), nil
 }
 
 var userCache = map[string]string{}
@@ -236,12 +183,7 @@ func (c *Collector) processes(secs float64) ([]Proc, error) {
 	if err != nil {
 		return nil, err
 	}
-	boot := int64(0)
-	if c.host != nil {
-		boot = c.host.BootTime
-	} else {
-		boot, _ = strconv.ParseInt(kv("/proc/stat", " ")["btime"], 10, 64)
-	}
+	boot := bootTime()
 	page := uint64(os.Getpagesize())
 	seen := map[int]uint64{}
 	var list []Proc
@@ -278,10 +220,11 @@ func linuxProcName(dir, name string) string {
 	return name
 }
 
-var listenerBoot = sync.OnceValue(func() int64 {
+// Moves when the clock is set, as on a board that boots without one
+func bootTime() int64 {
 	boot, _ := strconv.ParseInt(kv("/proc/stat", " ")["btime"], 10, 64)
 	return boot
-})
+}
 
 // Fall back to /proc on kernels without socket diagnostics.
 func ports() ([]Port, error) {
@@ -293,6 +236,7 @@ func ports() ([]Port, error) {
 			tcpListeners(readFile(f), users, inodes)
 		}
 	}
+	boot := bootTime()
 	fds, _ := filepath.Glob("/proc/[0-9]*/fd/*")
 	for _, fd := range fds {
 		l, err := os.Readlink(fd)
@@ -303,7 +247,7 @@ func ports() ([]Port, error) {
 		if p, ok := inodes[inode]; ok {
 			p.PID, _ = strconv.Atoi(strings.Split(fd, "/")[2])
 			dir := fmt.Sprintf("/proc/%d", p.PID)
-			if owner, _, ok := statProc(readFile(dir+"/stat"), listenerBoot(), 0); ok {
+			if owner, _, ok := statProc(readFile(dir+"/stat"), boot, 0); ok {
 				p.Name, p.Start = linuxProcName(dir, owner.Name), owner.Start
 			}
 			inodes[inode] = p

@@ -41,7 +41,7 @@ fn minute(s: &Value, prev: i64, at: i64) -> Option<Value> {
         keep.extend(ranked.into_iter().take(usage::KEEP).map(|x| x.0));
     }
     let entries: Vec<_> = keep.into_iter().map(|k| { let v = groups[k]; json!([k,v[0],v[1],0,0,v[4],v[5]]) }).collect();
-    let net = |k| s["net"].as_array().into_iter().flatten().map(|i| i.f64_of(k)).sum::<f64>();
+    let net = |k| s["net"].as_array().into_iter().flatten().filter(|i| i["virtual"] != true).map(|i| i.f64_of(k)).sum::<f64>();
     Some(json!({"t":at,"s":secs,"ns":secs,"cpu":s["cpu"].f64_of("usage") * s["host"].f64_of("cores"),
         "mem":s["mem"].f64_of("used") / 1048576.0,"diskR":s["diskIO"]["read"],"diskW":s["diskIO"]["write"],"rx":net("rx"),"tx":net("tx"),"g":entries}))
 }
@@ -54,6 +54,8 @@ async fn fallback(at: Option<i64>, now: i64, on: bool, clients: usize, fetch: im
 
 // Release the snapshot lock before the file work.
 fn entry(st: &mut Live, fetched: Option<&Value>, now: i64, days: u64, on: bool) -> (Option<Value>, bool) {
+    // the charts and the "for 5 minutes" alerts keep going while no page looks
+    if let Some(s) = fetched { record(st, s, now); watch_procs(st, s, now); }
     let sample = st.at.filter(|at| !stale(Some(*at), now)).zip(st.snap.as_ref()).or_else(|| fetched.map(|s| (now, s)));
     let line = if let Some((at, snap)) = sample.filter(|_| on) {
         let prev = st.minute_at.replace(at);
@@ -110,7 +112,8 @@ impl Machines {
                 if !still_paired(paired.as_deref().unwrap_or_default(), &machine) { return Ok(()); }
                 let path = file(&c.data, &id);
                 let mut live = self.live.lock().unwrap();
-                let sample = entry(live.entry(id).or_default(), fetched.as_ref(), now, days, on);
+                let st = live.entry(id).or_default();
+                let sample = entry(st, fetched.as_ref(), now, days, on);
                 drop(live);
                 store(&path, sample, now, days)
             }).await;
@@ -170,7 +173,7 @@ mod tests {
         let old = now - 2 * 86_400_000;
         let sample = |cpu| json!({"cpu":{"usage":40},"host":{"cores":4},"mem":{"used":10485760},
             "processes":[{"name":"worker","cpu":cpu,"mem":1048576},{"name":"worker","cpu":10,"mem":2097152},{"name":"db","cpu":50}],
-            "diskIO":{"read":200,"write":30},"net":[{"rx":600,"tx":80}],"containers":[{"name":"web","rx":100,"tx":20}]});
+            "diskIO":{"read":200,"write":30},"net":[{"rx":600,"tx":80},{"rx":600,"tx":80,"virtual":true}],"containers":[{"name":"web","rx":100,"tx":20}]});
         let mut st = Live::default();
         for (at, cpu) in [(old - 60_000, 30), (old, 30), (now - 660_000, 180), (now - 600_000, 180), (now - 60_000, 20), (now, 20)] {
             st.at = Some(at); st.snap = Some(sample(cpu));
@@ -195,6 +198,17 @@ mod tests {
         remove(&dir,id).unwrap();
         assert!(!path.exists());
         std::fs::remove_dir(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_background_reading_feeds_the_charts_and_alerts() {
+        let (mut st, snap) = (Live::default(), json!({"cpu":{"usage":40},"processes":[{"pid":7,"name":"db","cpu":50}]}));
+        for n in 1..=3 {
+            entry(&mut st, Some(&snap), n * 60_000, 1, true);
+            assert_eq!((st.hist.len(), st.procs.values().map(|l| l.len()).sum::<usize>()), (n as usize, n as usize));
+        }
+        entry(&mut st, None, 240_000, 1, true);
+        assert_eq!(st.hist.len(), 3, "nothing answered");
     }
 
     #[tokio::test]

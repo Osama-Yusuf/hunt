@@ -215,3 +215,25 @@ test('pairing instructions use the trusted snapshot or give both installed comma
     if (!snap) assert.ok(view.html.includes('run <code>sudo /usr/local/bin/hunt-agent pair</code> or <code>sudo /usr/local/bin/devdock-agent pair</code>'));
   }
 });
+
+test('traffic is added up once and start times follow the machine\'s own clock', () => {
+  const now = Date.UTC(2026, 0, 1, 12), out = {};
+  const page = (tab, extra) => {
+    const machine = { id: 'test', name: 'Box', host: 'box', status: 'online', scope: { processes: true }, lastSeen: now, ...extra,
+      snap: { uptime: 60, host: { cores: 4 }, net: [{ name: 'eth0', rx: 400000, tx: 1000 }, { name: 'wg0', rx: 390000, tx: 900, virtual: true }],
+        processes: [{ pid: 7, name: 'db', user: 'u', cpu: 1, mem: 1, start: now / 1000 - 3 * 3600 }] } }, views = {};
+    runDashboardScript(readFileSync(require.resolve('../public/js/views/machines.js'), 'utf8'), {
+      Hunt: { tab: 'machines', sourceData: { machines: { machines: [machine] } } }, HuntViews: views, HuntRow: { rowMenu: () => '' }, HuntPatterns: { find: () => [], filter: (_, l) => l, on: () => null, html: () => '' },
+      // each list's rows where the page puts them
+      Live: { regions: () => ({ render: (el, html) => { out.html = html; }, list: rows => `>${rows.map(r => r[1]).join('')}<i ` }) },
+      document: { getElementById: id => ({ machinesView: { ...view_, addEventListener() {} }, searchInput: { value: '' } })[id] ?? {}, querySelector: () => null, addEventListener() {} },
+      window: { addEventListener() {}, scrollTo() {} }, localStorage: { getItem: k => k === 'hunt:machine-tab' ? tab : null, setItem() {} },
+      Date: class extends Date { static now() { return now; } }, esc: String, timeAgo: String, sparkline: () => '', STATE_ICON: {}, setViewResult() {}, sourceAction: async () => null, setTimeout, clearTimeout,
+    });
+    views.machines.open('test');
+    return out.html;
+  };
+  assert.match(page('overview'), /↓ 400 KB\/s/);
+  assert.match(page('processes'), />3 h</);
+  assert.match(page('processes', { clockAhead: -7200 }), />1 h</, 'its clock is two hours behind');
+});

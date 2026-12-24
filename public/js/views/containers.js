@@ -63,6 +63,9 @@
     while (n >= 1000 && i < u.length - 1) { n /= 1000; i++; } // decimal units, like Docker
     return `${n < 10 && i ? n.toFixed(1) : Math.round(n)} ${u[i]}`;
   }
+  // Docker's own total has each layer once; the sizes added up have a shared layer once per image
+  const imagesSize = (raw, shown) => raw.imagesSize == null ? shown.reduce((n, i) => n + i.size, 0)
+    : raw.imagesSize - raw.images.filter(i => !shown.includes(i)).reduce((n, i) => n + i.unique, 0);
   const short = id => id.replace(/^sha256:/, '').slice(0, 12);
   const plural = (n, one, many = one + 's') => `${n} ${n === 1 ? one : many}`;
   const created = ts => ts ? `<span title="${new Date(ts).toLocaleString()}">${timeAgo(ts)}</span>` : '<span class="code">—</span>';
@@ -425,7 +428,7 @@
   const num = k => r => esc(r[k] ?? '—');
   const txt = k => r => `<span class="trunc" title="${esc(r[k] || '')}">${esc(r[k] || '—')}</span>`;
   // one pill for every status: green fine, amber partial or pending, red broken, grey done or unknown
-  const tone = s => /CrashLoop|Error|Fail|OOMKilled|NotReady|ImagePull|ErrImage|Evicted|BackOff|Invalid/i.test(s) ? 'bad'
+  const tone = s => /CrashLoop|Error|Fail|OOMKilled|NotReady|ImagePull|ErrImage|Evicted|BackOff|Invalid|ExitCode:[1-9]|Signal:/i.test(s) ? 'bad'
     : /^(Running|Ready|Succeeded|Active|Normal|Bound|Available)$/.test(s) ? 'ok' : /Completed|Unknown|Terminating|^No$/.test(s) ? 'muted' : 'warn';
   const pill = (v, t = tone(String(v))) => `<span class="kpill kpill-${t}">${esc(v)}</span>`;
   const frac = (a, b) => pill(`${a}/${b}`, +a < +b ? 'warn' : 'ok');
@@ -601,7 +604,7 @@
     const meta = {
       containers: `${d.containers.length} · ${bytes(d.containers.reduce((n, c) => n + c.size, 0))}`,
       stacks: `${(d.stacks || []).length} · ${(d.stacks || []).filter(s => s.running).length} running`,
-      images: `${d.images.length} · ${bytes(d.images.reduce((n, i) => n + i.size, 0))}`,
+      images: `${d.images.length} · ${bytes(imagesSize(raw, d.images))}`,
       volumes: `${d.volumes.length} · ${bytes(d.volumes.reduce((n, v) => n + Math.max(0, v.size), 0))}`,
       build: bytes(d.buildCache.size),
     };
