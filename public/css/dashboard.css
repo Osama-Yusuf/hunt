@@ -3386,7 +3386,8 @@ body.bin-dragging, body.bin-dragging * { cursor: grabbing !important; user-selec
     .run-list details { border-top: 0; padding-top: 2px; }
     .run-list details .run-cmds { margin-top: 8px; }
     .run-sum .jc-cs-row { grid-template-columns: 40px 1fr; }
-    .run-sum .jc-cs-row > b { white-space: normal; overflow-wrap: anywhere; }
+    .run-sum .jc-cs-row[hidden] { display: none; }
+    .run-sum .jc-cs-row > b { white-space: pre-wrap; overflow-wrap: anywhere; }
     .run-conflict { padding: 11px 13px; border-radius: 10px; font-size: .79rem; line-height: 1.45; color: var(--text); overflow-wrap: anywhere; border: 1px solid color-mix(in srgb, var(--yellow) 45%, transparent); background: color-mix(in srgb, var(--yellow) 10%, transparent); }
     .run-conflict-acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 9px; }
     @media (max-width: 640px) {

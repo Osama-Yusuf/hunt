@@ -53,8 +53,11 @@ fn id_of(dir: &str, command: &str) -> String {
 
 /// Characters that hide or reorder what's shown, or start a second line
 fn odd(s: &str) -> bool {
-    s.chars().any(|c| c.is_control() || matches!(c, '\u{ad}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}'))
+    s.chars().any(|c| c.is_control() || matches!(c, '\u{ad}' | '\u{61c}' | '\u{180e}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}' | '\u{fff9}'..='\u{fffb}' | '\u{e0000}'..='\u{e007f}'))
 }
+
+/// A script as it will run: what would hide or reorder part of it is spelled out
+fn visible(s: &str) -> String { s.chars().map(|c| if odd(c.encode_utf8(&mut [0; 4])) { c.escape_unicode().to_string() } else { c.to_string() }).collect() }
 
 /// The folder as the kernel names it, so one folder is one server however it was typed
 fn folder(p: &str) -> ApiResult<String> {
@@ -128,9 +131,13 @@ fn inspect(dir: &str) -> Value {
                     // npm runs these around the script they're named after
                     if ["pre", "post"].iter().any(|p| name.strip_prefix(p).is_some_and(|n| scripts.contains_key(n))) { return None; }
                     let word = if plain_word(name) { name.clone() } else { shq(name) };
-                    // what runs before it, so the whole of it is in view
-                    let pre = scripts.get(&format!("pre{name}")).and_then(Value::as_str).filter(|_| pm != "pnpm");
-                    Some((rank(name), json!({ "name": name, "command": format!("{pm} run {word}"), "body": pre.map_or(body.to_string(), |p| format!("{p} && {body}")), "from": "package.json" })))
+                    // what runs around it, so the whole of it is in view
+                    let hook = |p: &str| scripts.get(&format!("{p}{name}")).and_then(Value::as_str);
+                    let (pre, post) = (hook("pre"), hook("post"));
+                    let all: Vec<String> = [pre, Some(body), post].into_iter().flatten().map(visible).collect();
+                    // npm and bun always run those; yarn 2 and later doesn't, and pnpm has a setting for it
+                    let maybe = matches!(pm, "pnpm" | "yarn") && all.len() > 1;
+                    Some((rank(name), json!({ "name": name, "command": format!("{pm} run {word}"), "body": all.join(" && "), "maybe": maybe, "from": "package.json" })))
                 }).collect();
                 list.sort_by_key(|x| x.0);
                 commands.extend(list.into_iter().map(|(r, mut v)| { v["likely"] = json!(r < 99); v }));

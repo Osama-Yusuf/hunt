@@ -98,3 +98,9 @@ test('a stopped dot is hollow, on the ports and in the history', () => {
   const css = read('public/css/dashboard.css');
   assert.match(css, /\.status-dot\.stopped \{[^}]*background: transparent/);
 });
+
+test('the sheet has room for the whole script a command runs', () => {
+  const source = read('public/js/views/runs.js');
+  assert.match(source, /data-sum="body"/);
+  assert.match(source, /script\.maybe/);
+});

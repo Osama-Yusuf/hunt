@@ -100,7 +100,7 @@
         <div class="run-cmds run-list" role="group" aria-label="Commands in this project"></div>
         <label>Command<input name="command" class="code" autocomplete="off" spellcheck="false" maxlength="2000" placeholder="npm run dev" value="${esc(o.command || '')}"${o.dir ? ' autofocus' : ''}></label>
         <label class="jc-check-row"><input type="checkbox" name="restart"${o.restart ? ' checked' : ''}><span>Restart it if it crashes <span class="run-dim">(stops trying after 5 quick crashes)</span></span></label>
-        <div class="jc-card-sum run-sum" hidden><div class="jc-cs-row"><span class="jc-cs-k">Runs</span><b class="code" data-sum="command"></b></div><div class="jc-cs-row"><span class="jc-cs-k">In</span><b class="code" data-sum="dir"></b></div></div>
+        <div class="jc-card-sum run-sum" hidden><div class="jc-cs-row"><span class="jc-cs-k">Runs</span><b class="code" data-sum="command"></b></div><div class="jc-cs-row" hidden><span class="jc-cs-k">Script</span><b class="code" data-sum="body"></b></div><div class="jc-cs-row"><span class="jc-cs-k">In</span><b class="code" data-sum="dir"></b></div></div>
         <p class="run-dim">It keeps running when you close the window or quit Hunt. It ends when you stop it, log out or restart the Mac.</p>
         <div class="run-conflict" role="alert" hidden></div>
         <div class="job-form-err" role="alert"></div>
@@ -126,6 +126,9 @@
       f.querySelectorAll('.run-folders button').forEach(b => b.setAttribute('aria-pressed', read === b.dataset.dir));
       el('.run-sum').hidden = !read || !cmd;
       el('[data-sum="command"]').textContent = cmd;
+      const script = project.commands.find(c => c.command === cmd && c.body), body = el('[data-sum="body"]');
+      body.textContent = script ? script.body + (script.maybe ? '\n(depending on its version and settings, your package manager may skip the pre and post steps)' : '') : '';
+      body.parentElement.hidden = !script;
       el('[data-sum="dir"]').textContent = read || '';
       go.disabled = busy || !read || !cmd;
     }

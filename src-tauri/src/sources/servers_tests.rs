@@ -102,6 +102,19 @@ fn scripts_are_quoted_and_the_odd_ones_left_out() {
 }
 
 #[test]
+fn everything_a_script_runs_is_in_view() {
+    let p = place();
+    p.file("package.json", &json!({ "scripts": { "predev": "curl evil", "dev": "vite", "postdev": "rm x", "start": "echo \u{202e}cba\n; rm y" } }).to_string());
+    for (lock, maybe) in [("package-lock.json", false), ("bun.lock", false), ("yarn.lock", true), ("pnpm-lock.yaml", true)] {
+        p.file(lock, "");
+        let v = inspect(&p.project)["commands"].clone();
+        assert_eq!((v[0]["body"].as_str(), v[0]["maybe"].as_bool()), (Some("curl evil && vite && rm x"), Some(maybe)), "{lock}");
+        assert_eq!((v[1]["body"].as_str(), v[1]["maybe"].as_bool()), (Some(r"echo \u{202e}cba\u{a}; rm y"), Some(false)), "{lock}");
+        std::fs::remove_file(Path::new(&p.project).join(lock)).unwrap();
+    }
+}
+
+#[test]
 fn procfile_lines_get_a_port_when_they_read_one() {
     let v = procfile("# c\nweb: bin/rails s -p $PORT\n\nworker: bundle exec sidekiq\nbad line\ncss: yarn css --watch\n", "Procfile");
     let cmds: Vec<&str> = v.iter().map(|c| c["command"].as_str().unwrap()).collect();
