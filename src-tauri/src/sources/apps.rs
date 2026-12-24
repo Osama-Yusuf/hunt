@@ -151,6 +151,14 @@ unsafe extern "C" { fn responsibility_get_pid_responsible_for_pid(pid: libc::pid
 /// The process macOS holds responsible for this one (what TCC asks about): the app an XPC service works for
 fn responsible(pid: i32) -> i32 { unsafe { responsibility_get_pid_responsible_for_pid(pid) } }
 
+/// XPC services by the process each works for. Asked once per service: it's a system call, and
+/// asking again for every app made it the largest part of a scan
+fn served(t: &crate::table::Table, responsible: impl Fn(i32) -> i32) -> HashMap<i32, Vec<i32>> {
+    let mut out: HashMap<i32, Vec<i32>> = HashMap::new();
+    for p in t.values().filter(|p| xpc(&p.comm)) { out.entry(responsible(p.pid)).or_default().push(p.pid); }
+    out
+}
+
 /// Hunt itself: never quit or killed from its own list
 pub(crate) fn me(pid: &str) -> bool {
     let mine = std::process::id() as i32;
@@ -266,7 +274,8 @@ impl Apps {
         let tops: Vec<usize> = (0..listed.len()).filter(|&i| parents[i].is_none() && !claimed[i]).collect();
         let mut strays = strays(&listed, &tops, &t);
         // an XPC service macOS names an app responsible for is placed by that, below
-        strays.retain(|&p, _| { let of = responsible(p); !(xpc(&t[&p].comm) && tops.iter().any(|&i| num(&listed[i].pid) == Some(of))) });
+        let served = served(&t, responsible);
+        strays.retain(|p, _| !tops.iter().any(|&i| num(&listed[i].pid).and_then(|a| served.get(&a)).is_some_and(|x| x.contains(p))));
         for &i in &tops {
             let a = &listed[i];
             let info = self.bundle_info(a.path.as_deref()).await;
@@ -274,8 +283,7 @@ impl Apps {
             let helpers = listed.iter().enumerate().filter(|(j, _)| parents[*j] == Some(i)).flat_map(|(_, h)| std::iter::once(&h.pid).chain(&h.coalition));
             let mut pids: Vec<String> = vec![];
             // and services macOS runs outside its coalition while naming it responsible (Ghostty's ThemeWidgetControlViewService)
-            let a_pid = num(&a.pid);
-            let outside: Vec<String> = t.iter().filter(|(p, x)| xpc(&x.comm) && Some(responsible(**p)) == a_pid).map(|(p, _)| p.to_string()).collect();
+            let outside: Vec<String> = num(&a.pid).and_then(|p| served.get(&p)).into_iter().flatten().map(|p| p.to_string()).collect();
             let stray: Vec<String> = strays.iter().filter(|(_, s)| s.0 == i).map(|(p, _)| p.to_string()).collect();
             for pid in std::iter::once(&a.pid).chain(&a.coalition).chain(helpers).chain(&outside).chain(&stray) {
                 if !pids.contains(pid) && num(pid).is_some_and(|p| t.contains_key(&p)) { pids.push(pid.clone()); }
@@ -504,6 +512,18 @@ mod tests {
         assert!(system(Some("/Library/Foo.app"), Some("com.apple.x"), "menu"));
         assert!(!system(Some("/Library/Foo.app"), Some("com.acme.x"), "app"));
         assert!(!system(Some("/Applications/Zed.app"), None, "app"));
+    }
+    #[test]
+    fn each_xpc_service_is_asked_once_who_it_works_for() {
+        let proc = |pid: i32, comm: &str| (pid, crate::table::Proc { pid, comm: comm.into(), ..Default::default() });
+        let t = crate::table::Table::from([proc(1, "/sbin/launchd"), proc(10, "/Applications/A.app/Contents/MacOS/A"),
+            proc(11, "/x/W.xpc/Contents/MacOS/W"), proc(12, "/x/G.xpc/Contents/MacOS/G"), proc(13, "/x/N.xpc/Contents/MacOS/N")]);
+        let asked = std::cell::RefCell::new(vec![]);
+        let mut out = served(&t, |p| { asked.borrow_mut().push(p); if p == 13 { 20 } else { 10 } });
+        out.values_mut().for_each(|v| v.sort());
+        assert_eq!(out, HashMap::from([(10, vec![11, 12]), (20, vec![13])]));
+        let mut asked = asked.into_inner(); asked.sort();
+        assert_eq!(asked, [11, 12, 13]);
     }
     #[test]
     fn live_list_parses() {
