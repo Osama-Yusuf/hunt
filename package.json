@@ -1,6 +1,6 @@
 {
   "name": "hunt-desktop",
-  "version": "1.9.31",
+  "version": "1.9.32",
   "license": "MIT",
   "description": "Everything running. One dock. Servers, sessions, containers, apps and agents on your Mac.",
   "scripts": {
