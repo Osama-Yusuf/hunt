@@ -1735,8 +1735,15 @@
       background: radial-gradient(120% 140% at 0% 0%, color-mix(in srgb, var(--sev) 14%, transparent), transparent 55%), var(--bg-card); }
     .horb { width: 56px; height: 56px; border-radius: 50%; display: grid; place-items: center; color: var(--sev); font-size: 1.5rem; font-weight: 700; font-variant-numeric: tabular-nums;
       background: color-mix(in srgb, var(--sev) 14%, transparent); box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--sev) 55%, transparent), 0 0 0 6px color-mix(in srgb, var(--sev) 6%, transparent); }
-    .hhero.sev-critical .horb, .hhero.sev-needs-you .horb { animation: hbreathe 2.4s ease-in-out infinite; }
-    @keyframes hbreathe { 50% { box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--sev) 70%, transparent), 0 0 0 11px color-mix(in srgb, var(--sev) 0%, transparent); } }
+    /* The breathing ring moves only transform and opacity: animating its box-shadow repainted the page every frame.
+       The disc also lies under the orb, so the orb's own fill is lighter and both together stay at 14%. */
+    .hhero:is(.sev-critical, .sev-needs-you) .horb { position: relative; isolation: isolate; background: color-mix(in srgb, var(--sev) 8.5%, transparent); box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--sev) 55%, transparent); }
+    .hhero:is(.sev-critical, .sev-needs-you) .horb::before { content: ''; position: absolute; z-index: -1; inset: -11px; border-radius: 50%; background: color-mix(in srgb, var(--sev) 6%, transparent);
+      transform: scale(calc(34 / 39)); animation: hring 2.4s ease-in-out infinite; }
+    .hhero:is(.sev-critical, .sev-needs-you) .horb::after { content: ''; position: absolute; z-index: -1; inset: 0; border-radius: 50%; background: color-mix(in srgb, var(--sev) 6%, transparent);
+      box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--sev) 33.3%, transparent); opacity: 0; animation: hglow 2.4s ease-in-out infinite; }
+    @keyframes hring { 50% { opacity: 0; transform: none; } }
+    @keyframes hglow { 50% { opacity: 1; } }
     .hhead h2 { font-size: 1.35rem; font-weight: 650; letter-spacing: -.01em; color: var(--text); }
     .hhead p { color: var(--text-muted); font-size: .86rem; margin-top: 3px; }
     .hvitals { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; margin-top: 4px; }

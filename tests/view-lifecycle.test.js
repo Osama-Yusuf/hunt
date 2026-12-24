@@ -715,6 +715,17 @@ test('Home updates the hero count in place across alert and clear states', () =>
   assert.equal(orb.firstElementChild.textContent, '3');
 });
 
+test('The alert orb breathes without repainting the page', () => {
+  const css = read('css/dashboard.css');
+  const names = [...css.matchAll(/\.horb[^{}]*\{[^}]*?animation: (\w+)/g)].map(m => m[1]);
+  assert.ok(names.length);
+  for (const name of names) {
+    const frames = css.match(new RegExp(`@keyframes ${name} \\{((?:[^{}]*\\{[^}]*\\})+)`))[1];
+    const moved = [...frames.matchAll(/([\w-]+):/g)].map(m => m[1]);
+    assert.deepEqual(moved.filter(p => p !== 'transform' && p !== 'opacity'), [], name);
+  }
+});
+
 function openMachine(context, fields) {
   const machine = { id: 'demo', name: 'Demo', host: 'demo.invalid', status: 'online', ...fields };
   context.Hunt.sourceData.machines = { machines: [machine] };
