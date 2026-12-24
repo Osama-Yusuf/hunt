@@ -47,6 +47,10 @@ pub fn argv(pid: i32) -> Option<Vec<String>> {
 /// Chrome and Electron helpers write their whole command line over argv[0]: "/opt/x/chrome --type=renderer ..."
 fn program(argv0: &str) -> &str { argv0.split(" --").next().unwrap_or(argv0) }
 
+/// What to call a process by its `comm`. Only a path is cut to its last part: "ksoftirqd/0" and
+/// "sshd: me@pts/0" hold a slash too. (A program started by a relative path is cut when it's read.)
+pub fn basename(comm: &str) -> &str { if comm.starts_with('/') { crate::util::basename(comm) } else { comm } }
+
 /// Only our own processes' are readable. An upgraded binary still running reads "<path> (deleted)".
 pub fn exe_path(pid: i32) -> Option<String> {
     let p = std::fs::read_link(format!("/proc/{pid}/exe")).ok()?.to_string_lossy().into_owned();
@@ -83,10 +87,14 @@ impl Reader {
         let young = started.is_none_or(|t| now.saturating_sub(t) < SETTLED);
         if young || self.fixed.get(&pid).is_none_or(|f| f.start != s.start || f.stat != s.name) {
             let uid = text(format!("/proc/{pid}/status"))?.lines().find_map(|l| l.strip_prefix("Uid:")?.split_whitespace().next()?.parse().ok())?;
-            // Node names its main thread, and the kernel cuts names at 15 bytes: the executable's name then
-            let name = if s.name.ends_with("MainThread") || s.name.len() == 15 { exe_path(pid).map(|e| crate::util::basename(&e).to_string()) } else { None };
-            let name = name.unwrap_or_else(|| s.name.clone());
+            // The executable's name when it's a runtime (`process.title = "ng serve"` replaces the kernel's
+            // name), when Node named its main thread, and when the kernel cut the name at 15 bytes
+            let name = exe_path(pid).map(|e| basename(&e).to_string())
+                .filter(|e| s.name.ends_with("MainThread") || s.name.len() == 15 || crate::settings::identify_runtime(e) != "other")
+                .unwrap_or_else(|| s.name.clone());
             let comm = argv(pid).and_then(|a| a.first().map(|a| program(a).to_string())).filter(|a| !a.is_empty()).unwrap_or_else(|| name.clone());
+            // "node_modules/.bin/x" is a path and "sshd: me@pts/0" a title; a kernel thread has no argv
+            let comm = if comm != name && !comm.starts_with('/') && !comm.contains(' ') { crate::util::basename(&comm).to_string() } else { comm };
             self.fixed.insert(pid, Fixed { start: s.start, stat: s.name, uid, comm, name });
         }
         let f = &self.fixed[&pid];

@@ -9,6 +9,9 @@
 use crate::other::libc;
 use crate::sys::{self, CpuTicks};
 use crate::table::{children, tree, Table};
+#[cfg(target_os = "linux")]
+use crate::{procs::basename, util::{round1, Get}};
+#[cfg(not(target_os = "linux"))]
 use crate::util::{basename, round1, Get};
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};

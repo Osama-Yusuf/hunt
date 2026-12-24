@@ -8,6 +8,9 @@
 use crate::detect::{agent_of, app_from_path, git_branch, github_url};
 use crate::settings::{identify_runtime, runtime, Settings};
 use crate::table::{Proc, Table};
+#[cfg(target_os = "linux")]
+use crate::{procs::basename, util::{find_bin, now_ms, run, secs}};
+#[cfg(not(target_os = "linux"))]
 use crate::util::{basename, find_bin, now_ms, run, secs};
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
