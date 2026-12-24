@@ -51,12 +51,17 @@ export async function openPage(link, out) {
       const ports = await run(`[...document.querySelectorAll('#tableBody tr[data-key]')].map(r => r.innerText)`) ?? [];
       await click('#tableBody .actions-trigger', 400);
       await picture('ports-menu');
+      const focused = [];
+      for (let i = 0; i < 3; i++) {
+        await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'ArrowDown', code: 'ArrowDown' });
+        focused.push(await run(`document.activeElement.closest('.actions-menu') ? document.activeElement.innerText.trim() : ''`));
+      }
       await run('closeAllMenus()');
       await run(`huntCommand('settings')`);
       await sleep(1500);
       await picture('settings');
       const tabs = await run(`[...document.querySelectorAll('#tabs [data-tab]')].map(b => b.dataset.tab)`) ?? [];
-      return { tabs, ports, errors };
+      return { tabs, ports, errors, arrows: focused.every(Boolean) && new Set(focused).size === 3 };
     },
     async close() {
       clearInterval(refused);

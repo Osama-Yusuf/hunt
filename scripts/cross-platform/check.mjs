@@ -111,6 +111,7 @@ try {
   check('tabs in the page', seen.tabs.join(' '), 'home servers', 'expected', seen.tabs.join(' ') === 'home servers');
   check('script errors in the page', seen.errors.join(' | ') || 'none', 'none', 'expected', !seen.errors.length);
   check('our server on the page', seen.ports.some(p => p.includes(String(OURS))) ? 'listed' : 'missing', 'listed', 'expected', seen.ports.some(p => p.includes(String(OURS))));
+  check('arrow keys in a row menu', seen.arrows ? 'move' : 'stuck', 'move', 'expected', seen.arrows);
   await page.close();
 
   // stop: only the process that was picked

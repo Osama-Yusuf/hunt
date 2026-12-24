@@ -34,6 +34,11 @@ const SWAP: Swaps = &[
     ]),
     ("views/history.html", &[]),
     ("views/lock.html", &[("Unlock with Touch ID", "Unlock")]),
+    // the buttons HIDE takes out can't have focus, so the arrow keys would stop at them
+    ("js/menus.js", &[
+        ("[...menu.querySelectorAll('button:not([disabled])')]", "shownIn(menu, 'button:not([disabled])')"),
+        ("menu.querySelector('button')?.focus()", "shownIn(menu, 'button')[0]?.focus()"),
+    ]),
     ("js/keys.js", &[("{ Meta: 'meta', Alt: 'alt', Control: 'ctrl' }", "{ Control: 'meta', Alt: 'alt' }")]),
     ("js/onboarding.js", &[(", ['containers', 'containers running'], ['sessions', 'terminal sessions'], ['coding', 'coding agents'], ['apps', 'apps open']", "")]),
     ("js/history.js", &[(r#" oncontextmenu="event.preventDefault();openTerminal(this.dataset.path)""#, ""), (" · Right-click to open terminal", "")]),
@@ -167,7 +172,7 @@ mod tests {
     #[test]
     fn no_mac_words_are_left_where_people_look() {
         for windows in [false, true] {
-            for f in ["public/index.html", "views/history.html", "views/lock.html", "js/tabprefs.js", "js/onboarding.js", "js/keys.js", "js/history.js", "js/view-helpers.js",
+            for f in ["public/index.html", "views/history.html", "views/lock.html", "js/tabprefs.js", "js/onboarding.js", "js/keys.js", "js/history.js", "js/menus.js", "js/view-helpers.js",
                 "js/view-registry.js", "js/settings.js", "js/views/home.js", "js/views/servers.js", "js/views/vitals.js"] {
                 for (n, l) in change(f, &file(f), windows).lines().enumerate() {
                     if l.trim_start().starts_with("//") { continue; } // and the notes at the end of a line
