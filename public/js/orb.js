@@ -145,26 +145,30 @@ const HuntOrb = (() => {
   // cores say more than "246%" does
   const amount = b => b.unit === 'share' ? `${Math.round(b.value)}%` : b.unit !== 'cpu' ? b.label : b.value < 5 ? 'under 0.1 cores' : `${(b.value / 100).toFixed(1)} cores`;
   /** One fact as a row that opens it in Hunt. What isn't needed at a glance waits for Details */
-  function factHTML(f, cls, inner) {
+  function factHTML(f, cls, inner, act = '') {
     const show = canShow(f);
     return `<li class="orb-fact ${cls}" data-fact="${esc(f.id)}" ${f.sev ? `data-sev="${esc(f.sev)}"` : ''}>
-      ${show ? '<button class="orb-what" data-do="show" title="Show it in Hunt">' : '<span class="orb-what">'}${iconHTML(f)}<span class="orb-body">${inner}</span>${show ? '</button>' : '</span>'}</li>`;
+      ${show ? '<button class="orb-what" data-do="show" title="Show it in Hunt">' : '<span class="orb-what">'}${iconHTML(f)}<span class="orb-body">${inner}</span>${show ? '</button>' : '</span>'}${act}</li>`;
   }
-  const barHTML = (f, max, cls) => { const b = f.bars[0], rest = b.unit === 'share' && !b.label.endsWith('%') ? `${b.label} ${b.rest}` : b.rest;
-    return factHTML(f, `is-bar ${cls}`, `<span class="orb-name"><b>${esc(f.name)}</b><strong>${esc(amount(b))}</strong></span>${max ? track(b, max) : ''}${rest ? `<small>${esc(rest)}</small>` : ''}`); };
-  const lineHTML = (f, cls) => factHTML(f, `is-line ${cls}`, `<span class="orb-name"><b>${esc(f.name)}</b></span>${f.bars?.length
-    ? `<span class="orb-minis">${f.bars.map(b => `<span title="${esc(b.name)}"><small>${esc(b.name.split('/').pop() || b.name)}</small><em>${esc(b.label)}</em>${track(b, 100)}</span>`).join('')}</span>` : ''}<small>${esc(f.bars?.length ? f.bars[0].rest : f.text)}</small>`);
-  /** Three rows at a glance, those with something to do first; the others keep the same scale under Details */
+  const barHTML = (f, max, cls, act) => { const b = f.bars[0], rest = b.unit === 'share' && !b.label.endsWith('%') ? `${b.label} ${b.rest}` : b.rest;
+    return factHTML(f, `is-bar ${b.unit === 'share' ? 'is-share' : ''} ${cls}`, `<span class="orb-name"><b>${esc(f.name)}</b><strong>${esc(amount(b))}</strong></span>${max ? track(b, max) : ''}${rest ? `<small>${esc(rest)}</small>` : ''}`, act); };
+  const lineHTML = (f, cls, act) => factHTML(f, `is-line ${cls}`, `<span class="orb-name"><b>${esc(f.name)}</b></span>${f.bars?.length
+    ? `<span class="orb-minis">${f.bars.map(b => `<span title="${esc(b.name)}"><small>${esc(b.name.split('/').pop() || b.name)}</small><em>${esc(b.label)}</em>${track(b, 100)}</span>`).join('')}</span>` : ''}<small>${esc(f.bars?.length ? f.bars[0].rest : f.text)}</small>`, act);
+  /** Three rows at a glance, and any with something to do; the others keep the same scale under Details */
+  const atGlance = facts => [...facts].sort((a, b) => !!b.acts.length - !!a.acts.length).slice(0, Math.max(3, facts.filter(f => f.acts.length).length));
   function factsHTML(facts) {
-    const { gauges, groups, lines } = charts(facts), top = [...facts].sort((a, b) => !!b.acts.length - !!a.acts.length).slice(0, 3);
-    const cls = f => top.includes(f) ? '' : 'is-extra';
-    const act = (f, a) => `<button class="hbtn ${a.do === 'stop' ? 'danger' : ''}" data-fact="${esc(f.id)}" data-do="${a.do === 'stop' ? 'halt' : 'jump'}"><span>${a.do === 'stop' ? 'Stop' : 'Jump to'} ${esc(f.name)}</span></button>`;
-    const acts = facts.flatMap(f => f.acts.map(a => act(f, a))).join('');
+    const { gauges, groups, lines } = charts(facts), top = atGlance(facts), able = facts.filter(f => f.acts.length);
+    // the buttons sit together under the rows, unless their names wouldn't tell them apart
+    const distinct = able.every(f => f.name.length <= 28) && new Set(able.map(f => f.name)).size === able.length;
+    const acts = (f, name) => f.acts.map(a => { const label = a.do === 'stop' ? 'Stop' : name ? 'Jump to' : 'Jump to it';
+      return `<button class="hbtn ${a.do === 'stop' ? 'danger' : ''}" data-fact="${esc(f.id)}" data-do="${a.do === 'stop' ? 'halt' : 'jump'}"${name ? '' : ` aria-label="${esc(`${label}: ${f.name}`)}"`}>${label}${name ? ` ${esc(f.name)}` : ''}</button>`; }).join('');
+    const row = (f, max) => { const cls = top.includes(f) ? '' : 'is-extra', act = distinct || !f.acts.length ? '' : `<div class="orb-acts">${acts(f)}</div>`;
+      return max === undefined ? lineHTML(f, cls, act) : barHTML(f, max, cls, act); };
     // kinds stay together, the one the answer names first on top
-    const kinds = [...groups, ...gauges.map(f => ({ rows: [f], max: 100 })), ...lines.map(f => ({ rows: [f] }))];
     const at = k => Math.min(...k.rows.map(f => facts.indexOf(f)));
-    return `<ul class="orb-facts">${kinds.sort((a, b) => at(a) - at(b)).map(k => k.rows.map(f => k.max === undefined ? lineHTML(f, cls(f)) : barHTML(f, k.max, cls(f))).join('')).join('')}</ul>
-      ${acts ? `<div class="orb-acts">${acts}</div>` : ''}`;
+    const kinds = [...groups, ...gauges.map(f => ({ rows: [f], max: 100 })), ...lines.map(f => ({ rows: [f] }))].sort((a, b) => at(a) - at(b));
+    return `<ul class="orb-facts">${kinds.map(k => k.rows.map(f => row(f, k.max)).join('')).join('')}</ul>
+      ${distinct && able.length ? `<div class="orb-acts">${kinds.flatMap(k => k.rows).map(f => acts(f, true)).join('')}</div>` : ''}`;
   }
 
   function turnHTML(t, last) {
@@ -177,8 +181,8 @@ const HuntOrb = (() => {
     if (t.status === 'stopped') body += '<div class="orb-wait">Stopped.</div>';
     if (t.error) body += `<div class="orb-error"><b>${esc(t.error.title)}</b><p>${esc(t.error.hint)}</p><div>${errorActs(t.error)}</div></div>`;
     if (last && done && t.next?.length) body += `<div class="orb-next">${t.next.slice(0, 2).map(q => `<button class="orb-ask" data-q="${esc(q)}"><span>${esc(q)}</span></button>`).join('')}</div>`;
-    const sent = t.sent && t.status !== 'asking';
-    if (sent || (done && facts.length)) body += `<details class="orb-more"><summary>Details</summary>${sent ? `<p>${t.text ? 'What was sent' : 'What may have been sent'} to ${esc(t.to)}, with all of its tools off.${t.adds ? ` ${esc(t.adds)}` : ''}</p><pre tabindex="0">${esc(t.sent)}</pre><details><summary>Hunt's instructions</summary><pre tabindex="0">${esc(t.system)}</pre></details>` : ''}</details>`;
+    const sent = t.sent && t.status !== 'asking', extra = done ? facts.length - atGlance(facts).length : 0;
+    if (sent || (done && facts.length)) body += `<details class="orb-more"><summary>Details${extra ? `, ${extra} more` : ''}</summary>${sent ? `<p>${t.text ? 'What was sent' : 'What may have been sent'} to ${esc(t.to)}, with all of its tools off.${t.adds ? ` ${esc(t.adds)}` : ''}</p><pre tabindex="0">${esc(t.sent)}</pre><details><summary>Hunt's instructions</summary><pre tabindex="0">${esc(t.system)}</pre></details>` : ''}</details>`;
     return `<h3 class="orb-q">${esc(t.q)}</h3>${body}`;
   }
   function errorActs(e) {
@@ -351,7 +355,7 @@ const HuntOrb = (() => {
     switch (el.dataset.do) {
       case 'close': return close();
       case 'fresh': cancel(); turns = []; review = null; input.value = ''; thread.replaceChildren(); paintReview(); grow(); check(); return input.focus();
-      case 'review': return void previewWith();
+      case 'review': input.focus(); return void previewWith();
       case 'allow': return void allow();
       case 'retry': turns = turns.filter(x => x !== t); paint();
         // it was reviewed: show it again rather than send something newer unseen
@@ -404,7 +408,7 @@ const HuntOrb = (() => {
     new MutationObserver(paintMoon).observe($('tabs'), { subtree: true, attributeFilter: ['data-alert', 'hidden'] });
     paintMoon();
   }
-  return { suggest, evidence, answerHTML, headline, charts, init, apply, check, toggle: () => isOpen() ? close() : open() };
+  return { suggest, evidence, answerHTML, headline, charts, factsHTML, init, apply, check, toggle: () => isOpen() ? close() : open() };
 })();
 if (typeof module !== 'undefined') module.exports = HuntOrb;
 else (globalThis.HuntOrb = HuntOrb).init();

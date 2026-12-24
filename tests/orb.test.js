@@ -2,7 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { loadDashboardBase, loadDashboardView } = require('./helpers/dashboard');
 globalThis.esc = loadDashboardBase().esc;
-const { suggest, evidence, answerHTML, headline, charts } = loadDashboardView('../../public/js/orb.js');
+const { suggest, evidence, answerHTML, headline, charts, factsHTML } = loadDashboardView('../../public/js/orb.js');
 
 test('first questions come from what is wrong right now, then the everyday ones', () => {
   const home = { items: [{ type: 'cpu', value: 246, subject: { name: 'next-server', ports: [3000] } }, { type: 'needs-you', subject: { name: 'payments' } }] };
@@ -50,4 +50,19 @@ test('numbers of one kind share a scale, biggest first; shares of a whole and th
   assert.equal(charts([f('a', 'mem', 12)]).groups[0].max, 0, 'nothing to compare with');
   assert.equal(charts([{ id: 'm', bars: [{ name: 'CPU', unit: 'share', value: 12 }] }]).gauges.length, 0);
   assert.deepEqual(c.lines.map(x => x.id), ['d', 'g']);
+});
+
+test('buttons are always told apart, and what needs doing is never tucked away', () => {
+  Object.assign(globalThis, { tabShown: () => true, AGENT_ICONS: {}, RUNTIME_ICONS: {} });
+  const f = (id, name, act) => ({ id, name, text: `in code/${id}`, bars: [], acts: act ? [{ do: act }] : [] });
+  const under = html => html.split('</ul>')[1], rows = html => html.split('</ul>')[0];
+  const two = factsHTML([f('a', 'web', 'stop'), f('b', 'payments', 'jump')]);
+  assert.match(under(two), />Stop web<.*>Jump to payments</s);
+  assert.ok(!rows(two).includes('hbtn'));
+  const same = factsHTML([f('x', 'quiet'), ...['a', 'b', 'c', 'd'].map(id => f(id, 'web', 'jump'))]);
+  assert.ok(!under(same).includes('hbtn'));
+  assert.equal(rows(same).split('>Jump to it<').length, 5, 'each in its own row');
+  assert.deepEqual([...same.matchAll(/is-line\s+(is-extra)?" data-fact="(\w)"/g)].filter(m => m[1]).map(m => m[2]), ['x']);
+  const limit = factsHTML([{ ...f('l', 'Codex'), bars: [{ unit: 'share', value: 12, label: '12%', rest: 'of its weekly limit used' }] }]);
+  assert.match(limit, /is-share.*of its weekly limit used/s);
 });
