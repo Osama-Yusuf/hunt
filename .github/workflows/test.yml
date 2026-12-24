@@ -33,6 +33,12 @@ jobs:
           workspaces: src-tauri -> target
       - name: Prepare runtime resources
         run: sh scripts/memgate/build.sh prepare .
+      - name: Install kubectl
+        run: |
+          curl -fsSLo "$RUNNER_TEMP/kubectl" https://dl.k8s.io/release/v1.38.0/bin/darwin/arm64/kubectl
+          echo "6a684d35df8804a63611144380b918cbcc0874a316f0c41917fbb1c167b2b978  $RUNNER_TEMP/kubectl" | shasum -a 256 -c
+          chmod +x "$RUNNER_TEMP/kubectl"
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
       - name: npm test
         run: npm test
 

@@ -374,6 +374,12 @@ mod tests {
     use super::*;
 
     const REAL: &str = "# mine, by hand\napiVersion: v1\nclusters:\n- cluster:\n    server: https://prod.example.com # keep\n  name: prod\n- name: \"zed\"\n  cluster: {server: https://z.example.com}\n\n# people\ncontexts:\n- context:\n    cluster: prod\n    user: me\n    namespace: web\n  name: prod\n- context: {cluster: zed, user: me}\n  name: a-first\ncurrent-context: prod\nkind: Config\npreferences: {}\nusers:\n- name: me\n  user:\n    token: abc+/=\n";
+    /// This Mac's kubectl. Without one there is nothing to test against, but CI has to have it
+    fn kubectl() -> Option<String> {
+        let kc = crate::util::find_bin("kubectl");
+        assert!(kc.is_some() || std::env::var_os("CI").is_none(), "CI needs kubectl: these tests check nothing without it");
+        kc
+    }
     fn entry(name: &str) -> Entry {
         Entry { cluster: json!({ "name": name, "cluster": { "server": "https://127.0.0.1:6443", "certificate-authority-data": "QUJDREU+Lz8=" } }),
             context: json!({ "name": name, "context": { "cluster": name, "user": name } }), user: json!({ "name": name, "user": { "client-key-data": "S0VZ" } }) }
@@ -426,7 +432,7 @@ mod tests {
     // the whole path, with the real kubectl when this Mac has one
     #[tokio::test]
     async fn several_files_symlinks_and_backups() {
-        let Some(kc) = crate::util::find_bin("kubectl") else { return };
+        let Some(kc) = kubectl() else { return };
         let d = tempfile::tempdir().unwrap();
         let (a, b, link, data) = (d.path().join("a"), d.path().join("b"), d.path().join("link"), d.path().join("data"));
         std::fs::write(&a, REAL).unwrap();
@@ -462,7 +468,7 @@ mod tests {
     // one entry split over two files, with a second context sharing its user from the other one
     #[tokio::test]
     async fn an_entry_split_over_files_stays_split() {
-        let Some(kc) = crate::util::find_bin("kubectl") else { return };
+        let Some(kc) = kubectl() else { return };
         let d = tempfile::tempdir().unwrap();
         let (a, b, data) = (d.path().join("a"), d.path().join("b"), d.path().join("data"));
         std::fs::write(&a, "clusters:\n- name: dev\n  cluster:\n    server: https://127.0.0.1:1\n    certificate-authority-data: QUJDREU+Lz8=\n").unwrap();
@@ -483,7 +489,7 @@ mod tests {
     // two engines can each have a kind cluster of one name, and a later file can reuse a name
     #[tokio::test]
     async fn all_files_change_or_none() {
-        let Some(kc) = crate::util::find_bin("kubectl") else { return };
+        let Some(kc) = kubectl() else { return };
         let d = tempfile::tempdir().unwrap();
         let (a, b, data, e) = (d.path().join("a"), d.path().join("b"), d.path().join("data"), entry("kind-dev"));
         edit(&kc, &a, &data, Change::Put(&e.items()[..2])).await.unwrap();
@@ -498,7 +504,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_hidden_context_keeps_its_user() {
-        let Some(kc) = crate::util::find_bin("kubectl") else { return };
+        let Some(kc) = kubectl() else { return };
         let d = tempfile::tempdir().unwrap();
         let (a, b, data) = (d.path().join("a"), d.path().join("b"), d.path().join("data"));
         std::fs::write(&a, "contexts:\n- name: other\n  context: {cluster: gone, user: gone}\n").unwrap();
@@ -513,7 +519,7 @@ mod tests {
     // KUBECONFIG names one file twice: the entries and the default both go
     #[tokio::test]
     async fn one_file_by_two_names() {
-        let Some(kc) = crate::util::find_bin("kubectl") else { return };
+        let Some(kc) = kubectl() else { return };
         let d = tempfile::tempdir().unwrap();
         let (a, link, data) = (d.path().join("a"), d.path().join("link"), d.path().join("data"));
         edit(&kc, &a, &data, Change::Put(&entry("kind-dev").items())).await.unwrap();
@@ -534,7 +540,7 @@ mod tests {
         assert!(clash(&v(&other), &entry("dev")).is_some(), "same name, another authority");
         assert!(clash(&v(&entry("dev")), &entry("dev")).is_none());
         assert!(clash(&json!({ "users": [{ "name": "dev", "user": { "token": "mine" } }] }), &entry("dev")).is_some(), "a user kept without a context");
-        let Some(kc) = crate::util::find_bin("kubectl") else { return };
+        let Some(kc) = kubectl() else { return };
         let d = tempfile::tempdir().unwrap();
         let (a, b, data) = (d.path().join("a"), d.path().join("b"), d.path().join("data"));
         let later = "clusters:\n- name: prod\n  cluster:\n    server: https://prod.example.com\ncontexts:\n- name: dev\n  context:\n    cluster: prod\n    user: \"\"\n";
