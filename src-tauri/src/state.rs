@@ -218,11 +218,14 @@ impl Ctx {
         let table = if self.demo { crate::demo::table() } else { tokio::task::block_in_place(|| self.sampler.lock().unwrap().sample()) };
         *self.table.write().unwrap() = table.clone();
         let (runs, crashed) = self.sources.servers.refresh(self);
-        let snap = if self.demo {
+        let mut snap = if self.demo {
             let (snap, health) = crate::demo::ports(self.demo_data.get("ports"));
             self.scanner.seed(health, crate::demo::get("transient").as_array().cloned().unwrap_or_default());
             snap
         } else { self.scanner.scan(&table, &self.settings, &runs, self.hub.watched()).await };
+        // here, not when the page asks: a folder on a disk that doesn't answer would hold up every page
+        snap.missing = crate::util::aside(|| self.settings.get()["history"].as_array().into_iter().flatten()
+            .filter_map(|h| h["scriptPath"].as_str()).filter(|p| !std::path::Path::new(p).exists()).map(String::from).collect());
         self.sources.servers.note_ports(self, &snap.ports);
         let before = self.snapshot.read().unwrap().as_ref().map(|s| s.ports.clone());
         if let Some(before) = before {
@@ -247,7 +250,7 @@ impl Ctx {
                 .filter(|h| !running.contains(&key(&h["port"], &h["scriptPath"])) && !crate::ports::is_hidden(h, &hidden))
                 .map(|mut h| {
                     h["stopped"] = json!(true);
-                    h["pathExists"] = json!(h["scriptPath"].as_str().is_some_and(|p| std::path::Path::new(p).exists()));
+                    h["pathExists"] = json!(h["scriptPath"].as_str().is_some_and(|p| !snap.as_ref().is_some_and(|s| s.missing.contains(p))));
                     h["favorite"] = json!(favorites.contains(&h["port"]));
                     h
                 }).collect()

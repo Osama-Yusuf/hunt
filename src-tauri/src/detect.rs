@@ -322,6 +322,7 @@ impl ClaudeStates {
 mod tests {
     use super::*;
 
+    #[cfg(not(windows))] // no such pipes there
     #[test]
     fn a_project_cannot_hold_up_its_branch() {
         let d = std::env::temp_dir().join(format!("hunt-git-{}", std::process::id()));

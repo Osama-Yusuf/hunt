@@ -60,8 +60,9 @@ pub struct Scanner {
 /// Listening ports of the runtimes turned off in Settings
 pub type Hidden = HashSet<(u16, &'static str)>;
 
-/// What the scan produced: the confirmed listeners the page shows, and what Settings hides or just showed again
-pub struct Snapshot { pub timestamp: String, pub ports: Vec<Value>, pub hidden: Hidden }
+/// What the scan produced: the confirmed listeners the page shows, what Settings hides or just showed again,
+/// and the history's folders that are gone
+pub struct Snapshot { pub timestamp: String, pub ports: Vec<Value>, pub hidden: Hidden, pub missing: HashSet<String> }
 
 /// Hidden in Settings rather than started or stopped
 pub fn is_hidden(p: &Value, hidden: &Hidden) -> bool { hidden.iter().any(|(port, rt)| p["port"] == json!(port) && p["runtime"] == json!(rt)) }
@@ -294,7 +295,7 @@ impl Scanner {
         drop(g);
         for port in unprobed { self.probe(port); }
         self.record_history(&ports, settings, now);
-        Snapshot { timestamp: iso(now), ports, hidden: &before | &shut }
+        Snapshot { timestamp: iso(now), ports, hidden: &before | &shut, missing: HashSet::new() }
     }
 
     pub fn transient(&self, since: i64) -> Vec<Value> {
