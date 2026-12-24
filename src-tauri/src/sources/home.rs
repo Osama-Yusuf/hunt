@@ -3,7 +3,7 @@
 //! Reads the other sources' latest scans; keeps 15 minutes of CPU and memory per process.
 use crate::state::Ctx;
 use crate::sys::{self, CpuTicks};
-use crate::table::Table;
+use crate::table::{children, tree, Table};
 use crate::util::{basename, find_bin, now_ms, run, ApiErr, ApiResult, Get};
 use serde_json::{json, Map, Value};
 use std::collections::{HashMap, HashSet};
@@ -191,19 +191,16 @@ impl State {
         }
         self.samples.retain(|k, _| live.contains(k));
 
-        // Totals count each process once: an agent's tree often holds the very servers listed above
-        let mut sum_cpu: f64 = servers.iter().map(|(_, s)| num(&s["cpu"])).sum();
-        let mut sum_mem: f64 = servers.iter().map(|(_, s)| num(&s["memMB"])).sum();
-        let mut counted: HashSet<String> = servers.iter().map(|(k, _)| k.clone()).collect();
+        // Totals count each process once: an agent's tree often holds the very servers listed above.
+        // A server counts what it started too, as Home's panels do
+        let (mut sum_cpu, mut sum_mem) = (0.0, 0.0);
+        let kids = children(procs);
+        let mut counted: HashSet<i32> = servers.iter().filter_map(|(k, _)| k.parse().ok()).flat_map(|p| tree(p, &kids)).collect();
         for a in agents {
             let Some(pids) = a["pids"].as_array() else { sum_cpu += num(&a["cpu"]); sum_mem += num(&a["memMB"]); continue };
-            for x in pids {
-                let k = pid_str(x);
-                if counted.insert(k.clone()) {
-                    if let Some(p) = k.parse::<i32>().ok().and_then(|n| procs.get(&n)) { sum_cpu += p.cpu; sum_mem += p.mem_mb; }
-                }
-            }
+            counted.extend(pids.iter().filter_map(|x| pid_str(x).parse::<i32>().ok()));
         }
+        for p in counted.iter().filter_map(|p| procs.get(p)) { sum_cpu += p.cpu; sum_mem += p.mem_mb; }
 
         // Agents waiting on you, and ones that just finished a turn
         for a in agents {
@@ -520,6 +517,19 @@ mod tests {
         let agents = [json!({ "pid": 3, "pids": [3, 5], "agent": "Codex", "cpu": 3, "memMB": 500, "ports": [3000], "startedAt": now_ms() })];
         let f = State::default().rules(now_ms(), &procs, &ports, &agents, None, None);
         assert_eq!((f.sum_mem, f.sum_cpu), (500.0, 3.0));
+    }
+
+    #[test]
+    fn counts_what_a_server_started_like_the_panels_do() {
+        // npm's server 5 runs a worker 6; an agent 3 started both
+        let p = |pid, ppid, cpu, mem_mb| (pid, crate::table::Proc { pid, ppid, cpu, mem_mb, ..Default::default() });
+        let procs = Table::from([p(3, 1, 1.0, 200.0), p(5, 3, 2.0, 300.0), p(6, 5, 90.0, 700.0), p(9, 1, 50.0, 50.0)]);
+        let ports = [json!({ "pid": "5", "port": 3000, "scriptPath": "/tmp/app", "cpu": 2, "memMB": 300 })];
+        let f = State::default().rules(now_ms(), &procs, &ports, &[], None, None);
+        assert_eq!((f.sum_mem, f.sum_cpu), (1000.0, 92.0));
+        let agents = [json!({ "pid": 3, "pids": [3, 5, 6], "agent": "Codex", "startedAt": now_ms() })];
+        let f = State::default().rules(now_ms(), &procs, &ports, &agents, None, None);
+        assert_eq!((f.sum_mem, f.sum_cpu), (1200.0, 93.0), "still each process once");
     }
 
     #[test]
