@@ -742,8 +742,7 @@ impl Machines {
         let with = |mut extra: Value| { for (k, v) in &base { if extra.get(k).is_none() { extra[k] = v.clone(); } } extra };
         with(json!({
             "items": items, "agents": agents, "procSpark": proc_spark, "ctrSpark": ctr_spark,
-            // seconds the machine's clock is ahead of this Mac's; a few are only the time the answer took
-            "clockAhead": st.at.zip(st.snap.as_ref().and_then(|s| s["at"].as_i64()).filter(|t| *t > 0)).map(|(at, theirs)| theirs - at / 1000).filter(|s| s.abs() > 5).unwrap_or(0),
+            "clockAhead": clock_ahead(st),
             "status": status, "error": if online { Value::Null } else { json!(st.error) }, "lastSeen": st.at,
             "snap": if untrusted { Value::Null } else { st.snap.clone().unwrap_or(Value::Null) },
             "spark": { "cpu": h(|x| x.cpu), "mem": h(|x| x.mem), "rx": h(|x| x.rx), "tx": h(|x| x.tx) },
@@ -1191,6 +1190,11 @@ fn watch_procs(st: &mut Live, s: &Value, now: i64) {
     st.procs.retain(|k, _| seen.contains(k)); // ponytail: history covers up to 40 CPU/memory leaders plus coding agents
 }
 
+/// Seconds a machine's clock is ahead of this Mac's. A few are only the time its answer took
+fn clock_ahead(st: &Live) -> i64 {
+    st.at.zip(st.snap.as_ref().and_then(|s| s["at"].as_i64()).filter(|t| *t > 0)).map(|(at, theirs)| theirs - at / 1000).filter(|s| s.abs() > 5).unwrap_or(0)
+}
+
 /// The samples since the last time nobody was reading: nothing "held for 5 minutes" across a hole.
 /// With no page open a machine is read once a minute
 fn unbroken<T>(list: &[T], t: fn(&T) -> i64) -> &[T] {
@@ -1626,6 +1630,9 @@ mod tests {
     fn nothing_held_for_minutes_nobody_read() {
         let s = json!({ "cpu": { "usage": 95 }, "mem": { "total": 100, "used": 95 }, "processes": [{ "pid": 7, "name": "build", "cpu": 400 }],
             "net": [{ "name": "eth0", "rx": 10, "tx": 1 }, { "name": "wg0", "rx": 9, "tx": 1, "virtual": true }] });
+        assert_eq!(clean(&s).unwrap()["net"].as_array().unwrap().iter().map(|i| i["virtual"] == true).collect::<Vec<_>>(), [false, true]);
+        let ahead = |theirs: i64| clock_ahead(&Live { at: Some(1_000_000_000), snap: Some(json!({ "at": theirs })), ..Default::default() });
+        assert_eq!([992_800, 1_003_600, 999_998, 0].map(ahead), [-7200, 3600, 0, 0], "2 s is the answer's own delay; 0 is an agent that sent no time");
         let types = |ages: &[i64]| {
             let (mut st, now) = (Live::default(), 1_000_000_000_000);
             for a in ages { record(&mut st, &s, now - a * 1000); watch_procs(&mut st, &s, now - a * 1000); }
