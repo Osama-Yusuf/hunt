@@ -150,12 +150,17 @@ pub(super) fn locked(path: &str, data: &Path) -> Option<String> {
 
 /// The app, library or project bundle a file is inside. Taking one file out breaks the whole
 pub(super) fn package(path: &str) -> Option<&str> {
-    const EXT: [&str; 32] = ["app", "bundle", "framework", "plugin", "xcarchive", "photoslibrary", "photolibrary", "aplibrary", "migratedphotolibrary", "photoboothlibrary",
-        "imovielibrary", "fcpbundle", "theater", "musiclibrary", "tvlibrary", "band", "logicx", "lrdata", "lrlibrary", "utm", "pvm", "vmwarevm", "sparsebundle", "backupbundle",
-        "key", "pages", "numbers", "rtfd", "screenflow", "download", "cocatalog", "dvdmedia"];
     let mut parts = path.split('/').collect::<Vec<_>>();
     parts.pop();
-    parts.into_iter().find(|d| d.rsplit_once('.').is_some_and(|(stem, x)| !stem.is_empty() && EXT.contains(&x.to_ascii_lowercase().as_str())))
+    parts.into_iter().find(|d| is_package(d))
+}
+
+/// A folder macOS and apps treat as one document
+pub(in crate::sources) fn is_package(name: &str) -> bool {
+    const EXT: [&str; 34] = ["app", "bundle", "framework", "plugin", "xcarchive", "photoslibrary", "photolibrary", "aplibrary", "migratedphotolibrary", "photoboothlibrary",
+        "imovielibrary", "fcpbundle", "theater", "musiclibrary", "tvlibrary", "band", "logicx", "lrdata", "lrlibrary", "utm", "pvm", "vmwarevm", "sparsebundle", "backupbundle",
+        "key", "pages", "numbers", "rtfd", "screenflow", "download", "cocatalog", "dvdmedia", "kext", "pkg"];
+    name.rsplit_once('.').is_some_and(|(stem, x)| !stem.is_empty() && EXT.contains(&x.to_ascii_lowercase().as_str()))
 }
 
 #[cfg(test)]

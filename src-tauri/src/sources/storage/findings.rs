@@ -1,6 +1,6 @@
 //! Builds and sizes the clean list from scan results and tool reports.
 use super::applications::running;
-use super::remove::legacy_staging;
+use super::remove::{HISTORY, legacy_staging};
 use super::scan::ASKS;
 use super::state::Storage;
 use super::volumes::full_disk_access;
@@ -58,7 +58,7 @@ impl Storage {
         // apps open and quit after the scan, so "Quit X first" is checked again on every ask
         let running = running(c).await;
         let mut st = self.st.lock().unwrap();
-        for i in st.items.iter_mut().filter(|i| i.id.starts_with("appcache:")) { i.blocked = open_app(&i.id["appcache:".len()..], &running); }
+        for i in st.items.iter_mut().filter(|i| i.blocked.as_ref().is_none_or(|b| b.starts_with("Quit "))) { if let Some(f) = cache_folder(&i.id) { i.blocked = open_app(f, &running); } }
         Ok(json!({ "items": st.items.iter().map(Item::json).collect::<Vec<_>>() }))
     }
 
@@ -106,6 +106,17 @@ pub fn findings(t: &Tree, h: &str, now: i64, running: &[(String, String)], has: 
     let del = |group, id: String, title: &str, path: String, after: &str, pick: bool| Item {
         id, group, title: title.into(), size: size(&path), shared: shared(&path), age: mtime(&path).map(|m| now - m), path: Some(path), how: How::Delete,
         after: after.into(), pick, blocked: None,
+    };
+
+    // an IDE's Local History stays, so it isn't counted
+    let less_history = |it: &mut Item| {
+        let mut todo: Vec<u32> = it.path.as_deref().and_then(|p| t.find(p)).into_iter().collect();
+        while let Some(i) = todo.pop() {
+            let n = &t.nodes[i as usize];
+            if &*n.name != HISTORY { todo.extend(&n.kids); continue; }
+            (it.size, it.shared) = (it.size.saturating_sub(n.size), it.shared.saturating_sub(n.shared));
+            if !it.after.ends_with("stays") { it.after += ". Local History stays"; }
+        }
     };
 
     // project build folders: a marker file in the folder says what it builds into
@@ -173,6 +184,7 @@ pub fn findings(t: &Tree, h: &str, now: i64, running: &[(String, String)], has: 
             if !has(cmd[0]) { continue; }
             it.how = How::Command(cmd.iter().map(|s| s.to_string()).collect());
         }
+        if id == "jetbrains" { less_history(&mut it); it.blocked = open_app(id, running); }
         out.push(it);
     }
 
@@ -182,9 +194,11 @@ pub fn findings(t: &Tree, h: &str, now: i64, running: &[(String, String)], has: 
         let claimed: Vec<&str> = CACHES.iter().filter_map(|c| c.1.strip_prefix("Library/Caches/")).collect();
         for k in &t.nodes[ci as usize].kids {
             let kn = &t.nodes[*k as usize];
-            if legacy_staging(&kn.name) || kn.size + kn.shared < 100 << 20 || claimed.contains(&&*kn.name) || NOT_CACHES.iter().any(|x| kn.name.eq_ignore_ascii_case(x)) || kn.name.starts_with("com.apple.") { continue; }
+            if legacy_staging(&kn.name) || claimed.contains(&&*kn.name) || NOT_CACHES.iter().any(|x| kn.name.eq_ignore_ascii_case(x)) || kn.name.starts_with("com.apple.") { continue; }
             // offered, not picked: an app's cache is usually just a cache, but Hunt can't know for sure
             let mut it = del("apps", format!("appcache:{}", kn.name), &kn.name, format!("{caches}/{}", kn.name), "The app fills it again as it needs to", false);
+            less_history(&mut it);
+            if it.size + it.shared < 100 << 20 { continue; }
             it.blocked = open_app(&kn.name, running);
             out.push(it);
         }
@@ -222,6 +236,11 @@ const NOT_CACHES: [&str; 3] = ["pypoetry", "Cypress", "ms-playwright"];
 
 /// Frameworks that show up in other apps' bundle ids
 const RUNTIMES: [&str; 3] = ["electron", "tauri", "nwjs"];
+
+/// The cache folder's name, for an item an open app may be writing: all of JetBrains' IDEs share one
+pub(super) fn cache_folder(id: &str) -> Option<&str> {
+    if id == "cache:jetbrains" { Some("jetbrains") } else { id.strip_prefix("appcache:") }
+}
 
 /// The open app that owns a cache folder, as "Quit Slack first"
 pub(super) fn open_app(folder: &str, running: &[(String, String)]) -> Option<String> {
@@ -266,7 +285,7 @@ pub(super) const CACHES: [Cache; 13] = [
     ("cargo", ".cargo/registry", "Cargo registry", None, false, "Every Rust project downloads its crates again"),
     ("gradle", ".gradle/caches", "Gradle caches", None, false, "The next Gradle build is slow while it downloads again"),
     ("playwright", "Library/Caches/ms-playwright", "Playwright browsers", None, false, "Tests download the browsers again"),
-    ("jetbrains", "Library/Caches/JetBrains", "JetBrains caches", None, true, "IDEs re-index projects on next open"),
+    ("jetbrains", "Library/Caches/JetBrains", "JetBrains caches", None, false, "IDEs re-index projects on next open"),
 ];
 
 /// The project path an Xcode DerivedData folder's info.plist names
