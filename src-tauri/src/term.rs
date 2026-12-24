@@ -157,6 +157,7 @@ mod tests {
         }
     }
 
+    #[cfg(unix)] // it needs /bin/sleep
     #[test]
     fn a_program_that_reads_nothing_holds_up_neither_typing_nor_closing() {
         use std::time::{Duration, Instant};
