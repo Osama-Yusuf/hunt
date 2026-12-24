@@ -428,7 +428,7 @@
   const num = k => r => esc(r[k] ?? '—');
   const txt = k => r => `<span class="trunc" title="${esc(r[k] || '')}">${esc(r[k] || '—')}</span>`;
   // one pill for every status: green fine, amber partial or pending, red broken, grey done or unknown
-  const tone = s => /CrashLoop|Error|Fail|OOMKilled|NotReady|ImagePull|ErrImage|Evicted|BackOff|Invalid/i.test(s) ? 'bad'
+  const tone = s => /CrashLoop|Error|Fail|OOMKilled|NotReady|ImagePull|ErrImage|Evicted|BackOff|Invalid|ExitCode:[1-9]|Signal:/i.test(s) ? 'bad'
     : /^(Running|Ready|Succeeded|Active|Normal|Bound|Available)$/.test(s) ? 'ok' : /Completed|Unknown|Terminating|^No$/.test(s) ? 'muted' : 'warn';
   const pill = (v, t = tone(String(v))) => `<span class="kpill kpill-${t}">${esc(v)}</span>`;
   const frac = (a, b) => pill(`${a}/${b}`, +a < +b ? 'warn' : 'ok');

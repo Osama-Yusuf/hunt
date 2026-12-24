@@ -79,22 +79,32 @@ pub fn pod(p: &Value) -> Value {
     let (st, init) = (list("containerStatuses"), list("initContainerStatuses"));
     let specs = p["spec"]["initContainers"].as_array().map_or(&[][..], |a| a);
     let condition = |t: &str| p["status"]["conditions"].as_array().is_some_and(|a| a.iter().any(|c| c["type"] == t && c["status"] == "True"));
-    let reason = |c: &Value| c["state"]["waiting"]["reason"].as_str().or_else(|| c["state"]["terminated"]["reason"].as_str()).map(String::from);
+    let text = |v: &Value| v.as_str().filter(|s| !s.is_empty()).map(String::from);
+    let reason = |c: &Value| text(&c["state"]["waiting"]["reason"]).or_else(|| {
+        let t = Some(&c["state"]["terminated"]).filter(|t| t.is_object())?;
+        text(&t["reason"]).or_else(|| Some(match t["signal"].as_i64().unwrap_or(0) { 0 => format!("ExitCode:{}", t["exitCode"]), n => format!("Signal:{n}") }))
+    });
     // READY, STATUS and RESTARTS as `kubectl get pods` prints them: Init:CrashLoopBackOff, OOMKilled and friends say more than "Running".
     // Native sidecars (restartPolicy Always) keep running: they never "finish" init, and count with the pod's own containers.
     // An init container that finished no longer counts
     let sidecar = |name: &Value| specs.iter().any(|s| s["name"] == *name && s["restartPolicy"] == "Always");
     let up = |c: &Value| sidecar(&c["name"]) && c["started"] != false && c["state"]["running"].is_object();
-    let pending = init.iter().position(|c| c["state"]["terminated"]["exitCode"] != 0 && !up(c)).filter(|_| !condition("Initialized"));
+    let stuck = init.iter().position(|c| c["state"]["terminated"]["exitCode"] != 0 && !up(c));
+    let pending = stuck.filter(|_| !condition("Initialized")); // a sidecar can fail later on
     let restarts = |l: &mut dyn Iterator<Item = &Value>| l.filter_map(|c| c["restartCount"].as_u64()).sum::<u64>();
     let total = p["spec"]["containers"].as_array().map_or(st.len(), |a| a.len()) + specs.iter().filter(|s| sidecar(&s["name"])).count();
     let ready = st.iter().chain(init.iter().filter(|c| up(c))).filter(|c| c["ready"] == true).count();
-    let whole = ["reason", "phase"].iter().find_map(|k| p["status"][*k].as_str().filter(|s| !s.is_empty())).unwrap_or("Unknown");
-    let phase = if !p["metadata"]["deletionTimestamp"].is_null() { "Terminating".to_string() }
-        else if let Some(i) = pending { format!("Init:{}", reason(&init[i]).filter(|r| r != "PodInitializing").unwrap_or_else(|| format!("{i}/{}", init.len()))) }
+    let gated = p["status"]["conditions"].as_array().is_some_and(|a| a.iter().any(|c| c["type"] == "PodScheduled" && c["reason"] == "SchedulingGated"));
+    let whole = if let Some(i) = stuck { format!("Init:{}", reason(&init[i]).filter(|r| r != "PodInitializing").unwrap_or_else(|| format!("{i}/{}", init.len().max(specs.len())))) }
+        else if gated { "SchedulingGated".into() }
+        else { text(&p["status"]["reason"]).or_else(|| text(&p["status"]["phase"])).unwrap_or_else(|| "Unknown".into()) };
+    let deleting = !p["metadata"]["deletionTimestamp"].is_null();
+    let phase = if deleting && p["status"]["reason"] == "NodeLost" { "Unknown".into() }
+        else if deleting && p["status"]["phase"] != "Succeeded" && p["status"]["phase"] != "Failed" { "Terminating".into() }
+        else if pending.is_some() { whole }
         else { match st.iter().find_map(reason) {
             Some(r) if r == "Completed" && st.iter().any(|c| c["ready"] == true && c["state"]["running"].is_object()) => if condition("Ready") { "Running" } else { "NotReady" }.into(),
-            r => r.unwrap_or_else(|| whole.into()),
+            r => r.unwrap_or(whole),
         } };
     let owner = p["metadata"]["ownerReferences"].get(0).map(|o| format!("{}/{}", o["kind"].as_str().unwrap_or(""), o["name"].as_str().unwrap_or("")));
     json!({
@@ -641,6 +651,23 @@ mod tests {
         let mix = json!({ "phase": "Running", "conditions": [{ "type": "Ready", "status": "False" }], "containerStatuses": [done(0), run(0)] });
         assert_eq!(row(two, mix), (json!("1/2"), json!("NotReady"), json!(0)));
         assert_eq!(row(json!({ "containers": [{}] }), json!({ "phase": "Failed", "reason": "Evicted" })), (json!("0/1"), json!("Evicted"), json!(0)));
+        // a sidecar that fails once the pod is up
+        let up = json!([{ "type": "Initialized", "status": "True" }]);
+        let spec = json!({ "containers": [{}], "initContainers": [{ "name": "mesh", "restartPolicy": "Always" }] });
+        let with = |state: Value, app: Value| json!({ "phase": "Running", "conditions": up, "containerStatuses": [app],
+            "initContainerStatuses": [{ "name": "mesh", "ready": false, "started": false, "restartCount": 5, "state": state }] });
+        let backoff = json!({ "waiting": { "reason": "CrashLoopBackOff" } });
+        assert_eq!(row(spec.clone(), with(backoff.clone(), run(1))), (json!("1/2"), json!("Init:CrashLoopBackOff"), json!(6)));
+        assert_eq!(row(spec.clone(), with(json!({ "terminated": { "exitCode": 1, "reason": "Error" } }), run(0))).1, "Init:Error");
+        assert_eq!(row(spec.clone(), with(json!({ "terminated": { "exitCode": 137, "signal": 9 } }), run(0))).1, "Init:Signal:9");
+        assert_eq!(row(spec, with(backoff, json!({ "restartCount": 1, "state": { "terminated": { "exitCode": 1, "reason": "Error" } } }))).1, "Error", "the app's own reason comes first");
+        let ended = |t: Value| row(json!({ "containers": [{}] }), json!({ "phase": "Failed", "containerStatuses": [{ "state": { "terminated": t } }] })).1;
+        assert_eq!((ended(json!({ "exitCode": 3 })), ended(json!({ "exitCode": 137, "signal": 9 }))), (json!("ExitCode:3"), json!("Signal:9")));
+        assert_eq!(row(json!({}), json!({ "phase": "Pending", "conditions": [{ "type": "PodScheduled", "status": "False", "reason": "SchedulingGated" }] })).1, "SchedulingGated");
+        let deleted = |status: Value| pod(&json!({ "metadata": { "deletionTimestamp": "x" }, "status": status }))["phase"].clone();
+        assert_eq!(deleted(json!({ "phase": "Succeeded", "containerStatuses": [done(0)] })), "Completed");
+        assert_eq!(deleted(json!({ "phase": "Running", "containerStatuses": [run(0)] })), "Terminating");
+        assert_eq!(deleted(json!({ "phase": "Running", "reason": "NodeLost" })), "Unknown");
     }
 
     #[test]

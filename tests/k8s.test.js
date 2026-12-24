@@ -356,3 +356,10 @@ test('the Images total has a shared layer once, like docker system df', () => {
   assert.equal(draw(), '3 · 5.4 GB');
   assert.equal(draw('c'), '2 · 1.8 GB', 'hidden rows leave the total');
 });
+
+test('pod statuses keep their colours', async () => {
+  const { view } = await open({ rows: ['Running', 'Init:CrashLoopBackOff', 'Init:Error', 'Error', 'ExitCode:3', 'Init:Signal:9', 'NotReady', 'SchedulingGated', 'Init:1/2', 'Completed', 'ExitCode:0'].map((phase, i) => ({ ...ROWS.pods[0], name: `p${i}`, phase })) });
+  const tones = Object.fromEntries([...view.html.matchAll(/kpill-(\w+)">([^<]*)</g)].map(m => [m[2], m[1]]));
+  assert.deepEqual(tones, { 'Running': 'ok', 'Init:CrashLoopBackOff': 'bad', 'Init:Error': 'bad', 'Error': 'bad', 'ExitCode:3': 'bad', 'Init:Signal:9': 'bad', 'NotReady': 'bad',
+    'SchedulingGated': 'warn', 'Init:1/2': 'warn', 'Completed': 'muted', 'ExitCode:0': 'warn', '1/1': 'ok' });
+});
