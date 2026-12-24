@@ -4,6 +4,7 @@
 
 - `src-tauri/src/app.rs` starts the desktop app. `server.rs` in the same directory serves the dashboard, API and WebSocket.
 - `src-tauri/src/sources/` holds the data and actions for each source. The disk walker lives in `src-tauri/src/walk.rs`.
+- `src-tauri/src/linux/`, `windows/` and `other/` (both) hold what replaces the Mac's modules on those systems, picked in `lib.rs`. `other/page.rs` leaves out of the dashboard what isn't ready there.
 - `public/index.html`, `public/css/` and `public/js/` make up the dashboard. Tab views live in `public/js/views/`. `views/` holds the lock and history pages.
 - `agent/` is the Go program for remote machines. `native/hunt-key.swift` is the native helper.
 - `tests/` and `test/` hold Node tests. Rust tests live beside the Rust code. Go tests live in `agent/`.

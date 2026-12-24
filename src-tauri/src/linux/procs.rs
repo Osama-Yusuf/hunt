@@ -44,6 +44,9 @@ pub fn argv(pid: i32) -> Option<Vec<String>> {
     (!b.is_empty()).then(|| b.split(|&c| c == 0).map(|a| String::from_utf8_lossy(a).into_owned()).collect())
 }
 
+/// Chrome and Electron helpers write their whole command line over argv[0]: "/opt/x/chrome --type=renderer ..."
+fn program(argv0: &str) -> &str { argv0.split(" --").next().unwrap_or(argv0) }
+
 /// Only our own processes' are readable. An upgraded binary still running reads "<path> (deleted)".
 pub fn exe_path(pid: i32) -> Option<String> {
     let p = std::fs::read_link(format!("/proc/{pid}/exe")).ok()?.to_string_lossy().into_owned();
@@ -83,7 +86,7 @@ impl Reader {
             // Node names its main thread, and the kernel cuts names at 15 bytes: the executable's name then
             let name = if s.name.ends_with("MainThread") || s.name.len() == 15 { exe_path(pid).map(|e| crate::util::basename(&e).to_string()) } else { None };
             let name = name.unwrap_or_else(|| s.name.clone());
-            let comm = argv(pid).and_then(|a| a.into_iter().next()).filter(|a| !a.is_empty()).unwrap_or_else(|| name.clone());
+            let comm = argv(pid).and_then(|a| a.first().map(|a| program(a).to_string())).filter(|a| !a.is_empty()).unwrap_or_else(|| name.clone());
             self.fixed.insert(pid, Fixed { start: s.start, uid, comm, name });
         }
         let f = &self.fixed[&pid];
@@ -126,6 +129,13 @@ mod tests {
         let s = parse_stat("42 (a) b (c) S 7 1 1 0 -1 0 0 0 0 0 30 12 0 0 20 0 1 0 9000 0 0 0").unwrap();
         assert_eq!((s.name.as_str(), s.ppid, s.ticks, s.start), ("a) b (c", 7, 42, 9000));
         assert!(parse_stat("42 (gone").is_none());
+    }
+
+    #[test]
+    fn a_command_line_in_argv0_is_cut_to_the_program() {
+        assert_eq!(program("/opt/google/chrome/chrome --type=renderer --lang=en"), "/opt/google/chrome/chrome");
+        assert_eq!(program("claude bg-pty-host"), "claude bg-pty-host");
+        assert_eq!(program("/home/me/My Apps/tool"), "/home/me/My Apps/tool");
     }
 
     #[test]

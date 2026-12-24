@@ -20,6 +20,7 @@ const DROP: Drops = &[
     ]),
     ("js/tabprefs.js", &["{ id: 'sessions'", "{ id: 'containers'", "{ id: 'apps'", "{ id: 'coding'", "{ id: 'machines'", "{ id: 'storage'", "{ id: 'jobs'"]),
     ("js/shortcuts.js", &["cmd: 'ask'"]),
+    ("js/settings.js", &["  loadAgentModels();"]),
     ("js/views/vitals.js", &["net: { label: 'Network'"]),
 ];
 
