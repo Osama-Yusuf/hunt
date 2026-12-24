@@ -149,7 +149,7 @@ impl Scanner {
         // a spawn per scan otherwise: only when a listener runs inside tmux
         if found.iter().any(|(pid, _, _, _)| under_tmux(*pid, t)) {
             if let Some(tmux) = find_bin("tmux") {
-                let o = run(&tmux, &["list-panes", "-a", "-F", "#{pane_pid}:#{window_index}:#{pane_index}:#{session_name}"], secs(3)).await;
+                let o = run(&tmux, &["-u", "list-panes", "-a", "-F", "#{pane_pid}:#{window_index}:#{pane_index}:#{session_name}"], secs(3)).await;
                 for l in o.stdout.lines() {
                     let mut it = l.splitn(4, ':');
                     let (Some(pid), Some(w), Some(p), Some(name)) = (it.next(), it.next(), it.next(), it.next()) else { continue };
