@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -96,6 +97,115 @@ func (c *Collector) psRows(data string, now, boot int64, secs float64) []Proc {
 	}
 	c.prevProc = seen
 	return out
+}
+
+func kv(path, sep string) map[string]string {
+	m := map[string]string{}
+	f, err := os.Open(path)
+	if err != nil {
+		return m
+	}
+	defer f.Close()
+	sc := bufio.NewScanner(f)
+	for sc.Scan() {
+		if k, v, ok := strings.Cut(sc.Text(), sep); ok {
+			m[strings.TrimSpace(k)] = strings.Trim(strings.TrimSpace(v), `"`)
+		}
+	}
+	return m
+}
+
+// busy and total ticks from the first line of /proc/stat
+func cpuTicks(stat string) (t [2]uint64, ok bool) {
+	line, _, _ := strings.Cut(stat, "\n")
+	f := strings.Fields(line)
+	if len(f) < 5 || f[0] != "cpu" {
+		return t, false
+	}
+	for i, v := range f[1:min(len(f), 9)] { // user nice system idle iowait irq softirq steal; guest is already in user
+		n, _ := strconv.ParseUint(v, 10, 64)
+		t[1] += n
+		if i != 3 && i != 4 {
+			t[0] += n
+		}
+	}
+	return t, true
+}
+
+// Steal and iowait can go backwards, and a core that goes offline takes its ticks along.
+func cpuUsage(cur, prev [2]uint64) float64 {
+	if cur[1] <= prev[1] || cur[0] < prev[0] {
+		return 0
+	}
+	return min(100, float64(cur[0]-prev[0])/float64(cur[1]-prev[1])*100)
+}
+
+func readMeminfo(path string) (*Mem, error) {
+	m := kv(path, ":")
+	parseKB := func(k string) (uint64, error) {
+		n, err := strconv.ParseUint(strings.TrimSuffix(m[k], " kB"), 10, 64)
+		return n * 1024, err
+	}
+	kb := func(k string) uint64 { n, _ := parseKB(k); return n }
+	if kb("MemTotal") == 0 {
+		return nil, fmt.Errorf("no /proc/meminfo")
+	}
+	out := &Mem{Total: kb("MemTotal"), SwapTotal: kb("SwapTotal")}
+	buffers, eb := parseKB("Buffers")
+	cached, ec := parseKB("Cached")
+	reclaimable, er := parseKB("SReclaimable")
+	if eb == nil && ec == nil && er == nil {
+		cache := buffers + cached + reclaimable
+		out.Cache = &cache
+	}
+	available, err := parseKB("MemAvailable")
+	if err != nil { // before Linux 3.14: what free counted, less shared memory, which can't be dropped
+		files := buffers + cached + reclaimable
+		available = kb("MemFree") + files - min(files, kb("Shmem"))
+	}
+	out.Available = min(available, out.Total)
+	out.Used = out.Total - out.Available
+	out.SwapUsed = out.SwapTotal - min(kb("SwapFree"), out.SwapTotal)
+	return out, nil
+}
+
+var mountEscapes = strings.NewReplacer(`\040`, " ", `\011`, "\t", `\012`, "\n", `\134`, `\`)
+
+// /proc/mounts writes blanks and backslashes in octal
+func mountPath(s string) string { return mountEscapes.Replace(s) }
+
+// An interface seen for the first time has no rate yet: its counter may hold days of traffic.
+func (c *Collector) netRates(name string, rx, tx uint64, secs float64) (float64, float64) {
+	prev, ok := c.prevNet[name]
+	c.prevNet[name] = [2]uint64{rx, tx}
+	if !ok {
+		return 0, 0
+	}
+	return rate(rx, prev[0], secs), rate(tx, prev[1], secs)
+}
+
+// A bridge, bond, VLAN or tunnel has no hardware behind it, and Azure's fast path is a second
+// card under the first: their traffic is already counted on the card that carries it.
+func virtualLink(root, name string) bool {
+	hardware := func(n string) bool {
+		_, err := os.Stat(filepath.Join(root, n, "device"))
+		return err == nil
+	}
+	if !hardware(name) {
+		return true
+	}
+	master, err := os.Readlink(filepath.Join(root, name, "master"))
+	return err == nil && hardware(filepath.Base(master))
+}
+
+// In a container nothing has hardware, so everything counts.
+func markVirtual(list []Iface) []Iface {
+	if !slices.ContainsFunc(list, func(i Iface) bool { return !i.Virtual }) {
+		for i := range list {
+			list[i].Virtual = false
+		}
+	}
+	return list
 }
 
 type diskCounts map[string][2]uint64

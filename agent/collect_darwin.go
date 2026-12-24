@@ -1,6 +1,6 @@
 package main
 
-// macOS: Go can't call host_statistics without cgo, so a few stock commands do the reading.
+// macOS: stock commands do the reading, except for CPU (cpu_darwin.go).
 // Each is cheap (ps, sysctl, vm_stat, netstat, df, lsof) and runs only when the master asks.
 
 import (
@@ -29,20 +29,18 @@ func hostInfo() *Host {
 	h := baseHost()
 	h.DistroID = "macos"
 	h.Distro = "macOS " + strings.TrimSpace(cmd("/usr/bin/sw_vers", "-productVersion"))
-	v := strings.Split(cmd("/usr/sbin/sysctl", "-n", "kern.osrelease", "machdep.cpu.brand_string", "hw.memsize", "kern.boottime", "hw.model", "kern.hv_vmm_present"), "\n")
+	v := strings.Split(cmd("/usr/sbin/sysctl", "-n", "kern.osrelease", "machdep.cpu.brand_string", "hw.memsize", "hw.model", "kern.hv_vmm_present"), "\n")
 	get := func(i int) string {
 		if i < len(v) {
 			return strings.TrimSpace(v[i])
 		}
 		return ""
 	}
-	h.Kernel, h.CPUModel, h.Model = get(0), get(1), get(4)
+	h.Kernel, h.CPUModel, h.Model = get(0), get(1), get(3)
 	h.MemTotal, _ = strconv.ParseUint(get(2), 10, 64)
-	if _, rest, ok := strings.Cut(get(3), "sec = "); ok { // "{ sec = 1700000000, usec = 0 } ..."
-		h.BootTime, _ = strconv.ParseInt(strings.SplitN(rest, ",", 2)[0], 10, 64)
-	}
+	h.BootTime = bootTime()
 	h.Virt = "bare"
-	if get(5) == "1" {
+	if get(4) == "1" {
 		h.Virt = "vm"
 	}
 	id := ""
@@ -56,15 +54,24 @@ func hostInfo() *Host {
 }
 
 func (c *Collector) cpu(secs float64) (*CPU, error) {
+	ticks, err := hostTicks()
+	if err != nil {
+		return nil, err
+	}
+	// add what each counter moved by, so a 32-bit wrap doesn't show
+	cur := c.prevCPU
+	for i, n := range ticks {
+		moved := uint64(n - c.prevTicks[i])
+		cur[1] += moved
+		if i != 2 {
+			cur[0] += moved
+		}
+	}
 	out := &CPU{}
-	var sum float64
-	for _, l := range strings.Split(cmd("/bin/ps", "-A", "-o", "%cpu="), "\n") {
-		n, _ := strconv.ParseFloat(strings.TrimSpace(l), 64)
-		sum += n
+	if secs > 0 {
+		out.Usage = cpuUsage(cur, c.prevCPU)
 	}
-	if c.host != nil && c.host.Cores > 0 {
-		out.Usage = min(100, sum/float64(c.host.Cores))
-	}
+	c.prevCPU, c.prevTicks = cur, ticks
 	l := strings.Fields(strings.Trim(strings.TrimSpace(cmd("/usr/sbin/sysctl", "-n", "vm.loadavg")), "{}"))
 	for i := 0; i < 3 && i < len(l); i++ {
 		out.Load[i], _ = strconv.ParseFloat(l[i], 64)
@@ -154,23 +161,25 @@ func (c *Collector) network(secs float64) ([]Iface, error) {
 		if rx == 0 && tx == 0 && !strings.HasPrefix(name, "utun") {
 			continue
 		}
-		prev := c.prevNet[name]
-		c.prevNet[name] = [2]uint64{rx, tx}
-		out = append(out, Iface{Name: name, RX: rate(rx, prev[0], secs), TX: rate(tx, prev[1], secs), Addrs: addrs})
+		i := Iface{Name: name, Addrs: addrs, Virtual: strings.HasPrefix(name, "utun")}
+		i.RX, i.TX = c.netRates(name, rx, tx, secs)
+		out = append(out, i)
 	}
-	return out, nil
+	return markVirtual(out), nil
 }
 
 func (c *Collector) processes(secs float64) ([]Proc, error) {
 	data := cmd("/bin/ps", "-Ao", "pid=,ppid=,user=,etime=,time=,rss=,comm=")
-	var boot int64
-	if c.host != nil {
-		boot = c.host.BootTime
-	} else if raw, err := syscall.Sysctl("kern.boottime"); err == nil && len(raw) >= 8 {
-		// kern.boottime is a timeval; the first native word holds Unix seconds.
-		boot = int64(binary.NativeEndian.Uint64([]byte(raw)))
+	return c.psRows(data, time.Now().Unix(), bootTime(), secs), nil
+}
+
+func bootTime() int64 {
+	raw, err := syscall.Sysctl("kern.boottime")
+	if err != nil || len(raw) < 8 {
+		return 0
 	}
-	return c.psRows(data, time.Now().Unix(), boot, secs), nil
+	// kern.boottime is a timeval; the first native word holds Unix seconds.
+	return int64(binary.NativeEndian.Uint64([]byte(raw)))
 }
 
 func ports() ([]Port, error) {
