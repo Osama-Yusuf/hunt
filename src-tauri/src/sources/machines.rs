@@ -529,11 +529,17 @@ impl Machines {
         let (key_exists, cert_exists) = (exists(&p.key)?, exists(&p.cert)?);
         if key_exists != cert_exists { return Err(ApiErr::new(409, "Machine identity is incomplete. Restore the matching master key and certificate from backup.")); }
         if !key_exists {
-            let (k, ce) = (p.key.to_string_lossy().into_owned(), p.cert.to_string_lossy().into_owned());
+            // made aside, then moved in together: half an identity would lock Machines for good
+            let (new_key, new_cert) = (p.key.with_extension("pem.new"), p.cert.with_extension("pem.new"));
+            let (k, ce) = (new_key.to_string_lossy().into_owned(), new_cert.to_string_lossy().into_owned());
             let r = run("/usr/bin/openssl", &["req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1",
                 "-pkeyopt", "ec_param_enc:named_curve", "-nodes", // LibreSSL's default spells the curve out, which Go rejects
                 "-keyout", &k, "-out", &ce, "-days", "7300", "-subj", &subject(&hostname())], secs(10)).await;
             if r.code != 0 { return Err(ApiErr::new(500, format!("Could not create Hunt's key: {}", r.stderr))); }
+            let sync = |f: &Path| std::fs::File::open(f)?.sync_all();
+            sync(&new_key).and_then(|_| sync(&new_cert)).and_then(|_| std::fs::rename(&new_key, &p.key))
+                .and_then(|_| std::fs::rename(&new_cert, &p.cert).inspect_err(|_| { let _ = std::fs::remove_file(&p.key); }))
+                .map_err(|e| ApiErr::new(500, format!("Could not save Hunt's key: {e}")))?;
         }
         use std::os::unix::fs::PermissionsExt;
         let _ = std::fs::set_permissions(&p.key, std::fs::Permissions::from_mode(0o600));
