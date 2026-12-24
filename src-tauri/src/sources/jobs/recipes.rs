@@ -75,6 +75,7 @@ fn dest_dir(home: &Path, raw: &str) -> ApiResult<PathBuf> {
     let there = p.ancestors().find(|a| a.exists()).unwrap_or(Path::new("/"));
     let real = there.canonicalize().map_err(io)?;
     let full = match p.strip_prefix(there) { Ok(r) if !r.as_os_str().is_empty() => real.join(r), _ => real.clone() };
+    let full: PathBuf = full.components().collect(); // no // or /./ : the job compares it with what pwd says
     if !real.is_dir() { return Err(refuse("it isn't a folder")); }
     if let Ok(r) = full.strip_prefix("/Volumes") {
         // /Volumes/Macintosh HD resolved to / above; a volume that isn't there would become a plain folder

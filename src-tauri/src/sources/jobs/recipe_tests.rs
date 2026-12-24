@@ -168,6 +168,10 @@ fn a_backup_never_follows_a_swapped_folder() {
     assert!(o.code == 0 && o.stdout.contains("notes.txt") && !to.exists(), "a preview makes nothing: {}{}", o.stdout, o.stderr);
     assert_eq!(go(&j, &b.command).code, 0);
     assert_eq!(std::fs::read_to_string(to.join("notes.txt")).unwrap(), "mine");
+    for new in ["~/Backups/n1//deep", "~/Backups/n2/./deep/"] {
+        let c = j.recipe("backup", &json!({ "from": "~/Documents", "to": new }), false).unwrap().command;
+        for _ in 0..2 { let o = go(&j, &c); assert_eq!(o.code, 0, "{new}: {}{}", o.stdout, o.stderr); }
+    }
     std::fs::rename(&to, h.join("moved")).unwrap();
     std::os::unix::fs::symlink(&other, &to).unwrap();
     for cmd in [&b.command, &b.dry] { let o = go(&j, cmd); assert!(o.code == 1 && o.stdout.contains("The backup folder moved"), "{}{}", o.stdout, o.stderr); }
