@@ -829,7 +829,7 @@
     .stat-value.muted { color: var(--text-muted); }
     .status-dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: 9px; vertical-align: middle; }
     .status-dot.running { background: var(--green); box-shadow: 0 0 0 3px rgba(34,197,94,0.12); }
-    .status-dot.stopped { border: 1.5px solid var(--text-dim); }
+    .status-dot.stopped { background: transparent; border: 1.5px solid var(--text-dim); }
     tr.row-stopped td:not(.actions-cell) { opacity: 0.6; }
     tr.row-stopped:hover td { opacity: 1; }
     .path-gone { text-decoration: line-through; color: var(--text-dim); cursor: default; }

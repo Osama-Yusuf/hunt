@@ -93,3 +93,8 @@ test('the history hands the folder to the sheet and starts nothing itself', () =
   assert.match(source, /href = `\/\?tab=servers&start=\$\{encodeURIComponent\(dir\)\}`/);
   assert.doesNotMatch(source, /start-server/);
 });
+
+test('a stopped dot is hollow, on the ports and in the history', () => {
+  const css = read('public/css/dashboard.css');
+  assert.match(css, /\.status-dot\.stopped \{[^}]*background: transparent/);
+});
