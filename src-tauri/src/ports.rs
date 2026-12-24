@@ -488,12 +488,12 @@ mod tests {
         let t = Table::from([(pid, Proc { pid, name: "nc".into(), uid: unsafe { libc::getuid() }, nfiles: 64, ..Default::default() })]);
         let (mut seen, mut said) = (vec![], vec![]);
         show(true);
-        let mut last = s.scan(&t, &settings).await;
+        let mut last = s.scan(&t, &settings, true).await;
         seen.push(last.ports.len());
         for on in [false, true] {
             show(on);
             for _ in 0..3 {
-                let next = s.scan(&t, &settings).await;
+                let next = s.scan(&t, &settings, true).await;
                 said.extend(crate::state::port_changes(&last.ports, &next.ports, &next.hidden));
                 last = next;
             }
