@@ -444,7 +444,7 @@ impl Containers {
         find().ok_or_else(|| err(404, "That stack is gone"))
     }
 
-    fn socket(&self) -> String { self.conn.lock().unwrap().as_ref().map(|c| c.socket.clone()).unwrap_or_default() }
+    pub(super) fn socket(&self) -> String { self.conn.lock().unwrap().as_ref().map(|c| c.socket.clone()).unwrap_or_default() }
 
     /// `docker compose` for one stack. -p alone is enough to start, stop, restart or take down
     /// what's running; pulling and recreating needs the compose files it was started from.
@@ -505,7 +505,7 @@ impl Containers {
     }
 
     /// 2xx (and 304 "already stopped/started") is success; anything else is Docker's message
-    async fn call(&self, method: &str, path: &str, timeout: u64) -> ApiResult<Value> {
+    pub(super) async fn call(&self, method: &str, path: &str, timeout: u64) -> ApiResult<Value> {
         let conn = self.connect().await.ok_or_else(|| err(500, "Docker isn't running"))?;
         let (status, body) = api(&conn, method, path, timeout).await;
         if (200..300).contains(&status) || status == 304 { return Ok(body); }

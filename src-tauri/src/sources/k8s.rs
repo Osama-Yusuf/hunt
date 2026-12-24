@@ -1,8 +1,6 @@
 //! Kubernetes mode of the Containers tab: one resource type of one context and namespace, via kubectl.
-//! Read-only, and the kubeconfig is never written: the chosen context and namespace live here and go
-//! out as --context / -n by each fetch. kubectl runs only when a page asks: no polling, no shared selection.
-#[allow(dead_code)] // cluster management uses it next
-mod kubeconfig;
+//! Reading never writes the kubeconfig: the chosen context and namespace live here and go out as
+//! --context / -n by each fetch. Clusters made on this Mac are in k8s/clusters.rs. kubectl runs only when a page asks: no polling, no shared selection.
 use crate::state::Ctx;
 use crate::util::{find_bin, home, now_ms, run, ApiErr, ApiResult, Get};
 use serde_json::{json, Value};
@@ -10,6 +8,9 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Mutex;
 use std::time::{Duration, SystemTime};
+
+mod clusters;
+mod kubeconfig;
 
 const T: Duration = Duration::from_secs(8);
 /// describe (several API calls, each up to --request-timeout=12s) and logs
@@ -29,6 +30,7 @@ pub struct K8s {
     cfg: Mutex<Cfg>,
     /// context -> (when listed, its namespaces or the error), kept a minute
     ns: Mutex<HashMap<String, (i64, Result<Vec<String>, String>)>>,
+    clusters: clusters::Clusters,
 }
 
 fn kubeconfigs() -> Vec<PathBuf> {
@@ -219,7 +221,7 @@ fn classify(o: &crate::util::Out) -> Option<Fail> {
         || (has(&["context \""]) && has(&["\" does not exist"])) { Some(Fail::Config) }
     else if has(&["Unauthorized", "token", "provide credentials", "You must be logged in"]) { Some(Fail::Auth) }
     else if has(&["context deadline exceeded", "Client.Timeout exceeded", "TLS handshake timeout"]) { Some(Fail::Timeout) }
-    else if has(&["i/o timeout", "connection refused"]) { Some(Fail::Unreachable) }
+    else if has(&["i/o timeout", "connection refused", "was refused - did you specify"]) { Some(Fail::Unreachable) }
     else if has(&["Unable to connect", "x509", "no such host", "proxyconnect", "proxy"]) { Some(Fail::Network) }
     else if has(&["(NotFound)", "doesn't have a resource type", "not found", "is not valid for pod"]) { Some(Fail::NotFound) }
     else if o.code == -1 { Some(Fail::Timeout) } else { None }
@@ -346,10 +348,10 @@ pub fn logs_args(ctx: &str, ns: &str, pod: &str, container: &str, previous: bool
 const SINGULAR: [&str; 12] = ["Pod", "Deployment", "StatefulSet", "DaemonSet", "Job", "CronJob", "Service", "Ingress", "ConfigMap", "Secret", "Node", "Event"];
 
 impl K8s {
-    /// kubectl's path, looked up again at most every minute (or after a probe)
+    /// kubectl's path, kept a minute; while it's missing, looked for each time
     fn kubectl(&self) -> Option<String> {
         let mut b = self.bin.lock().unwrap();
-        if now_ms() - b.0 >= RECHECK_MS { *b = (now_ms(), find_bin("kubectl")); }
+        if b.1.is_none() || now_ms() - b.0 >= RECHECK_MS { *b = (now_ms(), find_bin("kubectl")); }
         b.1.clone()
     }
 
@@ -383,7 +385,7 @@ impl K8s {
         if c.demo { let d = crate::demo::get("k8s"); return Ok(json!({ "kubectl": true, "demo": true, "contexts": d["contexts"], "current": d["context"] })); }
         let Some(kc) = self.kubectl() else { return Ok(json!({ "kubectl": false })) };
         Ok(match self.config(&kc).await {
-            Ok((list, cur)) if list.is_empty() => { let f = no_contexts(); json!({ "kubectl": true, "contexts": [], "current": cur, "error": f["detail"], "fail": f }) }
+            Ok((list, cur)) if list.is_empty() => { let f = no_contexts(); json!({ "kubectl": true, "contexts": [], "none": true, "current": cur, "error": f["detail"], "fail": f }) }
             Ok((list, cur)) => json!({ "kubectl": true, "contexts": list, "current": cur }),
             Err(f) => json!({ "kubectl": true, "contexts": [], "error": f["detail"], "fail": f }),
         })
@@ -437,7 +439,9 @@ impl K8s {
     /// logs {context, namespace, pod, container?}: `kubectl logs -f`, read-only, pinned to the page's context.
     /// No container known: every container, each line prefixed.
     pub fn terminal(&self, c: &Ctx, p: &Value) -> ApiResult<Option<super::TermSpec>> {
-        if c.demo || p.str_of("kind") != "logs" { return Ok(None); }
+        if c.demo { return Ok(None); }
+        if p["install"].is_string() { return clusters::Clusters::install(p).map(Some); }
+        if p.str_of("kind") != "logs" { return Ok(None); }
         let (ctx, ns, pod, ct) = (p.str_of("context"), p.str_of("namespace"), p.str_of("pod"), p.str_of("container"));
         self.known_ctx(ctx)?;
         if ![ns, pod].iter().all(|x| crate::sources::containers::k8s_name(x)) || !(ct.is_empty() || crate::sources::containers::k8s_name(ct)) { return Err(ApiErr::bad("Unexpected pod name")); }
@@ -486,7 +490,7 @@ impl K8s {
     }
 
     pub(super) fn quiet(name: &str) -> bool {
-        matches!(name, "object" | "fetch" | "namespaces")
+        matches!(name, "object" | "fetch" | "namespaces") || name.starts_with("cluster")
     }
 
     /// fetch {kind, context?, namespace?, refresh?}: one scan, its rows in the answer.
@@ -494,6 +498,9 @@ impl K8s {
     pub async fn action(&self, c: &Ctx, name: &str, p: &Value) -> ApiResult<Value> {
         source_action! { name;
             "object" => self.object(c, p).await,
+            "clusters" if c.demo => Ok(clusters::demo()),
+            "clusterPlan" if c.demo => clusters::demo_plan(p),
+            n if n.starts_with("cluster") => self.clusters.action(self, c, n, p).await,
             "probe" => { let mut b = self.bin.lock().unwrap(); if b.1.is_none() { b.0 = 0; } Ok(json!({})) }
             "fetch" if c.demo => {
                 let d = crate::demo::get("k8s");
@@ -621,6 +628,7 @@ mod tests {
         assert!(eks["raw"].as_str().unwrap().contains("memcache.go"), "raw keeps everything");
         assert_eq!(k(1, "Unable to connect to the server: dial tcp: lookup api.example.com: no such host"), "network");
         assert_eq!(k(1, "dial tcp 10.0.0.1:443: connect: connection refused"), "network");
+        assert_eq!(k(1, "The connection to the server 127.0.0.1:60905 was refused - did you specify the right host or port?"), "network");
         assert_eq!(f(1, "Unable to connect to the server: tls: failed to verify certificate: x509: certificate signed by unknown authority")["title"], "Can't trust prod");
         let t = f(-1, "");
         assert_eq!((t["kind"].as_str(), t["detail"].as_str()), (Some("timeout"), Some("kubectl timed out")));

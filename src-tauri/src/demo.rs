@@ -395,7 +395,7 @@ pub fn read_action(source: &str, name: &str) -> bool {
         | ("jobs", "detail" | "probe" | "which" | "complete" | "dryrun" | "name" | "recipes" | "recipeCheck" | "recipeTry")
         | ("machines", "usage" | "portPhone" | "portHealth")
         | ("storage", "tree" | "clean")
-        | ("k8s", "fetch" | "object" | "namespaces" | "probe"))
+        | ("k8s", "fetch" | "object" | "namespaces" | "probe" | "clusters" | "clusterPlan"))
 }
 
 #[cfg(test)]
