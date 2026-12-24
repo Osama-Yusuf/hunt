@@ -738,7 +738,11 @@ impl Jobs {
         let tmp = real.with_extension("plist.hunt-tmp");
         let mode = std::fs::metadata(&real).map_or_else(|_| std::os::unix::fs::PermissionsExt::from_mode(0o644), |m| m.permissions());
         super::machines::write_private(&tmp, b).and_then(|_| std::fs::set_permissions(&tmp, mode)).and_then(|_| std::fs::rename(&tmp, &real))
-            .map_err(|e| { let _ = std::fs::remove_file(&tmp); io(e) })
+            .or_else(|e| {
+                let _ = std::fs::remove_file(&tmp);
+                // a folder that takes no new files, around a job that can still be changed
+                if e.kind() == std::io::ErrorKind::PermissionDenied && real.exists() { std::fs::write(&real, b) } else { Err(e) }
+            }).map_err(io)
     }
 
     /// A plist dict written as XML by `plutil -convert xml1`, through the same guard
@@ -1154,8 +1158,9 @@ impl Jobs {
             self.stopped(&label).map_err(|e| ApiErr::new(500, format!("Nothing was saved, and the job is off now: {}. Enable it again in a moment", e.msg)))?;
         }
         self.write_plist(&path, &d).and_then(|_| if loaded { self.load(&path) } else { self.lint(&path) }).map_err(|e| {
-            // the old plist may be half-written: put it back as it was, then load it again
-            match self.write("user", &path, Some(&cur)).and_then(|_| if loaded { self.load(&path) } else { Ok(()) }) {
+            // put it back as it was, then load it again. A disk too full to save has left it as it was
+            let back = if std::fs::read(&path).is_ok_and(|b| b == cur) { Ok(()) } else { self.write("user", &path, Some(&cur)) };
+            match back.and_then(|_| if loaded { self.load(&path) } else { Ok(()) }) {
                 Err(b) if loaded => ApiErr::new(500, format!("Nothing was saved, and the job is off now: {}. Loading it as it was failed too: {}", e.msg, b.msg)),
                 Err(b) => ApiErr::new(500, format!("{}. Putting its file back failed too: {}", e.msg, b.msg)),
                 Ok(()) => e,
@@ -1786,6 +1791,29 @@ mod tests {
         let id = row["id"].clone();
         j.last.lock().unwrap().push(row);
         (path, id)
+    }
+
+    #[test]
+    fn a_save_that_cannot_write_leaves_the_job_on() {
+        use std::os::unix::fs::PermissionsExt;
+        let (j, data, _, st) = launchd("nowrite");
+        let (path, id) = agent(&j, "com.t.a.plist");
+        let was = std::fs::read(&path).unwrap();
+        st.lock().unwrap().from = Some(path.clone());
+        let tmp = path.with_extension("plist.hunt-tmp");
+        std::fs::create_dir(&tmp).unwrap(); // the new file can't be written
+        assert!(j.save(&data, &json!({ "id": id, "command": "other" })).is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), was);
+        assert_eq!(st.lock().unwrap().from.as_deref(), Some(path.as_path()), "it's running as before");
+        std::fs::remove_dir(&tmp).unwrap();
+        // a folder that takes no new files still lets its own job be changed
+        let dir = path.parent().unwrap();
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o555)).unwrap();
+        let saved = j.save(&data, &json!({ "id": id, "command": "other" }));
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+        saved.unwrap();
+        assert!(std::fs::read_to_string(&path).unwrap().contains("other") && st.lock().unwrap().from.is_some());
+        std::fs::remove_dir_all(data.parent().unwrap()).unwrap();
     }
 
     #[test]
