@@ -1390,10 +1390,10 @@ test('worktree removal off-tab invalidates the cached listing', async () => {
   context.setTab('home');
   finish({});
   await removing;
-  replies.set(endpoint, { worktrees: [] });
+  replies.set(endpoint, { worktrees: [{ ...tree, path: '/demo/left' }] });
   context.setTab('coding');
   await settle();
-  assert.equal(document.querySelectorAll('#codingView .wt-name').length, 0);
+  assert.deepEqual(document.querySelectorAll('#codingView [data-path]').map(n => n.dataset.path), ['/demo/left'], 'the new list, at once');
 });
 
 test('perfcheck readiness waits for visible demo content before sampling each scenario', async t => {
