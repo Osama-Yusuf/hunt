@@ -220,16 +220,12 @@ func staysUp(p Paths) error {
 // agentPids names the processes running this agent. OpenRC calls it started while it crashes over and over,
 // so only the same process still being there says it stayed up. Linux only: empty on a Mac, where launchd knows
 func agentPids(bin string) string {
-	if real, err := filepath.EvalSymlinks(bin); err == nil {
-		bin = real
-	}
 	found := []string{}
-	exes, _ := filepath.Glob("/proc/[0-9]*/exe")
-	for _, exe := range exes {
-		cmd, _ := os.ReadFile(filepath.Join(filepath.Dir(exe), "cmdline"))
-		args := strings.Split(string(cmd), "\x00")
-		if to, err := os.Readlink(exe); err == nil && to == bin && len(args) > 1 && args[1] == "run" {
-			found = append(found, filepath.Base(filepath.Dir(exe)))
+	files, _ := filepath.Glob("/proc/[0-9]*/cmdline")
+	for _, file := range files {
+		cmd, _ := os.ReadFile(file) // not exe: a container's root may not read another user's
+		if args := strings.Split(string(cmd), "\x00"); len(args) > 1 && args[0] == bin && args[1] == "run" {
+			found = append(found, filepath.Base(filepath.Dir(file)))
 		}
 	}
 	return strings.Join(found, " ")

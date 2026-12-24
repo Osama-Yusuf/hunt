@@ -212,7 +212,7 @@ func listening(cfg *Config) bool {
 	if ip := net.ParseIP(host); host == "" || ip != nil && ip.IsUnspecified() {
 		host = "127.0.0.1"
 	}
-	for i := 0; i < 8; i++ {
+	for i := 0; i < 20; i++ {
 		if c, err := net.DialTimeout("tcp", net.JoinHostPort(host, port), time.Second); err == nil {
 			c.Close()
 			return true

@@ -85,7 +85,7 @@ func TestAnAgentStartedAgainIsAnotherProcess(t *testing.T) {
 	}
 	start := func() *exec.Cmd {
 		cmd := exec.Command(bin, "run")
-		cmd.Args = []string{"tail", "run", "-f", "/dev/null"}
+		cmd.Args = []string{bin, "run", "-f", "/dev/null"}
 		if err := cmd.Start(); err != nil {
 			t.Fatal(err)
 		}
