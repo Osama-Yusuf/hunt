@@ -76,16 +76,16 @@ func TestAnAgentStartedAgainIsAnotherProcess(t *testing.T) {
 		t.Skip("needs /proc")
 	}
 	bin := filepath.Join(t.TempDir(), "hunt-agent")
-	sleep, err := exec.LookPath("tail")
-	if err != nil {
-		t.Skip(err)
-	}
-	if err := copyProgram(sleep, bin); err != nil {
+	if err := copyProgram("/bin/sh", bin); err != nil {
 		t.Fatal(err)
 	}
+	fixtureFile(t, filepath.Join(filepath.Dir(bin), "run"), "read wait", 0644) // what "sh run" runs
 	start := func() *exec.Cmd {
 		cmd := exec.Command(bin, "run")
-		cmd.Args = []string{bin, "run", "-f", "/dev/null"}
+		cmd.Dir = filepath.Dir(bin)
+		if _, err := cmd.StdinPipe(); err != nil {
+			t.Fatal(err)
+		}
 		if err := cmd.Start(); err != nil {
 			t.Fatal(err)
 		}
