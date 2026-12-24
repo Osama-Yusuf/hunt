@@ -16,6 +16,7 @@ const run = (...args) => { const r = spawnSync(helper, args, { encoding: 'utf8',
 
 test.before(() => {
   if (skip) return;
+  process.env.HOME = process.env.HUNT_STORAGE_ROOT = dir; // for the helpers it starts
   const make = at('make');
   execFileSync('swiftc', ['-suppress-warnings', path.join(__dirname, 'fixtures/make-media.swift'), '-o', make]);
   execFileSync(make, [dir], { timeout: 120000 });
@@ -44,6 +45,15 @@ test('a video keeps its shape, length, both sound tracks, dates and permissions'
     assert.ok(langs.length === 2 && langs[0] === langs[1], `the language menu: ${langs}`);
     const s = fs.statSync(out);
     assert.deepEqual([s.mtimeMs, s.mode & 0o777], [1.5e12, 0o600]);
+  }
+});
+
+test('sound may outlast the picture, or start before it', { skip }, () => {
+  for (const name of ['sound-longer', 'picture-late']) {
+    const from = at(`${name}.mov`), out = at(`${name}-small.mov`), tried = run('try', from, 'smaller', dir), made = run('compress', from, out, 'smaller');
+    assert.ok(tried.size > 0 && fs.statSync(tried.before).size, `${name}: ${JSON.stringify(tried)}`);
+    assert.equal(made.done, true, `${name}: ${made.error}`);
+    assert.ok(Math.abs(run('probe', out).duration - 6) < 0.15, name);
   }
 });
 

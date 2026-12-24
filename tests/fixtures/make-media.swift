@@ -73,6 +73,21 @@ writer.finishWriting { done.signal() }
 done.wait()
 guard writer.status == .completed else { fatalError("\(writer.error!)") }
 
+// the same clip with sound that goes on after the picture, and with a picture that starts late
+let clip = AVURLAsset(url: dir.appendingPathComponent("clip.mov"))
+for (name, from) in [("sound-longer", 0.0), ("picture-late", 1.5)] {
+  let mix = AVMutableComposition(), whole = CMTimeRange(start: .zero, duration: CMTime(seconds: 3, preferredTimescale: 600))
+  let (v, a) = (try await clip.loadTracks(withMediaType: .video)[0], try await clip.loadTracks(withMediaType: .audio)[0])
+  try mix.addMutableTrack(withMediaType: .video, preferredTrackID: 0)!.insertTimeRange(whole, of: v, at: CMTime(seconds: from, preferredTimescale: 600))
+  let sound = mix.addMutableTrack(withMediaType: .audio, preferredTrackID: 0)!
+  try sound.insertTimeRange(whole, of: a, at: .zero)
+  try sound.insertTimeRange(whole, of: a, at: whole.end)
+  let out = AVAssetExportSession(asset: mix, presetName: AVAssetExportPresetPassthrough)!
+  out.outputURL = dir.appendingPathComponent(name + ".mov"); out.outputFileType = .mov
+  await out.export()
+  guard out.status == .completed else { fatalError("\(name): \(out.error!)") }
+}
+
 let space = CGColorSpace(name: CGColorSpace.displayP3)!
 let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4, space: space, bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)!
 grain(ctx.data!.assumingMemoryBound(to: UInt8.self), w * 4, 3)
