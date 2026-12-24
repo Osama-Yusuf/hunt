@@ -15,7 +15,6 @@ Ordered by what should happen next. Score = impact (1-5) x urgency (1-5), with a
 
 | # | Item | Score | Why |
 |---|------|-------|-----|
-| 11 | Alerts and notifications (Mac, ntfy, Discord, Slack, webhook, Uptime Kuma push), offline machine alerts, pinned port up/down | 15 | Milestone 3 |
 | 32 | Check on real hardware: compression with Dolby Vision and gain map photos, recipes under launchd and cron, app installs on Docker Desktop and Colima, a Touch ID agent update | 14 | Shipped with these untested |
 | 28 | Create a 1280×640 social preview image | 12 | Show the port lookup when someone shares the repo |
 | 29 | Post a Show HN launch | 12 | Introduce the app with the port 3000 demo |
@@ -38,6 +37,7 @@ Ordered by what should happen next. Score = impact (1-5) x urgency (1-5), with a
 
 | Backlog # | Item | PRs |
 |---|------|-----|
+| 11 | Alerts on the Mac and through ntfy, Discord, Slack, a webhook or Uptime Kuma: machines offline, pinned ports down, high CPU or memory, a full disk, plan limits | #208 |
 | 13 | Large files in Storage, and Compress with presets and a before and after preview | #186 to #189 |
 | 7, 24 | Create and manage local Kubernetes clusters | #183 to #185 |
 | 15, 24 | App store for self-hosted apps in Containers | #179, #180 |

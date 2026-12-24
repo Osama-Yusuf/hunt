@@ -41,6 +41,7 @@ async function openSettings() {
   $('weeklyClean').checked = currentSettings.weeklyClean === true;
   $('autoUpdateToggle').checked = currentSettings.autoUpdate !== false;
   $('tmuxOpen').value = currentSettings.tmuxOpen === 'terminal' ? 'terminal' : 'hunt';
+  if (typeof HuntAlerts !== 'undefined') HuntAlerts.load(); // Mac only
   fillAgentSettings();
   loadAgentModels();
   editors = await fetch('/api/editors').then(r => r.json()).catch(() => []);

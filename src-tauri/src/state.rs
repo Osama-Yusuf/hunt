@@ -121,13 +121,15 @@ pub struct Ctx {
     ports_poke: Notify,
     pub claude: crate::detect::ClaudeStates,
     pub hub: Hub,
-    /// plain HTTP to this Mac's own servers: no proxy, no redirects
+    /// plain HTTP to this Mac's own servers, and alerts to the channels you add: no proxy, no redirects
     pub local_http: reqwest::Client,
     /// HTTPS to GitHub and the plan-usage services
     pub http: reqwest::Client,
     pub sources: crate::sources::Sources,
     /// what used the Mac each minute, for averages over an hour or a day
     pub usage: crate::usage::Usage,
+    #[cfg(target_os = "macos")]
+    pub alerts: crate::alerts::Alerts,
 }
 
 static CTX: OnceLock<Ctx> = OnceLock::new();
@@ -138,7 +140,9 @@ static NOTIFY: OnceLock<Notifier> = OnceLock::new();
 /// How the app shows a notification; `serve` has none (a browser page notifies itself)
 pub fn set_notifier(f: impl Fn(&str, &str) + Send + Sync + 'static) { let _ = NOTIFY.set(Box::new(f)); }
 
-fn notify(title: &str, body: &str) { if let Some(f) = NOTIFY.get() { f(title, body); } }
+pub(crate) fn notify(title: &str, body: &str) { if let Some(f) = NOTIFY.get() { f(title, body); } }
+#[cfg(target_os = "macos")]
+pub(crate) fn can_notify() -> bool { NOTIFY.get().is_some() }
 
 /// Ports that came up or went down since the last scan, as notifications. The scan only lists a
 /// port after it survived 2 scans and drops it after 2 misses, so these are real changes.
@@ -181,10 +185,13 @@ fn build_ctx(res: PathBuf, data: PathBuf, settings_file: PathBuf, demo: bool) ->
         ports_poke: Notify::new(),
         claude: Default::default(),
         hub: Hub::new(),
-        local_http: reqwest::Client::builder().no_proxy().redirect(reqwest::redirect::Policy::none()).build().expect("http client"),
+        // its own limit on connecting tells an alert that never left from one that may have arrived
+        local_http: reqwest::Client::builder().no_proxy().connect_timeout(Duration::from_secs(5)).redirect(reqwest::redirect::Policy::none()).build().expect("http client"),
         http: reqwest::Client::builder().user_agent("Hunt").timeout(Duration::from_secs(10)).build().expect("https client"),
         sources: crate::sources::Sources::default(),
         usage: Default::default(),
+        #[cfg(target_os = "macos")]
+        alerts: Default::default(),
     }
 }
 
@@ -291,7 +298,11 @@ impl Ctx {
             self.scanner.reprobe(&self.live(), self.hub.clients() > 0); // a probe GETs the dev server's page
             if tick % 6 == 0 {
                 self.claude.prune(&self.table()); self.reap_idle();
-                if machine_minutes.as_ref().is_none_or(|t| t.is_finished()) { machine_minutes = Some(tokio::spawn(self.sources.machines.record_minutes(self))); }
+                if machine_minutes.as_ref().is_none_or(|t| t.is_finished()) { machine_minutes = Some(tokio::spawn(async move {
+                    self.sources.machines.record_minutes(self).await;
+                    #[cfg(target_os = "macos")]
+                    self.alerts.tick(self).await;
+                })); }
                 self.usage.record(self).await;
                 tokio::spawn(self.sources.storage.auto(self, notify));
             }

@@ -14,6 +14,7 @@
   <link rel="stylesheet" href="/css/app-market.css" />
   <link rel="stylesheet" href="/css/recipes.css" />
   <link rel="stylesheet" href="/css/orb.css" />
+  <link rel="stylesheet" href="/css/alerts.css" />
   <link rel="stylesheet" href="/css/palettes.css" />
   <link rel="stylesheet" href="/vendor/xterm/xterm.css" />
 </head>
@@ -236,6 +237,7 @@
           <div class="settings-nav-title">Settings</div>
             <button data-pane="general"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg><span>General</span></button>
             <button data-pane="appearance"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 1 0 18Z" fill="currentColor"/></svg><span>Appearance</span></button>
+            <button data-pane="alerts"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 2.5 20h19z"/><path d="M12 10v4M12 17h.01"/></svg><span>Alerts</span></button>
             <button data-pane="tabs"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M9 4v5"/></svg><span>Tabs</span></button>
             <button data-pane="detection"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg><span>Detection</span></button>
             <button data-pane="grouping"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg><span>Grouping</span></button>
@@ -306,6 +308,12 @@
                 </label>
               </div>
             </fieldset>
+          </section>
+
+          <section class="settings-pane" data-pane="alerts">
+            <h3 class="pane-title">Alerts</h3>
+            <p class="pane-desc">Hear about a problem once, and once more when it's over. Off until you pick something.</p>
+            <div id="alertsBody"></div>
           </section>
 
           <section class="settings-pane" data-pane="tabs">
@@ -514,6 +522,7 @@
   <script src="/js/view-helpers.js"></script>
   <script src="/js/view-registry.js"></script>
   <script src="/js/views/servers.js"></script>
+  <script src="/js/alerts.js"></script>
   <script src="/js/settings.js"></script>
   <script src="/js/dashboard.js"></script>
   <script src="/js/onboarding.js"></script>
