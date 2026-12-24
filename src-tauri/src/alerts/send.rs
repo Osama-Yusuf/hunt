@@ -148,7 +148,7 @@ fn unreachable(e: &reqwest::Error, host: &str) -> Fail {
     let mut why: Option<&dyn std::error::Error> = std::error::Error::source(e);
     let mut cert = false;
     while let Some(s) = why { cert |= s.to_string().to_lowercase().contains("certificate"); why = s.source(); }
-    let f = fail(if e.is_timeout() { format!("{host} didn't answer in time") } else if cert { format!("{host}'s certificate isn't trusted by this Mac") } else { format!("Couldn't reach {host}") }, true);
+    let f = fail(if e.is_timeout() && !e.is_connect() { format!("{host} didn't answer in time") } else if cert { format!("{host}'s certificate isn't trusted by this Mac") } else { format!("Couldn't reach {host}") }, true);
     Fail { maybe: !e.is_connect(), ..f } // once connected, the message was on its way
 }
 
@@ -187,7 +187,7 @@ async fn deliver(http: &reqwest::Client, s: Service, u: Url, token: &str, body: 
     let name = host(&u);
     if u.scheme() == "https" { return post(http, s, u, &name, None, token, body).await; }
     let mut last = Err(fail(format!("Couldn't reach {name}"), true));
-    // localhost is ::1 and 127.0.0.1, and a server may listen on one of them
+    // localhost is ::1 and 127.0.0.1, and a server may listen on one of them; a name may keep a dead address too
     for a in on_lan(&u).await?.into_iter().take(3) {
         let mut target = u.clone();
         let _ = target.set_ip_host(a.ip());
@@ -351,7 +351,7 @@ pub(super) mod tests {
         assert!(slow.maybe && slow.again && slow.msg.contains("in time"), "{slow:?}");
         tokio::time::resume();
         let never_open = cut("https", async |mut s| { read(&mut s).await; tokio::time::pause(); std::future::pending::<()>().await }).await;
-        assert!(!never_open.maybe && never_open.again && never_open.msg.contains("in time"), "{never_open:?}");
+        assert!(!never_open.maybe && never_open.again && never_open.msg.contains("Couldn't reach"), "deliver tries a name's next address on this: {never_open:?}");
         tokio::time::resume();
         assert!(!message(&http(), Service::Webhook, "http://127.0.0.1:1/x", "", &test_message(0)).await.unwrap_err().maybe);
         for (status, maybe) in [(302, true), (504, true), (403, false), (429, false), (503, false)] { assert_eq!(refused(Service::Webhook, status, "h").maybe, maybe, "{status}"); }
