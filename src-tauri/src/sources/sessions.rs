@@ -314,10 +314,12 @@ fn enrich(c: &Ctx, s: &Raw, t: &crate::table::Table, kids: &HashMap<i32, Vec<i32
 // Targets use "=name": a bare name also matches other sessions by prefix.
 // Fields are tab-separated because session names may contain spaces.
 async fn tmux_list(bin: &str) -> Result<Vec<Raw>, String> {
-    let s = run(bin, &["list-sessions", "-F", "#{session_name}\t#{session_created}\t#{session_activity}\t#{session_attached}\t#{session_windows}"], secs(10)).await;
-    if s.code != 0 { return Ok(vec![]); } // no tmux server running
-    let p = run(bin, &["list-panes", "-a", "-F", "#{session_name}\t#{window_index}.#{pane_index}\t#{pane_pid}\t#{pane_current_path}\t#{window_active}\t#{pane_active}"], secs(10)).await;
-    Ok(tmux_parse(&s.stdout, &p.stdout))
+    // one command for both lists, told apart by their first letter
+    let r = run(bin, &["list-sessions", "-F", "s#{session_name}\t#{session_created}\t#{session_activity}\t#{session_attached}\t#{session_windows}", ";",
+        "list-panes", "-a", "-F", "p#{session_name}\t#{window_index}.#{pane_index}\t#{pane_pid}\t#{pane_current_path}\t#{window_active}\t#{pane_active}"], secs(10)).await;
+    if r.code != 0 { return Ok(vec![]); } // no tmux server running
+    let of = |kind: char| lines(&r.stdout).filter_map(|l| l.strip_prefix(kind)).collect::<Vec<_>>().join("\n");
+    Ok(tmux_parse(&of('s'), &of('p')))
 }
 
 pub fn tmux_parse(sessions: &str, panes: &str) -> Vec<Raw> {
@@ -600,6 +602,14 @@ mod tests {
         std::fs::remove_dir_all(&sockets).unwrap();
         s.screen_list(&bin).await;
         assert_eq!(starts(), 4, "a missing folder says nothing, so ask");
+    }
+    #[tokio::test]
+    async fn tmux_lists_sessions_and_panes_in_one_start() {
+        let dir = tempfile::tempdir().unwrap();
+        let (bin, starts) = counted(dir.path(), "spanes\\t1\\t2\\t1\\t1\\nssp ace\\t3\\t4\\t0\\t1\\nppanes\\t0.0\\t42\\t/a\\t1\\t1\\npsp ace\\t1.0\\t43\\t/b\\t1\\t1\\n");
+        let v = tmux_list(&bin).await.unwrap();
+        assert_eq!(v.iter().map(|s| (s.name.as_str(), s.root_pids[0], s.cwd.as_deref().unwrap())).collect::<Vec<_>>(), [("panes", 42, "/a"), ("sp ace", 43, "/b")]);
+        assert_eq!(starts(), 1);
     }
     #[test]
     fn rex_keeps_block_to_window_mapping() {
