@@ -38,9 +38,9 @@ fi
 npm run -s build:prep
 if [ -n "$ID" ]; then
   export APPLE_SIGNING_IDENTITY="$ID"
-  # Tauri signs the app and its main binary but not this helper in Resources; notarization needs it signed too
+  # Tauri signs the app and its main binary but not these helpers in Resources; notarization needs them signed too
   if [ -n "$DEVID" ]; then TS=--timestamp; else TS=--timestamp=none; fi # Apple timestamps only its own certificates
-  codesign --force --options runtime "$TS" -s "$ID" native/hunt-key
+  codesign --force --options runtime "$TS" -s "$ID" native/hunt-key native/hunt-media
   codesign --force --options runtime "$TS" -s "$ID" build/LoginMigration.app
 fi
 [ "$(uname -m)" = arm64 ] || { echo "Build on Apple silicon: the release is arm64"; exit 1; }
