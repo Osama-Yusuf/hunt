@@ -153,7 +153,7 @@ impl Usage {
             disk: t.values().filter_map(|p| Some((p.pid, (p.started_at, p.disk_total?)))).collect(),
         };
         // with no page in view the app and agent lists aren't kept up: refresh them for the grouping
-        if !c.hub.watched() { for id in ["apps", "coding"] { c.sources.poll(c, id).await; } }
+        if crate::sources::asleep("apps", c.hub.clients(), c.hub.watched()) { for id in ["apps", "coding"] { c.sources.poll(c, id).await; } }
         let current = self.generation.lock().unwrap();
         if *current != generation { return None; }
         let mut g = self.prev.lock().unwrap();

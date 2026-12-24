@@ -168,7 +168,7 @@ impl Sources {
 
     fn interval(&self, id: &str, watched: bool) -> Duration {
         Duration::from_millis(match id {
-            "coding" if !watched => 5000, // Home's alerts read it, every 5 s
+            "sessions" | "coding" if !watched => 5000, // Home's alerts read both, every 5 s
             "sessions" | "coding" => 2000,
             "apps" | "machines" => 3000,
             "home" => if self.home.warming() { 1000 } else { 5000 },
@@ -214,10 +214,12 @@ impl Sources {
     pub async fn run(&'static self, c: &'static Ctx, id: &'static str) {
         let i = idx(id).unwrap();
         loop {
+            // taken before anything is decided: a page that comes back meanwhile still counts
+            let (joined, shown) = (c.hub.joined.notified(), c.hub.shown.notified());
             // k8s publishes only kubectl and the contexts, when a probe asks: rows go back in each fetch's own answer
             if id == "k8s" { self.pokes[i].notified().await; }
             else if asleep(id, c.hub.clients(), c.hub.watched()) || TAB_GATED.contains(&id) && c.settings.tab_hidden(id) {
-                tokio::select! { _ = c.hub.joined.notified() => {}, _ = self.pokes[i].notified() => {} }
+                tokio::select! { _ = joined => {}, _ = shown => {}, _ = self.pokes[i].notified() => {} }
                 continue;
             }
             self.poll(c, id).await;
@@ -225,15 +227,19 @@ impl Sources {
             tokio::select! {
                 _ = tokio::time::sleep(self.interval(id, c.hub.watched())) => {}
                 _ = self.pokes[i].notified() => {}
-                _ = c.hub.joined.notified() => {}
+                _ = joined => {}
+                _ = shown, if slowed(id) => {}
             }
         }
     }
 }
 
 /// Nobody needs this source now. A covered page still tells of finished agents and plan limits, and
-/// Home's alerts and the charts need their readings; these two only fill lists, read again on return.
-fn asleep(id: &str, clients: usize, watched: bool) -> bool { clients == 0 || !watched && matches!(id, "sessions" | "apps") }
+/// Home's alerts and the charts need their readings; the app list only fills the screen.
+pub(crate) fn asleep(id: &str, clients: usize, watched: bool) -> bool { clients == 0 || !watched && id == "apps" }
+
+/// Read less often, or not at all, while the page is covered: read again as it returns
+fn slowed(id: &str) -> bool { matches!(id, "sessions" | "apps" | "coding") }
 
 /// The error sources return for an id that isn't in their last scan
 pub fn gone(msg: &str) -> ApiErr { ApiErr::gone(msg) }
@@ -245,11 +251,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_covered_page_pauses_only_the_lists() {
+    fn a_covered_page_pauses_only_the_app_list() {
+        let s = Sources::default();
         for id in IDS {
             assert!(asleep(id, 0, false), "{id} with no page");
             assert!(!asleep(id, 1, true), "{id} in view");
-            assert_eq!(asleep(id, 1, false), ["sessions", "apps"].contains(&id), "{id} covered");
+            assert_eq!(asleep(id, 1, false), id == "apps", "{id} covered");
+            assert!(s.interval(id, false) <= s.interval(id, true).max(Duration::from_secs(5)), "{id}: Home reads every 5 s");
+            assert!(slowed(id) || s.interval(id, false) == s.interval(id, true), "{id} is read again on return");
         }
     }
 

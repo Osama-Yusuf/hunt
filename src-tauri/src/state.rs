@@ -17,33 +17,47 @@ use tokio::sync::{broadcast, Notify};
 pub struct Hub {
     tx: broadcast::Sender<Arc<str>>,
     clients: AtomicUsize,
-    /// the ones whose window is covered, minimised or on another space
-    hidden: AtomicUsize,
-    /// a page connected or came back into view while nobody was looking: refresh everything now
+    /// the ones in view: not covered, minimised or on another space
+    seen: AtomicUsize,
+    /// a page connected while there was none: refresh everything now
     pub joined: Notify,
+    /// a page is in view again: refresh what was slowed down meanwhile
+    pub shown: Notify,
 }
 
 impl Hub {
-    fn new() -> Self { Hub { tx: broadcast::channel(256).0, clients: AtomicUsize::new(0), hidden: AtomicUsize::new(0), joined: Notify::new() } }
+    fn new() -> Self { Hub { tx: broadcast::channel(256).0, clients: AtomicUsize::new(0), seen: AtomicUsize::new(0), joined: Notify::new(), shown: Notify::new() } }
     pub fn send(&self, msg: impl Into<Arc<str>>) { let _ = self.tx.send(msg.into()); }
     pub fn subscribe(&self) -> broadcast::Receiver<Arc<str>> { self.tx.subscribe() }
     pub fn clients(&self) -> usize { self.clients.load(Ordering::SeqCst) }
-    pub fn connect(&self) {
-        let watched = self.watched();
-        self.clients.fetch_add(1, Ordering::SeqCst);
-        if !watched { self.joined.notify_waiters(); }
-    }
-    pub fn disconnect(&self, hidden: bool) {
-        self.clients.fetch_sub(1, Ordering::SeqCst);
-        if hidden { self.hidden.fetch_sub(1, Ordering::SeqCst); }
-    }
     /// Someone can see a page: what only fills the screen is worth reading
-    pub fn watched(&self) -> bool { self.clients() > self.hidden.load(Ordering::SeqCst) }
-    /// A connected page was covered, or came back; coming back refreshes everything now
-    pub fn set_hidden(&self, hidden: bool) {
-        if hidden { self.hidden.fetch_add(1, Ordering::SeqCst); return; }
-        self.hidden.fetch_sub(1, Ordering::SeqCst);
-        self.joined.notify_waiters();
+    pub fn watched(&self) -> bool { self.seen.load(Ordering::SeqCst) > 0 }
+    pub fn connect(&self) -> Page<'_> {
+        let watched = self.seen.fetch_add(1, Ordering::SeqCst) > 0;
+        if self.clients.fetch_add(1, Ordering::SeqCst) == 0 { self.joined.notify_waiters(); }
+        if !watched { self.shown.notify_waiters(); }
+        Page { hub: self, hidden: false }
+    }
+}
+
+/// One connected page, until it's dropped
+pub struct Page<'a> { hub: &'a Hub, hidden: bool }
+
+impl Page<'_> {
+    /// The page's word that its window was covered or came back; the same word twice counts once
+    pub fn hidden(&mut self, hidden: Option<bool>) {
+        let Some(hidden) = hidden.filter(|h| *h != self.hidden) else { return };
+        self.hidden = hidden;
+        if hidden { self.hub.seen.fetch_sub(1, Ordering::SeqCst); return; }
+        self.hub.seen.fetch_add(1, Ordering::SeqCst);
+        self.hub.shown.notify_waiters();
+    }
+}
+
+impl Drop for Page<'_> {
+    fn drop(&mut self) {
+        if !self.hidden { self.hub.seen.fetch_sub(1, Ordering::SeqCst); }
+        self.hub.clients.fetch_sub(1, Ordering::SeqCst);
     }
 }
 
@@ -52,19 +66,40 @@ impl Hub {
 async fn a_covered_page_is_connected_but_not_watched() {
     use futures_util::FutureExt;
     let h = Hub::new();
-    let woken = |act: &dyn Fn()| { let mut n = Box::pin(h.joined.notified()); n.as_mut().enable(); act(); n.now_or_never().is_some() };
-    assert!(woken(&|| h.connect()) && h.watched());
-    assert!(!woken(&|| h.set_hidden(true)));
-    assert_eq!((h.clients(), h.watched()), (1, false));
-    assert!(woken(&|| h.connect()) && h.watched(), "a second page, in view");
-    h.disconnect(false);
+    // (everything was asked for, what was slowed was asked for) while `act` ran
+    macro_rules! woken { ($act:expr) => {{
+        let (mut j, mut s) = (Box::pin(h.joined.notified()), Box::pin(h.shown.notified()));
+        j.as_mut().enable(); s.as_mut().enable();
+        let r = $act;
+        (r, (j.now_or_never().is_some(), s.now_or_never().is_some()))
+    }} }
+    let (mut a, w) = woken!(h.connect());
+    assert_eq!((w, h.watched()), ((true, true), true));
+    let ((), w) = woken!({ a.hidden(Some(true)); a.hidden(Some(true)); a.hidden(None) });
+    assert_eq!((w, h.clients(), h.watched()), ((false, false), 1, false));
+    let (b, w) = woken!(h.connect());
+    assert_eq!((w, h.watched()), ((false, true), true), "a second page, in view");
+    drop(b);
     assert!(!h.watched());
-    assert!(woken(&|| h.set_hidden(false)) && h.watched());
-    h.set_hidden(true);
-    h.disconnect(true); // closed while covered: the next page starts clean
-    assert!(!h.watched());
-    h.connect();
+    let ((), w) = woken!(a.hidden(Some(false)));
+    assert_eq!((w, h.watched()), ((false, true), true), "back in view: plan limits aren't asked for again");
+    a.hidden(Some(true));
+    drop(a); // closed while covered: the next page starts clean
+    assert_eq!((h.clients(), h.seen.load(Ordering::SeqCst)), (0, 0));
+    let _c = h.connect();
     assert!(h.watched());
+}
+
+#[cfg(test)]
+#[test]
+fn a_page_in_view_stays_watched_while_a_covered_one_closes() {
+    let h = Hub::new();
+    let _view = h.connect();
+    let done = std::sync::atomic::AtomicBool::new(false);
+    std::thread::scope(|t| {
+        t.spawn(|| { for _ in 0..200_000 { h.connect().hidden(Some(true)); } done.store(true, Ordering::SeqCst); });
+        while !done.load(Ordering::SeqCst) { assert!(h.watched()); }
+    });
 }
 
 pub struct Ctx {
