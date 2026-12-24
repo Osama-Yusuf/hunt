@@ -378,7 +378,10 @@ impl AgentReleaseCache {
 
 #[derive(Default)]
 pub struct Machines {
-    paired: Mutex<Option<Arc<[Value]>>>,
+    paired: Arc<Mutex<Option<Arc<[Value]>>>>,
+    /// machines waiting to pair, by id: the attempt under way, and what the last one said
+    pairing: Mutex<HashMap<String, tokio::task::JoinHandle<()>>>,
+    notes: Arc<Mutex<HashMap<String, String>>>,
     master: Mutex<Option<Arc<Master>>>,
     live: Mutex<HashMap<String, Live>>,
     agent_release: Arc<Mutex<AgentReleaseCache>>,
@@ -586,7 +589,7 @@ impl Machines {
 
     /// A pending machine: try to pair. Succeeds once the agent is installed and reachable.
     /// Ok(None) = paired; Ok(Some(note)) = not yet.
-    async fn try_pair(&self, master: &Master, m: &mut Value) -> ApiResult<Option<String>> {
+    async fn try_pair(master: &Master, m: &mut Value) -> ApiResult<Option<String>> {
         let token = m.str_of("token").to_string();
         let client = pin::client(master, None).map_err(|e| ApiErr::new(500, e))?;
         let hint: String = token.chars().take(8).collect();
@@ -632,37 +635,54 @@ impl Machines {
         version
     }
 
+    /// One attempt at a time for each machine that isn't paired yet, apart from the scan: a host that
+    /// doesn't answer holds up nothing, and an attempt saves its own result, as the token works once.
+    fn pair_pending(&self, c: &Ctx, master: &Arc<Master>, list: &[Value]) {
+        let waiting: Vec<&Value> = list.iter().filter(|m| !has(m, "agentFp")).collect();
+        let known = |id: &String| waiting.iter().any(|m| m.str_of("id") == id);
+        self.notes.lock().unwrap().retain(|id, _| known(id));
+        let mut tasks = self.pairing.lock().unwrap();
+        tasks.retain(|_, t| !t.is_finished());
+        for m in waiting {
+            let id = m.str_of("id").to_string();
+            if tasks.contains_key(&id) { continue; }
+            let (before, mut m) = (m.clone(), m.clone());
+            let (master, data, paired, notes) = (master.clone(), c.data.clone(), self.paired.clone(), self.notes.clone());
+            tasks.insert(id.clone(), tokio::spawn(async move {
+                let note = match Self::try_pair(&master, &mut m).await {
+                    Ok(None) => {
+                        let mut paired = paired.lock().unwrap();
+                        let mut list = load(&data);
+                        merge_pairings(&mut list, vec![(before, m)]);
+                        save_locked(&data, &list, &mut paired).err().map(|e| e.msg)
+                    }
+                    Ok(note) => note,
+                    Err(e) => Some(e.msg),
+                };
+                let mut notes = notes.lock().unwrap();
+                match note { Some(n) => { notes.insert(id, n); } None => { notes.remove(&id); } }
+            }));
+        }
+    }
+
     pub async fn scan(&self, c: &Ctx) -> ApiResult<Value> {
         if c.demo { let mut d = c.demo_data.get("machines"); d["demo"] = json!(true); return Ok(d); }
         let master = self.master(c).await?;
         let mut list = load(&c.data);
         let now = now_ms();
-        // pending machines pair first (rare, and pairing writes the list)
-        let mut pending: HashMap<String, String> = HashMap::new();
-        let mut results = Vec::new();
-        for m in list.iter_mut().filter(|m| !has(m, "agentFp")) {
-            let before = m.clone();
-            match self.try_pair(&master, m).await? {
-                Some(note) => { pending.insert(m.str_of("id").to_string(), note); }
-                None if *m != before => results.push((before, m.clone())),
-                None => {}
-            }
+        self.pair_pending(c, &master, &list);
+        let polls: Vec<_> = list.iter().filter(|m| has(m, "agentFp") && m["confirmed"] != json!(false)).map(|m| self.poll(&master, m, now)).collect();
+        if polls.is_empty() {
+            let tasks: Vec<_> = self.pairing.lock().unwrap().drain().map(|(_, t)| t).collect();
+            futures_util::future::join_all(tasks).await; // nobody else is waiting for this scan
         }
-        if !results.is_empty() {
-            let mut paired = self.paired.lock().unwrap();
-            list = load(&c.data);
-            merge_pairings(&mut list, results);
-            save_locked(&c.data, &list, &mut paired)?;
-        }
-        let polls = list.iter().filter(|m| has(m, "agentFp") && m["confirmed"] != json!(false)).map(|m| self.poll(&master, m, now));
         futures_util::future::join_all(polls).await;
-        if let Some(current) = self.paired.lock().unwrap().as_deref() {
-            for m in &mut list {
-                if let Some(saved) = current.iter().find(|v| v["id"] == m["id"]) {
-                    m["portPins"] = saved["portPins"].clone();
-                }
-            }
+        let saved = load(&c.data); // what paired, or was pinned, meanwhile
+        for m in &mut list {
+            let Some(s) = saved.iter().find(|s| s["id"] == m["id"]) else { continue };
+            if has(m, "agentFp") { m["portPins"] = s["portPins"].clone(); } else { *m = s.clone(); }
         }
+        let pending = self.notes.lock().unwrap().clone();
         let out: Vec<Value> = list.iter().map(|m| self.entry(c, &master, m, pending.get(m.str_of("id")), now)).collect();
         let latest = if out.iter().any(|m| m["snap"]["version"].is_string()) { self.latest_agent_version(c) } else { None };
         Ok(json!({ "masterFp": master.fp, "machines": out, "latestAgentVersion": latest }))
@@ -1667,6 +1687,64 @@ mod tests {
         };
         assert_eq!(types(&[840, 837, 3, 0]), Vec::<String>::new(), "two short looks, 14 minutes apart");
         assert_eq!(types(&(0..=14).rev().map(|m| m * 60).collect::<Vec<_>>()), ["cpu", "pressure", "busy"], "read every minute with no page open");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn machines_that_never_answer_hold_up_nothing() {
+        use rustls::pki_types::{pem::PemObject, CertificateDer, PrivateKeyDer};
+        use std::io::{Read, Write};
+        let dir = std::env::temp_dir().join(format!("pending-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let c = crate::state::test_ctx(&dir);
+        let src = &c.sources.machines;
+        let master = src.master(&c).await.map_err(|e| e.msg).unwrap();
+        let listen = || std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = |l: &std::net::TcpListener| l.local_addr().unwrap().port();
+        let (silent, agent) = ([listen(), listen()], listen());
+        let closed = port(&listen());
+        // an agent that holds the token
+        let (key, cert) = pin::tests::keypair(&dir, "agent", true);
+        let agent_fp = pin::pem_fingerprint(&cert).unwrap();
+        let config = Arc::new(rustls::ServerConfig::builder().with_no_client_auth().with_single_cert(vec![CertificateDer::from_pem_slice(cert.as_bytes()).unwrap()],
+            PrivateKeyDer::from_pem_slice(pin::normalize_key(&key).as_bytes()).unwrap()).unwrap());
+        let token = "ab".repeat(32);
+        let mut mac = Hmac::<Sha256>::new_from_slice(token.as_bytes()).unwrap();
+        mac.update(format!("{}{}|{}", crate::migration::PAIR_DOMAIN, agent_fp, master.fp).as_bytes());
+        let proof: String = mac.finalize().into_bytes().iter().map(|b| format!("{b:02x}")).collect();
+        let body = json!({ "agentFp": agent_fp, "proof": proof }).to_string();
+        let pending = |id: &str, port: u16| json!({ "id": id, "name": id, "host": "127.0.0.1", "port": port, "token": token, "scope": {}, "addedAt": 1 });
+        let list = json!([pending("silent1", port(&silent[0])), pending("silent2", port(&silent[1])), pending("ready", port(&agent)),
+            { "id": "paired", "name": "paired", "host": "127.0.0.1", "port": closed, "agentFp": "00", "scope": {}, "addedAt": 1 }]);
+        std::fs::write(paths(&dir).file, list.to_string()).unwrap();
+        std::thread::spawn(move || {
+            let mut tls = rustls::StreamOwned::new(rustls::ServerConnection::new(config).unwrap(), agent.accept().unwrap().0);
+            let (mut req, mut buf) = (vec![], [0u8; 1024]);
+            while !req.ends_with(b"}") { match tls.read(&mut buf) { Ok(n) if n > 0 => req.extend_from_slice(&buf[..n]), _ => break } }
+            let _ = tls.write_all(format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).as_bytes());
+            tls.conn.send_close_notify();
+            let _ = tls.flush();
+        });
+        let status = |v: &Value, id: &str| v["machines"].as_array().unwrap().iter().find(|m| m["id"] == id).unwrap().str_of("status").to_string();
+        let at = std::time::Instant::now();
+        let first = src.scan(&c).await.map_err(|e| e.msg).unwrap();
+        assert!(at.elapsed() < secs(2), "the paired machine waited {:?}", at.elapsed());
+        assert_eq!([status(&first, "silent1"), status(&first, "paired")], ["pending", "offline"]);
+        // the attempt saves its own result: the agent won't take the token twice
+        for _ in 0..100 {
+            if load(&dir).iter().any(|m| m["id"] == "ready" && has(m, "agentFp")) { break; }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        let next = src.scan(&c).await.map_err(|e| e.msg).unwrap();
+        assert_eq!([status(&next, "ready"), status(&next, "silent2")], ["confirm", "pending"]);
+        assert!(at.elapsed() < secs(8), "{:?}", at.elapsed());
+        // with nothing paired to keep waiting, both are asked at once and the answer is in this scan
+        std::fs::write(paths(&dir).file, json!([list[0], list[1]]).to_string()).unwrap();
+        let at = std::time::Instant::now();
+        let last = src.scan(&c).await.map_err(|e| e.msg).unwrap();
+        assert!(at.elapsed() < secs(7), "one after the other: {:?}", at.elapsed());
+        assert_ne!(last["machines"][0]["note"], "Waiting for the agent…");
+        drop(silent);
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
