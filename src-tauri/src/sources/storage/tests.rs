@@ -150,6 +150,26 @@ fn what_a_folder_lists_adds_up_to_it() {
     fs::remove_dir_all(&t).unwrap();
 }
 
+/// A build folder with a project of its own inside goes as one: its bytes count once in the total
+#[test]
+fn a_build_folder_inside_another_counts_once() {
+    let t = std::env::temp_dir().join(format!("hunt-nested-build-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&t);
+    let inner = t.join("app/build/web");
+    fs::create_dir_all(t.join("app/.git")).unwrap();
+    fs::create_dir_all(inner.join("node_modules")).unwrap();
+    fs::write(t.join("app/build.gradle"), "").unwrap();
+    fs::write(inner.join("package.json"), "{}").unwrap();
+    fs::write(inner.join("node_modules/blob"), vec![1u8; 25 << 20]).unwrap();
+    let h = t.to_string_lossy().into_owned();
+    let tree = walk::walk(&h, &[], &Progress::default());
+    let mut items = findings(&tree, &h, now_ms(), &[], |_| true);
+    settle(&mut items);
+    assert_eq!(items.iter().map(|i| i.id.clone()).collect::<Vec<_>>(), [format!("{h}/app/build")]);
+    assert_eq!(Some(items[0].size), tree.size(&format!("{h}/app/build")));
+    fs::remove_dir_all(&t).unwrap();
+}
+
 /// A project inside a package cache (a module Gradle or Go downloaded) is the cache's: never
 /// also a build folder, so its bytes count once
 #[test]

@@ -79,8 +79,11 @@ impl Storage {
 
 pub(super) fn docker_freed(mut d: Vec<Item>) -> u64 { settle(&mut d); d.iter().map(|i| i.size).sum() }
 
-/// Listed by what an item holds, so shared ones stay; picked only if cleaning it frees enough
+/// Listed by what an item holds, so shared ones stay; picked only if cleaning it frees enough.
+/// One inside another goes with it, so its bytes count once
 pub(super) fn settle(items: &mut Vec<Item>) {
+    let paths: std::collections::HashSet<String> = items.iter().filter_map(|i| i.path.clone()).collect();
+    items.retain(|i| !i.path.iter().flat_map(|p| Path::new(p).ancestors().skip(1)).any(|up| up.to_str().is_some_and(|up| paths.contains(up))));
     items.retain(|i| i.group == "leftovers" || i.size + i.shared >= MIN_ITEM || matches!(i.how, How::Command(_)) && i.size + i.shared > 0);
     for i in items.iter_mut() {
         if i.size < MIN_ITEM && (i.shared > 0 || !matches!(i.how, How::Command(_))) { i.pick = false; }
