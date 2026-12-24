@@ -502,7 +502,7 @@ fn pretend_actions_change_only_this_demo_instance() {
     act("jobs", "run", json!({"id":"d1"}));
     assert!(d.get("jobs")["jobs"][0]["pid"].is_number());
     // a server: its port is taken, the one in the way goes, it runs, it stops
-    let web = home().join("code/storefront/apps/web");
+    let web = format!("{}/code/storefront/apps/web", home().display()); // "/" on Windows too, like the demo's own
     let mut start = json!({"dir":web, "command":"pnpm run dev"});
     let held = act("servers", "start", start.clone())["conflict"].clone();
     assert_eq!((held["port"].as_u64(), held["pid"].as_str()), (Some(3000), Some("41388")));
