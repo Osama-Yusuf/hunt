@@ -16,13 +16,20 @@ use std::time::Duration;
 
 pub(super) const LOG: &str = "storage-log.jsonl";
 
+/// What the bin may take: `safe`, and never one file out of an app, a photo library or a project
+fn movable(path: &str, data: &Path) -> ApiResult<std::path::PathBuf> {
+    let p = safe(path, data).map_err(ApiErr::bad)?;
+    if p.is_file() && let Some(why) = super::large::locked(path, data) { return Err(ApiErr::bad(why)); }
+    Ok(p)
+}
+
 impl Storage {
     /// the bin asks before it takes something: the same rules a trash runs by, nothing moved
     pub(super) async fn check_trash(&self, c: &Ctx, p: TrashSelection) -> ApiResult<Value> {
         let path = p.path;
         if !self.tree(c).await.is_some_and(|t| t.size(&path).is_some()) { return Err(ApiErr::gone("That isn't in the last scan")); }
         if c.demo { return Err(ApiErr::bad("Not in the demo")); }
-        safe(&path, &c.data).map_err(ApiErr::bad)?;
+        movable(&path, &c.data)?;
         Ok(json!({ "size": self.size_of(&path) }))
     }
 
@@ -38,7 +45,7 @@ impl Storage {
         }
         if c.demo { return Err(ApiErr::bad("Not in the demo")); }
         let _map = self.hold(c).await;
-        let p = safe(&path, &c.data).map_err(ApiErr::bad)?;
+        let p = movable(&path, &c.data)?;
         let size = self.size_of(&path);
         let to = trash(&p).map_err(|e| ApiErr::new(500, e))?;
         log(c, json!({ "do": "trash", "path": path, "size": size, "to": to }));

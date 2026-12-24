@@ -52,6 +52,28 @@ pub(super) struct TrashSelection {
     pub volume: String,
 }
 
+/// Storage's largest files: every filter is optional. `age` is days since last changed, `min` bytes
+#[derive(Deserialize, Default)]
+#[serde(default)]
+pub(super) struct LargeQuery {
+    #[serde(deserialize_with = "default_on_null")]
+    pub volume: String,
+    #[serde(deserialize_with = "default_on_null")]
+    pub kind: String,
+    #[serde(deserialize_with = "default_on_null")]
+    pub folder: String,
+    #[serde(deserialize_with = "default_on_null")]
+    pub q: String,
+    #[serde(deserialize_with = "default_on_null")]
+    pub sort: String,
+    #[serde(deserialize_with = "default_on_null")]
+    pub age: u32,
+    #[serde(deserialize_with = "default_on_null")]
+    pub min: u64,
+    #[serde(deserialize_with = "default_on_null")]
+    pub limit: usize,
+}
+
 #[derive(Deserialize, Default)]
 #[serde(default)]
 pub(super) struct DuplicateSelection {

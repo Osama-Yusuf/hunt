@@ -10,6 +10,9 @@ use std::sync::{Condvar, Mutex};
 /// Files at least this big are kept by name; the rest of a folder is one "smaller files" total
 const BIG: u64 = 1 << 20;
 const KEEP_FILES: usize = 24;
+/// The biggest files of each kind on the whole disk are kept too: a folder of 500 videos has more
+/// than KEEP_FILES worth listing. Bounded, so it costs well under 1 MB whatever the disk holds
+pub const KEEP_KIND: usize = 1000;
 
 /// A file that makes its folder a project, so build folders inside it can be told apart
 pub const MARKERS: [&str; 15] = [
@@ -48,12 +51,67 @@ pub struct Node {
     pub pooled: u64,
 }
 
+/// What a big file is, by its extension
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum Kind { Video, Audio, Image, Archive, Disk, Other }
+impl Kind {
+    pub const ALL: [Kind; 6] = [Kind::Video, Kind::Audio, Kind::Image, Kind::Archive, Kind::Disk, Kind::Other];
+    pub fn id(self) -> &'static str { ["video", "audio", "image", "archive", "disk", "other"][self as usize] }
+    // ponytail: .ts is TypeScript far more often than a recording, so it stays Other
+    pub fn of(name: &str) -> Kind {
+        let ext = name.rsplit_once('.').map(|x| x.1.to_ascii_lowercase()).unwrap_or_default();
+        match ext.as_str() {
+            "mov" | "mp4" | "m4v" | "mkv" | "webm" | "avi" | "wmv" | "flv" | "mpg" | "mpeg" | "m2ts" | "mts" | "3gp" | "vob" | "mxf" | "ogv" | "dv" => Kind::Video,
+            "mp3" | "m4a" | "m4b" | "aac" | "wav" | "aif" | "aiff" | "aifc" | "flac" | "alac" | "caf" | "ogg" | "opus" | "wma" | "ape" | "amr" => Kind::Audio,
+            "jpg" | "jpeg" | "png" | "heic" | "heif" | "tif" | "tiff" | "gif" | "webp" | "avif" | "bmp" | "psd" | "psb" | "dng" | "cr2" | "cr3" | "nef" | "arw" | "raf" | "orf" | "rw2" | "exr" | "jp2" | "jxl" => Kind::Image,
+            "zip" | "gz" | "tgz" | "bz2" | "xz" | "zst" | "7z" | "rar" | "tar" | "pkg" | "xip" | "jar" | "whl" | "ipa" | "apk" | "cab" | "deb" | "rpm" | "lz4" => Kind::Archive,
+            "dmg" | "iso" | "img" | "sparseimage" | "raw" | "qcow2" | "vmdk" | "vdi" | "vhd" | "vhdx" | "hdd" => Kind::Disk,
+            _ => Kind::Other,
+        }
+    }
+}
+
+/// A video macOS has nothing to open or draw it with
+pub fn foreign(name: &str) -> bool {
+    name.rsplit_once('.').is_some_and(|x| ["mkv", "webm", "avi", "wmv", "flv", "mpg", "mpeg", "ogv", "vob"].contains(&x.1.to_ascii_lowercase().as_str()))
+}
+
+/// One of the disk's biggest files. `shared`: another name or clone holds the same blocks, so
+/// removing this one frees nothing
+#[derive(Clone, Debug, PartialEq)]
+pub struct Big { pub folder: u32, pub name: Box<str>, pub size: u64, pub mtime: i64, pub shared: bool }
+
+/// The KEEP_KIND biggest files of each kind, a heap per kind with the smallest on top
+#[derive(Default)]
+struct Top([std::collections::BinaryHeap<std::cmp::Reverse<(u64, std::cmp::Reverse<Box<str>>, u32, i64, bool)>>; 6]);
+impl Top {
+    fn push(&mut self, name: &str, size: u64, mtime: i64, folder: u32, shared: bool) {
+        let heap = &mut self.0[Kind::of(name) as usize];
+        if heap.len() == KEEP_KIND {
+            if heap.peek().is_some_and(|x| x.0.0 >= size) { return; }
+            heap.pop();
+        }
+        heap.push(std::cmp::Reverse((size, std::cmp::Reverse(name.into()), folder, mtime, shared)));
+    }
+    fn merge(&mut self, o: Top) {
+        for x in o.0.into_iter().flatten() { let (size, name, folder, mtime, shared) = x.0; self.push(&name.0, size, mtime, folder, shared); }
+    }
+    fn list(self) -> Vec<Big> {
+        let mut v: Vec<Big> = self.0.into_iter().flatten().map(|x| { let (size, name, folder, mtime, shared) = x.0; Big { folder, name: name.0, size, mtime, shared } }).collect();
+        v.sort_by(|a, b| b.size.cmp(&a.size).then_with(|| a.name.cmp(&b.name)).then(a.folder.cmp(&b.folder)));
+        v
+    }
+}
+
 #[derive(Default)]
 pub struct Progress { pub files: AtomicU64, pub bytes: AtomicU64, pub stop: AtomicBool }
 
 /// `show` is how paths read: the Data volume's /System/Volumes/Data/Users is plain /Users
 #[derive(Clone)]
-pub struct Tree { pub nodes: Vec<Node>, pub show: String, pub denied: Option<Vec<Denied>> }
+pub struct Tree { pub nodes: Vec<Node>, pub show: String, pub denied: Option<Vec<Denied>>,
+    /// the biggest files of each kind, biggest first. None on a map saved before Hunt kept them
+    pub files: Option<Vec<Big>> }
 
 /// A permission failure or a folder skipped to avoid prompting. A prior scan may
 /// have measured it before access changed.
@@ -78,7 +136,16 @@ impl Tree {
         // a hard link or clone: another name keeps its blocks, so trashing it frees nothing
         if n.linked.iter().any(|(l, _)| &**l == name) { return Some(0); }
         n.big.iter().find(|(l, _)| &**l == name).map(|b| b.1)
+            .or_else(|| self.big_file(path).map(|b| if b.shared { 0 } else { b.size }))
     }
+    /// A file on the biggest files list, by its path
+    pub fn big_file(&self, path: &str) -> Option<&Big> {
+        let (dir, name) = path.rsplit_once('/')?;
+        let i = self.find(dir)?;
+        self.files.as_ref()?.iter().find(|b| b.folder == i && &*b.name == name)
+    }
+    /// Large files has it: a map saved before Hunt kept them goes by each folder's biggest
+    pub fn lists(&self, path: &str) -> bool { self.big_file(path).is_some() || self.files.is_none() && self.size(path).is_some() }
     /// The node at a path, by walking names
     pub fn find(&self, path: &str) -> Option<u32> {
         let rest = path.strip_prefix(&self.show)?;
@@ -92,7 +159,8 @@ impl Tree {
 }
 
 /// A saved scan, so a restart doesn't mean a rescan. Plain little-endian fields, no new dependency.
-/// 5 and 6 (with skipped folders) added shared bytes: an older map is scanned again
+/// 5 and 6 (with skipped folders) added shared bytes: an older map is scanned again.
+/// 7 is 6 with the biggest files after it
 const MAGIC: &[u8; 6] = b"DDMAP5";
 impl Tree {
     pub fn save(&self, path: &std::path::Path, meta: [i64; 3]) -> std::io::Result<()> {
@@ -100,7 +168,8 @@ impl Tree {
         let tmp = path.with_extension("tmp");
         let mut w = std::io::BufWriter::new(std::fs::File::create(&tmp)?);
         let s = |w: &mut std::io::BufWriter<std::fs::File>, t: &str| -> std::io::Result<()> { w.write_all(&(t.len() as u32).to_le_bytes())?; w.write_all(t.as_bytes()) };
-        w.write_all(if self.denied.is_some() { b"DDMAP6" } else { MAGIC })?;
+        let files = self.files.as_ref().filter(|_| self.denied.is_some());
+        w.write_all(if files.is_some() { b"DDMAP7" } else if self.denied.is_some() { b"DDMAP6" } else { MAGIC })?;
         for m in meta { w.write_all(&m.to_le_bytes())?; }
         s(&mut w, &self.show)?;
         w.write_all(&(self.nodes.len() as u32).to_le_bytes())?;
@@ -118,6 +187,10 @@ impl Tree {
             w.write_all(&(paths.len() as u32).to_le_bytes())?;
             for d in paths { s(&mut w, &d.path)?; w.write_all(&d.estimate.to_le_bytes())?; }
         }
+        if let Some(files) = files {
+            w.write_all(&(files.len() as u32).to_le_bytes())?;
+            for b in files { s(&mut w, &b.name)?; for v in [b.folder as u64, b.size, b.mtime as u64, b.shared as u64] { w.write_all(&v.to_le_bytes())?; } }
+        }
         w.into_inner().map_err(|e| e.into_error())?.sync_all()?;
         std::fs::rename(tmp, path)
     }
@@ -127,7 +200,7 @@ impl Tree {
         let f = std::fs::File::open(path).ok()?;
         let file_len = f.metadata().ok()?.len() as usize;
         let mut r = Rd { f, left: file_len, b: Vec::new(), at: 0 };
-        let has_denied = match r.take(6)? { b"DDMAP6" => true, b"DDMAP5" => false, _ => return None };
+        let (has_denied, has_files) = match r.take(6)? { b"DDMAP7" => (true, true), b"DDMAP6" => (true, false), b"DDMAP5" => (false, false), _ => return None };
         let meta = [r.u64()? as i64, r.u64()? as i64, r.u64()? as i64];
         let show = r.str()?;
         let len = r.u32()? as usize;
@@ -147,7 +220,12 @@ impl Tree {
         let bad = nodes.iter().enumerate().any(|(i, x)| (i > 0 && x.parent as usize >= i) || x.kids.iter().any(|k| *k >= n || *k == 0 || nodes[*k as usize].parent as usize != i));
         if bad { return None; }
         let denied = if has_denied { Some((0..r.u32()?).map(|_| Some(Denied { path: r.str()?, estimate: r.u64()? })).collect::<Option<Vec<_>>>()?) } else { None };
-        Some((Tree { nodes, show, denied }, meta))
+        let files = if has_files {
+            let v = (0..r.u32()?).map(|_| Some(Big { name: r.str()?.into(), folder: r.u64()? as u32, size: r.u64()?, mtime: r.u64()? as i64, shared: r.u64()? != 0 })).collect::<Option<Vec<_>>>()?;
+            if v.iter().any(|b| b.folder >= n) { return None; }
+            Some(v)
+        } else { None };
+        Some((Tree { nodes, show, denied, files }, meta))
     }
 }
 
@@ -183,6 +261,7 @@ struct Shared {
     wake: Condvar,
     shared: Mutex<Names>,
     denied: Mutex<Vec<Denied>>,
+    top: Mutex<Top>,
 }
 
 /// Walk `root`, staying on its volume and leaving out `skip` (absolute paths)
@@ -209,6 +288,7 @@ fn walk_with(root: &str, skip: &[String], open: &[String], prog: &Progress, n: u
         wake: Condvar::new(),
         shared: Mutex::default(),
         denied: Mutex::default(),
+        top: Mutex::default(),
     };
     let skip: HashSet<&str> = skip.iter().map(|s| s.as_str()).collect();
     let open: HashSet<&str> = open.iter().map(|s| s.as_str()).collect();
@@ -216,7 +296,8 @@ fn walk_with(root: &str, skip: &[String], open: &[String], prog: &Progress, n: u
         for _ in 0..n { s.spawn(|| worker(&sh, dev, &skip, &open, prog)); }
     });
     let mut nodes = sh.nodes.into_inner().unwrap();
-    place_shared(&mut nodes, sh.shared.into_inner().unwrap(), partial);
+    let mut top = sh.top.into_inner().unwrap();
+    place_shared(&mut nodes, sh.shared.into_inner().unwrap(), partial, &mut top);
     // children are always added after their parent, so one backwards pass totals every folder
     for i in (1..nodes.len()).rev() {
         let (size, files, p) = (nodes[i].size, nodes[i].files, nodes[i].parent as usize);
@@ -226,18 +307,19 @@ fn walk_with(root: &str, skip: &[String], open: &[String], prog: &Progress, n: u
         nodes[p].files += files;
         nodes[p].newest = nodes[p].newest.max(newest);
     }
-    Tree { nodes, show: root.trim_end_matches('/').to_string(), denied: Some(sh.denied.into_inner().unwrap()) }
+    Tree { nodes, show: root.trim_end_matches('/').to_string(), denied: Some(sh.denied.into_inner().unwrap()), files: Some(top.list()) }
 }
 
 fn worker(sh: &Shared, dev: i32, skip: &HashSet<&str>, itemize: &HashSet<&str>, prog: &Progress) {
     let mut buf = vec![0u8; 256 << 10];
+    let mut top = Top::default(); // each thread its own, put together at the end
     loop {
         let (id, path, folded) = {
             let mut q = sh.queue.lock().unwrap();
             loop {
                 if prog.stop.load(Ordering::Relaxed) { q.0.clear(); }
                 if let Some(t) = q.0.pop() { q.1 += 1; break t; }
-                if q.1 == 0 { sh.wake.notify_all(); return; }
+                if q.1 == 0 { sh.wake.notify_all(); drop(q); sh.top.lock().unwrap().merge(top); return; }
                 q = sh.wake.wait(q).unwrap();
             }
         };
@@ -246,7 +328,7 @@ fn worker(sh: &Shared, dev: i32, skip: &HashSet<&str>, itemize: &HashSet<&str>, 
             fn drop(&mut self) { let mut q = self.0.queue.lock().unwrap_or_else(|e| e.into_inner()); q.1 -= 1; self.0.wake.notify_all(); }
         }
         let done = Done(sh);
-        let mut r = read_dir(&path, dev, &mut buf, sh, prog);
+        let mut r = read_dir(&path, dev, &mut buf, sh, prog, (!folded).then_some((&mut top, id)));
         if let Some(d) = &mut r { add_shared(sh, id, std::mem::take(&mut d.shared), prog); }
         let mut nodes = sh.nodes.lock().unwrap();
         let mut more = vec![];
@@ -286,7 +368,7 @@ fn add_shared(sh: &Shared, id: u32, shared: Vec<Pending>, prog: &Progress) {
     if shared.is_empty() { return; }
     let mut s = sh.shared.lock().unwrap();
     let s = &mut *s;
-    for Pending { link, clone, nlink, big, alloc } in shared {
+    for Pending { link, clone, nlink, big, alloc, mtime } in shared {
         let (map, key) = match link { Some(k) => (&mut s.links, k), None => (&mut s.clones, clone) };
         let next = s.info.len() as u32;
         let file = *map.entry(key).or_insert(next);
@@ -306,7 +388,7 @@ fn add_shared(sh: &Shared, id: u32, shared: Vec<Pending>, prog: &Progress) {
             };
             if !counted { prog.bytes.fetch_add(alloc, Ordering::Relaxed); }
         }
-        if let Some(name) = big { s.big.push(BigName { file, folder: id, name }); }
+        if let Some(name) = big { s.big.push(BigName { file, folder: id, name, mtime }); }
     }
 }
 
@@ -320,13 +402,14 @@ struct Pending {
     /// its name, when it's big enough to list
     big: Option<Box<str>>,
     alloc: u64,
+    mtime: i64,
 }
 
 /// A hard link or clone: size on disk, link count (0 for a clone), names seen, the folder of the last one
 struct Info { alloc: u64, nlink: u32, seen: u32, last: u32 }
 
 #[derive(PartialEq, Eq, PartialOrd, Ord)]
-struct BigName { file: u32, folder: u32, name: Box<str> }
+struct BigName { file: u32, folder: u32, name: Box<str>, mtime: i64 }
 
 /// Every hard link and clone the walk met, by a dense index into `info`
 #[derive(Default)]
@@ -357,7 +440,7 @@ impl Names {
 /// frees nothing from any folder here, so it counts at the top. A clone can't tell how many
 /// partners it has, so one outside the walk isn't known: it counts where its seen names are.
 /// Each folder below that also notes the bytes as `shared`, so it still shows what it holds.
-fn place_shared(nodes: &mut [Node], mut s: Names, partial: bool) {
+fn place_shared(nodes: &mut [Node], mut s: Names, partial: bool, top_files: &mut Top) {
     if s.info.is_empty() { return; }
     let mut depth = vec![0u32; nodes.len()];
     for i in 1..nodes.len() { depth[i] = depth[nodes[i].parent as usize] + 1; }
@@ -427,10 +510,13 @@ fn place_shared(nodes: &mut [Node], mut s: Names, partial: bool) {
     big.sort_unstable();
     big.dedup_by(|a, b| (a.file, a.folder) == (b.file, b.folder));
     let mut grew = HashSet::new();
-    for BigName { file, folder, name } in big {
+    let mut listed = u32::MAX;
+    for BigName { file, folder, name, mtime } in big {
         let n = &mut nodes[folder as usize];
         if n.folded { continue; }
         let alloc = s.info[file as usize].alloc;
+        // one file however many names it has, so the biggest files list has it once
+        if listed != file { listed = file; top_files.push(&name, alloc, mtime, folder, true); }
         if at[file as usize] == folder { n.big.push((name.clone(), alloc)); }
         n.linked.push((name, alloc));
         grew.insert(folder);
@@ -481,7 +567,7 @@ const VDIR: u32 = 2;
 /// an iCloud or File Provider folder whose contents aren't on this Mac: reading it would download them
 const SF_DATALESS: u32 = 0x40000000;
 
-fn read_dir(path: &str, dev: i32, buf: &mut [u8], sh: &Shared, prog: &Progress) -> Option<Dir> {
+fn read_dir(path: &str, dev: i32, buf: &mut [u8], sh: &Shared, prog: &Progress, mut top: Option<(&mut Top, u32)>) -> Option<Dir> {
     let c = CString::new(path).ok()?;
     let fd = unsafe { libc::open(c.as_ptr(), libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC) };
     let record_denial = || {
@@ -510,7 +596,7 @@ fn read_dir(path: &str, dev: i32, buf: &mut [u8], sh: &Shared, prog: &Progress) 
         for _ in 0..n {
             let Some(len) = buf.get(at..at + 4).map(|b| u32::from_ne_bytes(b.try_into().unwrap()) as usize) else { break };
             let Some(e) = buf.get(at..at + len) else { break };
-            parse(e, dev, &mut d);
+            parse(e, dev, &mut d, &mut top);
             at += len.max(4);
         }
     }
@@ -530,7 +616,7 @@ impl Cur<'_> {
     fn u64(&mut self) -> Option<u64> { self.take::<8>().map(u64::from_ne_bytes) }
 }
 
-fn parse(e: &[u8], dev: i32, d: &mut Dir) -> Option<()> {
+fn parse(e: &[u8], dev: i32, d: &mut Dir, top: &mut Option<(&mut Top, u32)>) -> Option<()> {
     let mut c = Cur { e, at: 4 };
     // what came back: common, volume, directory, file, extended
     let (cm, _vol, dir, file, ext) = (c.u32()?, c.u32()?, c.u32()?, c.u32()?, c.u32()?);
@@ -564,12 +650,16 @@ fn parse(e: &[u8], dev: i32, d: &mut Dir) -> Option<()> {
                 let big = (alloc >= BIG).then(|| name().into());
                 let link = (links > 1).then_some(ino);
                 if link.is_none() { d.files += 1; }
-                d.shared.push(Pending { link, clone, nlink: links, big, alloc });
+                d.shared.push(Pending { link, clone, nlink: links, big, alloc, mtime });
                 return Some(());
             }
             d.files += 1;
             d.size += alloc;
-            if alloc >= BIG { d.big.push((name().into(), alloc)); }
+            if alloc >= BIG {
+                let name = name();
+                if let Some((top, folder)) = top { top.push(&name, alloc, mtime, *folder, false); }
+                d.big.push((name.into(), alloc));
+            }
         }
         _ => d.size += alloc,
     }

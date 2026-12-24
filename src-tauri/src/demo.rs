@@ -394,7 +394,7 @@ pub fn read_action(source: &str, name: &str) -> bool {
         | ("containers", "apps" | "appPlan" | "appFolder" | "appInstall" | "appProgress" | "appCancel" | "appSecrets" | "appUninstall")
         | ("jobs", "detail" | "probe" | "which" | "complete" | "dryrun" | "name" | "recipes" | "recipeCheck" | "recipeTry")
         | ("machines", "usage" | "portPhone" | "portHealth")
-        | ("storage", "tree" | "clean")
+        | ("storage", "tree" | "large" | "clean")
         | ("k8s", "fetch" | "object" | "namespaces" | "probe" | "clusters" | "clusterPlan"))
 }
 

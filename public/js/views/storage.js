@@ -1,5 +1,6 @@
 // Storage tab: what fills the disk and what can go (sources/storage.rs).
 // Map: every folder as rings (sunburst) or boxes (treemap), click to zoom in, center to zoom out.
+// Large files: the biggest files of any kind (large.js).
 // Clean: what can go, grouped, each with its exact path or command and what happens after.
 // Nothing runs until Review shows the whole plan and you press Clean.
 (function () {
@@ -523,7 +524,7 @@
       </div>
       <div class="st-bar">
         <div class="tp-periods" role="tablist" id="stPanes">
-          <button data-act="pane" data-v="map">Map</button><button data-act="pane" data-v="clean">Clean <span class="st-count" id="stCleanN"></span></button><button data-act="pane" data-v="apps"${demoOff()}>Apps</button><button data-act="pane" data-v="dupes"${demoOff()}>Duplicates</button>
+          <button data-act="pane" data-v="map">Map</button><button data-act="pane" data-v="large">Large files</button><button data-act="pane" data-v="clean">Clean <span class="st-count" id="stCleanN"></span></button><button data-act="pane" data-v="apps"${demoOff()}>Apps</button><button data-act="pane" data-v="dupes"${demoOff()}>Duplicates</button>
         </div>
         <div class="st-crumbs" id="stCrumbs"></div>
         <div class="tp-periods st-modes" id="stModes">
@@ -534,6 +535,7 @@
         <div class="st-map"><div class="st-canvas"><canvas id="stCanvas"></canvas><div class="st-tip" id="stTip" hidden></div><div class="st-empty" id="stEmpty"></div></div>
           <div class="st-list" id="stList"></div></div>
       </div>
+      <div class="st-pane" data-pane="large"><div id="stLarge"></div></div>
       <div class="st-pane" data-pane="clean"><div id="stClean"></div></div>
       <div class="st-pane" data-pane="apps"><div id="stApps"></div></div>
       <div class="st-pane" data-pane="dupes"><div id="stDupes"></div></div>
@@ -600,10 +602,11 @@
     resize ||= new ResizeObserver(relayout);
     resize.observe(canvas.parentElement);
     recheckTimer = setInterval(recheck, 5000);
-    window.HuntBin?.mount(view.querySelector('[data-pane="map"]'), { onDone: refreshTree });
+    mountBin();
     loadFreed();
   }
 
+  const mountBin = () => window.HuntBin?.mount(view.querySelector('[data-pane="map"]'), { onDone: refreshTree });
   async function refreshTree() {
     if (!canvas) return;
     const current = visit, path = focus;
@@ -636,7 +639,8 @@
     focus = '/'; loadedAt = 0; loadedScanned = undefined; loads++; visit++; // late replies from the old disk are dropped
     clearMap();
     if (vol && !was) bootPane = ui.pane;
-    if (vol && ui.pane !== 'map') onAction({ dataset: { act: 'pane', v: 'map' } });
+    window.HuntLarge?.clear();
+    if (vol && !['map', 'large'].includes(ui.pane)) onAction({ dataset: { act: 'pane', v: 'map' } });
     if (!vol && was && bootPane !== ui.pane) onAction({ dataset: { act: 'pane', v: bootPane } });
     HuntViews.storage.render();
   }
@@ -671,11 +675,13 @@
     if (act === 'pane') {
       if (ui.pane === 'apps' && v !== 'apps') window.HuntUninstall?.unmount();
       if (ui.pane === 'dupes' && v !== 'dupes') window.HuntDupes?.unmount();
+      if (ui.pane === 'large' && v !== 'large') { window.HuntLarge?.unmount(); mountBin(); }
       ui.pane = v; save(); paint();
       cancelAnimationFrame(layoutFrame);
       if (v === 'map') layoutFrame = requestAnimationFrame(() => { relayout(); renderList(); });
       else if (v === 'apps') showApps();
       else if (v === 'dupes') showDupes();
+      else if (v === 'large') showLarge();
       else recheck();
     }
     else if (act === 'freed') { ui.freed = PERIODS[(PERIODS.findIndex(p => p[0] === ui.freed) + 1) % PERIODS.length][0]; save(); paintFreed(); }
@@ -711,8 +717,11 @@
 
   const showApps = () => window.HuntUninstall?.show(view.querySelector('#stApps'));
   const showDupes = () => window.HuntDupes?.show(view.querySelector('#stDupes'));
+  // every file any disk's scan found; the bin moves with it
+  const showLarge = () => window.HuntLarge?.show(view.querySelector('#stLarge'), {
+    state: S, volume: () => vol, scan: () => onAction({ dataset: { act: 'scan' } }), reload: async () => { await refreshTree(); window.HuntLarge.refresh(true); } });
   function paint() {
-    view.querySelectorAll('#stPanes button').forEach(b => { b.setAttribute('aria-checked', b.dataset.v === ui.pane); b.hidden = !!vol && b.dataset.v !== 'map'; });
+    view.querySelectorAll('#stPanes button').forEach(b => { b.setAttribute('aria-checked', b.dataset.v === ui.pane); b.hidden = !!vol && !['map', 'large'].includes(b.dataset.v); });
     view.querySelectorAll('#stModes button').forEach(b => b.setAttribute('aria-checked', b.dataset.v === ui.mode));
     view.querySelectorAll('.st-pane').forEach(p => { p.hidden = p.dataset.pane !== ui.pane; });
     view.querySelector('#stModes').hidden = view.querySelector('#stCrumbs').hidden = ui.pane !== 'map';
@@ -1173,6 +1182,7 @@
         delete el.dataset.v; // finish an interrupted count on return
       }
       window.HuntDupes?.unmount(true);
+      window.HuntLarge?.unmount(true);
       window.HuntUninstall?.unmount(true);
       window.HuntBin?.unmount();
       const tip = view.querySelector('#stTip'); if (tip) tip.hidden = true;
@@ -1186,6 +1196,7 @@
       raw = tree = items = freed = null;
       loadedAt = 0;
       window.HuntDupes?.unmount();
+      window.HuntLarge?.unmount();
       window.HuntUninstall?.unmount();
       shapes = [];
       hiddenOpen = false;
@@ -1198,8 +1209,8 @@
       if (folder && Hunt.sourceData.storage.vol?.gone === folder.path) folder = null; // its disk unmounted (the backend checks)
       if (vol && !roots().some(v => v.path === vol)) return pickVolume('/');
       if (!canvas) {
-        if (S().demo) ui.pane = 'map';
-        build(); if (ui.pane === 'apps') showApps(); if (ui.pane === 'dupes') showDupes();
+        if (S().demo && ui.pane !== 'large') ui.pane = 'map';
+        build(); if (ui.pane === 'apps') showApps(); if (ui.pane === 'dupes') showDupes(); if (ui.pane === 'large') showLarge();
       }
       paint();
       paintHero();
@@ -1208,8 +1219,9 @@
       if (raw?.path === '/' && raw.s === scanned && S().hidden && S().hidden.total !== mapHidden) setTree(raw);
       if (at && (at !== loadedAt || scanned !== loadedScanned)) load();
       else if (!items || S().scan?.running || view.querySelector('#stClean')?.dataset.mode === 'scan') renderClean();
+      window.HuntLarge?.refresh();
       const q = document.getElementById('searchInput')?.value || '';
-      if (q !== lastQ) { lastQ = q; renderList(); renderClean(); window.HuntUninstall?.search(); window.HuntDupes?.search(); }
+      if (q !== lastQ) { lastQ = q; renderList(); renderClean(); window.HuntUninstall?.search(); window.HuntDupes?.search(); window.HuntLarge?.search(); }
     },
     exportRows: () => null,
   };

@@ -48,14 +48,13 @@ impl Storage {
     /// every copy side by side in Quick Look (arrows or the grid button flip between them)
     pub(super) fn preview_duplicates(&self, p: &Value) -> ApiResult<Value> {
         let paths: Vec<String> = self.dupes.lock().unwrap().2.iter().find(|g| g.id == p.str_of("id")).map(|g| g.files.iter().map(|f| f.0.clone()).filter(|f| Path::new(f).exists()).collect()).ok_or_else(|| ApiErr::gone("Find duplicates again"))?;
-        // one panel at a time: a new Preview closes the last; each is reaped when it closes
-        static LOOK: Mutex<Option<tokio::sync::oneshot::Sender<()>>> = Mutex::new(None);
-        let mut child = tokio::process::Command::new("/usr/bin/qlmanage").arg("-p").args(&paths)
-            .stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn().map_err(|e| ApiErr::new(500, e.to_string()))?;
-        let (tx, rx) = tokio::sync::oneshot::channel();
-        drop(LOOK.lock().unwrap_or_else(|e| e.into_inner()).replace(tx)); // the last one's rx fires: it closes
-        tokio::spawn(async move { tokio::select! { _ = child.wait() => {}, _ = rx => { let _ = child.kill().await; } } });
-        Ok(json!({}))
+        quick_look(&paths)
+    }
+
+    /// Quick Look on one file of the largest files list
+    pub(super) async fn look(&self, c: &Ctx, p: crate::sources::action_body::TrashSelection) -> ApiResult<Value> {
+        let path = self.listed_file(c, &p.path).await.ok_or_else(|| ApiErr::gone("It's gone, or not on this Mac"))?;
+        quick_look(&[path])
     }
 
     /// Every installed app, its size, last use and leftovers (sized), apps you have open marked
@@ -195,4 +194,15 @@ impl Storage {
         for m in &out.0 { self.forget(m["path"].as_str().unwrap_or_default(), m["size"].as_u64().unwrap_or(0)); }
         Ok(json!({ "moved": out.0, "failed": out.1 }))
     }
+}
+
+// one panel at a time: a new Preview closes the last; each is reaped when it closes
+pub(super) fn quick_look(paths: &[String]) -> ApiResult<Value> {
+    static LOOK: Mutex<Option<tokio::sync::oneshot::Sender<()>>> = Mutex::new(None);
+    let mut child = tokio::process::Command::new("/usr/bin/qlmanage").arg("-p").args(paths)
+        .stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn().map_err(|e| ApiErr::new(500, e.to_string()))?;
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    drop(LOOK.lock().unwrap_or_else(|e| e.into_inner()).replace(tx)); // the last one's rx fires: it closes
+    tokio::spawn(async move { tokio::select! { _ = child.wait() => {}, _ = rx => { let _ = child.kill().await; } } });
+    Ok(json!({}))
 }

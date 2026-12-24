@@ -243,7 +243,7 @@ mod tests {
     #[test]
     fn folder_estimates_follow_the_same_path_across_scans() {
         use crate::walk::Node;
-        let mut previous = Tree { show: "/fixture".into(), denied: Some(vec![]), nodes: vec![
+        let mut previous = Tree { show: "/fixture".into(), files: None, denied: Some(vec![]), nodes: vec![
             Node { kids: vec![1], size: 123, ..Default::default() },
             Node { name: "Documents".into(), size: 123, ..Default::default() },
         ] };
