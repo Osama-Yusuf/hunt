@@ -1292,6 +1292,18 @@ test('Ports keeps a loading skeleton on return before the first payload', () => 
   assert.ok(document.getElementById('emptyState').firstChild);
 });
 
+test('a port group counts a process once however many ports it has', () => {
+  const { context, document, run } = dashboard();
+  run("runtimeFilter.value = 'all'; setTab('servers')");
+  context.setGroupBy('project');
+  const port = (port, pid, cpu, memMB) => ({ port, pid, cpu, memMB, command: 'node', runtime: 'node', runtimeName: 'Node.js', scriptPath: '/r/shop' });
+  const ports = [port(3000, '7', 40, 300), port(3001, '7', 40, 300), port(3002, '8', 5, 100)];
+  context.handlePortsData({ ports });
+  const body = document.getElementById('tableBody');
+  assert.equal(body.querySelector('.group-usage').textContent, '45.0% CPU · 400 MB');
+  assert.equal(body.querySelector('.group-count').textContent, '3');
+});
+
 for (const [tab, sample] of Object.entries({
   machines: flip => ({ machines: (flip ? ['b', 'a'] : ['a', 'b']).map(id => ({
     id, name: id, host: id, status: 'online',

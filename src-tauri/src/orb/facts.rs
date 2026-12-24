@@ -326,7 +326,7 @@ pub fn gather(q: &str, areas: &[&'static str], d: &Data, now: i64) -> Vec<Fact> 
         for g in d.top["groups"].as_array().into_iter().flatten().filter(|g| !seen.contains(&pid(&g["pid"]))).take(10) {
             let p = pid(&g["pid"]);
             let (area, kind, show) = match g.str_of("kind") { "server" => ("ports", "server", to("servers", format!("{p}:"))), "agent" => ("agents", "agent", to("coding", format!("g:{p}"))), "app" => ("mac", "app", to("apps", format!("a:{p}"))), "system" | "rest" => ("mac", "system process", to("home", by)), _ => ("mac", "process", to("home", by)) };
-            o.add(7, area, kind, basename(g.str_of("name")), join(vec![format!("CPU {:.0}% of one core", num(&g["cpu"])), mb(num(&g["mem"])), if num(&g["rx"]) + num(&g["tx"]) > 0.0 { format!("network {} down, {} up", rate(num(&g["rx"])), rate(num(&g["tx"]))) } else { String::new() },
+            o.add(7, area, kind, basename(g.str_of("name")), join(vec![format!("CPU {:.0}% of one core", num(&g["cpu"])), if g["kind"] == "rest" { String::new() } else { mb(num(&g["mem"])) }, if num(&g["rx"]) + num(&g["tx"]) > 0.0 { format!("network {} down, {} up", rate(num(&g["rx"])), rate(num(&g["tx"]))) } else { String::new() },
                 if num(&g["count"]) > 1.0 { format!("{} processes", num(&g["count"])) } else { String::new() }]), "", show, vec![]);
         }
     }
@@ -481,11 +481,13 @@ mod tests {
     fn what_hunt_does_not_know_is_not_passed_off_as_current() {
         let d = Data { limits: json!({ "tools": [{ "tool": "Codex", "stale": true, "limits": [{ "label": "weekly", "used": 40 }] }] }),
             machines: json!({ "machines": [{ "id": "m", "name": "box", "status": "online", "snap": { "uptime": 0 } }] }),
-            top: json!({ "by": "mem", "groups": [{ "pid": 1, "kind": "agent", "name": "claude", "cpu": 1, "mem": 9 }, { "pid": 2, "kind": "rest", "name": "x", "cpu": 1, "mem": 9 }] }), ..Default::default() };
+            top: json!({ "by": "mem", "groups": [{ "pid": 1, "kind": "agent", "name": "claude", "cpu": 1, "mem": 9 }, { "pid": 2, "kind": "rest", "name": "x", "cpu": 1, "mem": 0, "rx": 2e6, "tx": 2e6 }] }), ..Default::default() };
         let f = gather("agents and machines", &["mac", "agents", "machines"], &d, NOW);
         let one = |k: &str| f.iter().find(|x| x.kind == k).unwrap_or_else(|| panic!("no {k}: {f:?}"));
         assert!(one("plan limit").text.contains("not live"));
         assert!(!one("remote machine").text.contains("up "));
+        let kernel = &one("system process").text;
+        assert!(kernel.contains("network") && !kernel.contains(", 0 MB"), "macOS doesn't tell its memory: {kernel}");
         assert_eq!((one("agent").area, one("system process").area, one("system process").show["key"].as_str()), ("agents", "mac", Some("mem")));
         assert_eq!((gb(4e8), gb(3e9), gb(0.0)), ("400 MB".into(), "3 GB".into(), "0 GB".into()));
         assert_eq!([2.441e9, 2.45e10, 2.061e11, 1.2e4, 1.44e6].map(gb), ["2.4 GB", "24.5 GB", "206 GB", "12 KB", "1.4 MB"], "as Storage shows them");

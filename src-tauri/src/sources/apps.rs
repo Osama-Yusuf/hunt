@@ -118,6 +118,35 @@ fn system(path: Option<&str>, bundle_id: Option<&str>, kind: &str) -> bool {
 /// An XPC service's executable: <name>.xpc/Contents/MacOS/<name>
 fn xpc(comm: &str) -> bool { comm.contains(".xpc/Contents/MacOS/") }
 
+/// Processes from inside an app's bundle that no coalition holds, by pid: whose they are, and whether
+/// the app started them. An app opened from a terminal has no coalition of its own (a second Chrome's
+/// renderers); launchd runs some helpers itself (OrbStack's VM, Tailscale's network extension).
+/// With two copies of the app running, only those started by one can be placed.
+fn strays(listed: &[Listed], tops: &[usize], t: &crate::table::Table) -> HashMap<i32, (usize, bool)> {
+    let held: HashSet<&str> = listed.iter().flat_map(|a| std::iter::once(&a.pid).chain(&a.coalition)).map(String::as_str).collect();
+    let apps: Vec<(i32, usize, String)> = tops.iter().filter_map(|&i| {
+        Some((listed[i].pid.parse().ok()?, i, listed[i].path.as_ref().filter(|p| p.ends_with(".app"))?.clone() + "/"))
+    }).collect();
+    t.values().filter(|p| p.comm.contains(".app/")).filter_map(|p| {
+        let of: Vec<_> = apps.iter().filter(|a| p.comm.starts_with(&a.2)).collect();
+        if of.is_empty() || held.contains(p.pid.to_string().as_str()) { return None; }
+        let mut cur = p.ppid;
+        for _ in 0..40 {
+            if let Some(a) = of.iter().find(|a| a.0 == cur) { return Some((p.pid, (a.1, true))); }
+            if cur <= 1 { break; }
+            // started by something outside the bundle (Xcode's compiler in a tmux build): that one's work, not the app's
+            cur = t.get(&cur).filter(|x| of.iter().any(|a| x.comm.starts_with(&a.2)))?.ppid;
+        }
+        (of.len() == 1).then(|| (p.pid, (of[0].1, false)))
+    }).collect()
+}
+
+/// Which of an app's processes are its own, so force quit ends them. Never one launchd runs, whatever
+/// its path says: it may be a VM. The app's main process always is
+fn owns(app: &Listed, pid: &str, comm: &str, launchd: bool) -> bool {
+    pid == app.pid || !launchd && app.path.as_deref().is_some_and(|p| comm.starts_with(p))
+}
+
 unsafe extern "C" { fn responsibility_get_pid_responsible_for_pid(pid: libc::pid_t) -> libc::pid_t; }
 /// The process macOS holds responsible for this one (what TCC asks about): the app an XPC service works for
 fn responsible(pid: i32) -> i32 { unsafe { responsibility_get_pid_responsible_for_pid(pid) } }
@@ -234,7 +263,12 @@ impl Apps {
         let claimed: Vec<bool> = listed.iter().enumerate().map(|(i, b)| xpc(comm(&b.pid))
             && listed.iter().enumerate().any(|(j, a)| j != i && parents[j].is_none() && serves(b, a))).collect();
         let mut out = vec![];
-        for (i, a) in listed.iter().enumerate().filter(|(i, _)| parents[*i].is_none() && !claimed[*i]) {
+        let tops: Vec<usize> = (0..listed.len()).filter(|&i| parents[i].is_none() && !claimed[i]).collect();
+        let mut strays = strays(&listed, &tops, &t);
+        // an XPC service macOS names an app responsible for is placed by that, below
+        strays.retain(|&p, _| { let of = responsible(p); !(xpc(&t[&p].comm) && tops.iter().any(|&i| num(&listed[i].pid) == Some(of))) });
+        for &i in &tops {
+            let a = &listed[i];
             let info = self.bundle_info(a.path.as_deref()).await;
             // its own processes live inside its bundle; the rest of the coalition it launched (a terminal's shells)
             let helpers = listed.iter().enumerate().filter(|(j, _)| parents[*j] == Some(i)).flat_map(|(_, h)| std::iter::once(&h.pid).chain(&h.coalition));
@@ -242,15 +276,18 @@ impl Apps {
             // and services macOS runs outside its coalition while naming it responsible (Ghostty's ThemeWidgetControlViewService)
             let a_pid = num(&a.pid);
             let outside: Vec<String> = t.iter().filter(|(p, x)| xpc(&x.comm) && Some(responsible(**p)) == a_pid).map(|(p, _)| p.to_string()).collect();
-            for pid in std::iter::once(&a.pid).chain(&a.coalition).chain(helpers).chain(&outside) {
+            let stray: Vec<String> = strays.iter().filter(|(_, s)| s.0 == i).map(|(p, _)| p.to_string()).collect();
+            for pid in std::iter::once(&a.pid).chain(&a.coalition).chain(helpers).chain(&outside).chain(&stray) {
                 if !pids.contains(pid) && num(pid).is_some_and(|p| t.contains_key(&p)) { pids.push(pid.clone()); }
             }
             let proc = |pid: &str| &t[&num(pid).unwrap()];
+            // run by launchd, not by the app: counted like a service, so force quit leaves it (it may be a VM)
+            let launchd = |pid: &str| num(pid).and_then(|p| strays.get(&p)).is_some_and(|s| !s.1);
             let own: HashSet<&str> = pids.iter().map(String::as_str)
-                .filter(|pid| *pid == a.pid || a.path.as_deref().is_some_and(|ap| proc(pid).comm.starts_with(ap))).collect();
+                .filter(|pid| owns(a, pid, &proc(pid).comm, launchd(pid))).collect();
             // the XPC services macOS runs in its coalition for it alone: a WebKit app's page, GPU and
             // network processes. Its memory, as Activity Monitor's "<app> Web Content" is; never quit with it
-            let service: HashSet<&str> = pids.iter().map(String::as_str).filter(|pid| !own.contains(pid) && xpc(&proc(pid).comm)).collect();
+            let service: HashSet<&str> = pids.iter().map(String::as_str).filter(|pid| !own.contains(pid) && (launchd(pid) || xpc(&proc(pid).comm))).collect();
             let mut processes: Vec<(bool, bool, f64, Value)> = pids.iter().map(|pid| {
                 let p = proc(pid);
                 (*pid == a.pid, own.contains(pid.as_str()), p.mem_mb,
@@ -421,6 +458,22 @@ mod tests {
         assert!(!xpc("/bin/zsh"));
         assert!(responsible(std::process::id() as i32) > 0); // the terminal running the tests, here
     }
+    #[test]
+    fn helpers_no_coalition_holds_still_belong_to_their_app() {
+        let app = |pid: &str, name: &str, coalition: &[&str]| Listed { pid: pid.into(), name: name.into(), kind: "app", path: Some(format!("/Applications/{name}.app")), coalition: coalition.iter().map(|x| x.to_string()).collect(), ..Default::default() };
+        let listed = [app("10", "Chrome", &["11"]), app("20", "Chrome", &[]), app("30", "OrbStack", &[])];
+        let t: crate::table::Table = [(10, 1, "Chrome.app/Contents/MacOS/Chrome"), (11, 10, "Chrome.app/Contents/Helpers/render"), (20, 1, "Chrome.app/Contents/MacOS/Chrome"),
+            (21, 20, "Chrome.app/Contents/Helpers/render"), (22, 21, "Chrome.app/Contents/Helpers/gpu"), (23, 1, "Chrome.app/Contents/Helpers/crashpad"),
+            (30, 1, "OrbStack.app/Contents/MacOS/OrbStack"), (31, 1, "OrbStack.app/Contents/Helpers/vm"), (32, 1, "OrbStack.app.old/vm"), (33, 30, "../bin/zsh"),
+            (40, 1, "../usr/bin/tmux"), (41, 40, "OrbStack.app/Contents/MacOS/bin/docker"), (42, 41, "OrbStack.app/Contents/MacOS/bin/docker-compose"), (43, 31, "OrbStack.app/Contents/Helpers/vm")]
+            .into_iter().map(|(pid, ppid, c)| (pid, crate::table::Proc { pid, ppid, comm: format!("/Applications/{c}"), ..Default::default() })).collect();
+        assert_eq!(strays(&listed, &[0, 1, 2], &t), HashMap::from([(21, (1, true)), (22, (1, true)), (31, (2, false)), (43, (2, false))]),
+            "the second Chrome's own, OrbStack's by launchd; whose crash handler 23 is can't be told, and 41 is a shell's");
+        let vm = "/Applications/OrbStack.app/Contents/Helpers/vm";
+        assert!(!owns(&listed[2], "31", vm, true), "force quit must never reach a VM launchd runs");
+        assert!(owns(&listed[2], "31", vm, false) && owns(&listed[2], "30", "", true) && !owns(&listed[2], "33", "/bin/zsh", false));
+    }
+
     #[test]
     fn parses_lsappinfo() {
         let sample = " 4) \"Google Chrome\" ASN:0x0-0x10010: (in front) \n    bundleID=\"com.google.Chrome\"\n    bundle path=\"/Applications/Google Chrome.app\"\n    executable path=\"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome\"\n    pid = 703 token=[sess=1 pid=9] type=\"Foreground\" flavor=3 Version=\"8037.93\" fileType=\"APPL\" Arch=ARM64 \n    coalition: 766  { 1059 1476 }\n    launch time =  2026/10/02 03:57:09 ( 48 days ago )\n 5) \"universalaccessd\" ASN:0x0-0xb00b: \n    bundleID=[ NULL ] \n    pid = 668 token=[x] type=\"BackgroundOnly\" flavor=3 Version=[ NULL ]  Arch=ARM64 \n 6) \"Weird\" ASN:0x0-0x1: \n    pid = 9 type=\"Unknown\"";
