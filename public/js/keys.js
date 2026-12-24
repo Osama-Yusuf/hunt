@@ -11,10 +11,13 @@
   const ctrlTabs = () => { const g = groups(); return g.length ? g : [...document.querySelectorAll('.pattern')].filter(visible).slice(0, 9); };
   const blocked = () => !!document.getElementById('onboarding') || [...document.querySelectorAll('.modal-overlay')].some(m => m.style.display && m.style.display !== 'none');
 
+  // ⌥ types characters in a text field ([ ] { } | on many layouts), so there it's the field's
+  const typing = e => !!e.target?.closest?.('input:not([type="checkbox"], [type="radio"]), textarea, select, [contenteditable]');
+
   // e.code: ⌥1 types "¡" on a Mac keyboard
   document.addEventListener('keydown', e => {
     const n = +(e.code.match(/^Digit([1-9])$/)?.[1] || 0);
-    if (!n || e.metaKey || e.shiftKey || blocked()) return;
+    if (!n || e.metaKey || e.shiftKey || blocked() || (e.altKey && typing(e))) return;
     const list = e.altKey && !e.ctrlKey ? subtabs() : e.ctrlKey && !e.altKey ? ctrlTabs() : null;
     if (!list?.[n - 1]) return;
     e.preventDefault();
@@ -50,7 +53,7 @@
   }
   document.addEventListener('keydown', e => {
     const mod = MOD[e.key];
-    if (mod && !e.repeat && shown !== mod && !blocked()) show(mod);
+    if (mod && !e.repeat && shown !== mod && !blocked() && !(mod === 'alt' && typing(e))) show(mod);
   });
   document.addEventListener('keyup', e => { if (MOD[e.key]) hide(); });
   // a tab switch with the modifier still down: badge the new tab
