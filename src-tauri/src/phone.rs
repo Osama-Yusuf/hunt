@@ -46,12 +46,12 @@ pub fn fix(argv: &[String], port: u16) -> (String, String) {
     (tool.to_string(), how)
 }
 
-/// The page's phone sheet for one port
-pub fn info(port: &Value) -> Value {
+/// The page's phone sheet for one port; `lan` is this Mac's address, asked for only when it's needed
+pub fn info(port: &Value, lan: impl FnOnce() -> Option<String>) -> Value {
     let n = port["port"].as_u64().unwrap_or(0) as u16;
     // bound to one address: that's the only one that answers
     let only = port["boundIp"].as_str().map(String::from);
-    let ip = only.clone().or_else(lan_ip);
+    let ip = only.clone().or_else(lan);
     let url = ip.as_ref().map(|ip| if ip.contains(':') { format!("http://[{ip}]:{n}") } else { format!("http://{ip}:{n}") });
     let local = port["localOnly"] == true;
     let fix = local.then(|| {
@@ -84,9 +84,9 @@ mod tests {
 
     #[test]
     fn qr_only_when_the_network_can_reach_it() {
-        let i = info(&json!({ "port": 5173, "localOnly": true, "pid": "1" }));
+        let i = info(&json!({ "port": 5173, "localOnly": true, "pid": "1" }), lan_ip);
         assert!(i["qr"].is_null() && i["fix"].is_object());
-        let i = info(&json!({ "port": 5173, "localOnly": false }));
+        let i = info(&json!({ "port": 5173, "localOnly": false }), lan_ip);
         assert!(i["fix"].is_null());
         if i["url"].is_string() { assert!(i["qr"].as_str().unwrap().starts_with("<?xml")); }
     }

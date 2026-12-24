@@ -76,7 +76,9 @@ async function openSettings() {
     container.appendChild(div);
   });
 
+  if ($('settingsModal').style.display === 'none') settingsFrom = document.activeElement;
   $('settingsModal').style.display = 'block';
+  $('settingsNav').querySelector('button.active')?.focus({ focusVisible: false });
 }
 
 // Only installed agents can be picked; the list comes from the agents source
@@ -155,7 +157,12 @@ function fillAgentEffort() {
   $('agentEffort').value = list.includes(saved) ? saved : '';
 }
 
-function closeSettings() { $('settingsModal').style.display = 'none'; }
+let settingsFrom = null; // what had focus, to go back to
+function closeSettings() {
+  if ($('settingsModal').style.display === 'none') return;
+  $('settingsModal').style.display = 'none';
+  settingsFrom?.focus?.({ focusVisible: false });
+}
 
 // "Saved · Notifications on", "Saved · Python off", "Saved · Grouping depth 2"
 function describeChange(el) {
