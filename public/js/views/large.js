@@ -90,7 +90,7 @@
     const n = picked.size, bytes = [...picked.values()].reduce((a, r) => a + r.size, 0);
     if (!n) return `<div class="st-list-head lf-head"><span>${data.count.toLocaleString()} file${data.count === 1 ? '' : 's'}</span><b>${fmtBytes(data.bytes)}</b></div>`;
     const off = opts.state().demo ? 'disabled title="Disabled in demo"' : '';
-    return `<div class="st-list-head lf-head on"><span><b>${n} picked</b> · ${fmtBytes(bytes)}</span><button class="hbtn ghost" data-lf-act="none">Clear</button>${window.HuntCompress?.bulk([...picked.values()], off) || ''}<button class="hbtn" data-lf-act="binAll" ${off || ([...picked.values()].every(r => r.lock) ? 'disabled title="None of these can be moved"' : '')}>${viewIcon(TRASH, 14)}Add to the bin</button></div>`;
+    return `<div class="st-list-head lf-head on"><span><b>${n} picked</b> <i>${fmtBytes(bytes)}</i></span><button class="hbtn ghost" data-lf-act="none">Clear</button>${window.HuntCompress?.bulk([...picked.values()], off) || ''}<button class="hbtn" data-lf-act="binAll" ${off || ([...picked.values()].every(r => r.lock) ? 'disabled title="None of these can be moved"' : '')}>${viewIcon(TRASH, 14)}Add to the bin</button></div>`;
   }
   function line(r, i) {
     const on = r.path === current;

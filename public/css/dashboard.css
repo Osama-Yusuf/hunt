@@ -1136,8 +1136,8 @@
     .tabs button:focus-visible, .icon-group .btn-icon:focus-visible { outline: 2px solid var(--brand); outline-offset: -2px; }
     .icon-group .export-wrapper { display: grid; }
 
-    /* Beside the tabs there is room for one line: the runtime filter below says the same */
-    @media (min-width: 1201px) and (max-width: 1500px) { .card-header .runtime-pills { display: none; } }
+    /* Beside tabs with icons and words there is room for one line: the runtime filter below has the same counts */
+    @media (min-width: 1201px) and (max-width: 1480px) { html[data-tabs="both"] .card-header .runtime-pills { display: none; } }
     @media (max-width: 1200px) {
       .card-header .stats-left { grid-column: 1 / -1; grid-row: 2; }
     }
