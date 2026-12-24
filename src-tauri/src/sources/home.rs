@@ -300,6 +300,10 @@ impl State {
         }
         for (cwd, list) in &by_folder {
             let mut top: Vec<&(String, Value)> = list.iter().filter(|s| !list.iter().any(|o| o.0 != s.0 && related(&s.0, &o.0))).copied().collect();
+            // two started from Hunt are two commands of one project, like a Procfile's web and api
+            let ran = |s: &(String, Value)| s.1["run"].is_string();
+            let all = top.clone();
+            top.retain(|s| all.iter().any(|o| o.0 != s.0 && !(ran(s) && ran(o))));
             if top.len() < 2 { continue; }
             top.sort_by_key(|s| s.1["startedAt"].as_i64().unwrap_or(0));
             items.push(json!({ "id": format!("dup:{}", top.iter().map(|s| s.0.as_str()).collect::<Vec<_>>().join(",")), "type": "duplicate", "severity": "tidy",
@@ -641,10 +645,14 @@ mod tests {
             json!({ "pid": "20", "port": 3000, "scriptPath": "/code/web", "startedAt": 2 }),
             json!({ "pid": "21", "port": 3001, "scriptPath": "/code/web", "startedAt": 3 }), // its worker: not a duplicate
             json!({ "pid": "30", "port": 3002, "scriptPath": "/code/web", "startedAt": 1 }),
+            json!({ "pid": "40", "port": 4111, "scriptPath": "/code/proc", "startedAt": 1, "run": "r1" }), // a Procfile's web and api, both started here
+            json!({ "pid": "41", "port": 4112, "scriptPath": "/code/proc", "startedAt": 2, "run": "r2" }),
+            json!({ "pid": "50", "port": 4113, "scriptPath": "/code/one", "startedAt": 1, "run": "r3" }), // and one that a terminal started too
+            json!({ "pid": "51", "port": 4114, "scriptPath": "/code/one", "startedAt": 2 }),
         ];
         let f = State::default().rules(now, &procs, &ports, &[], Some(&docker), Some(&limits));
         let ids: Vec<&str> = f.items.iter().map(|i| i.str_of("id")).collect();
-        assert_eq!(ids, ["crash:a", "crash:default/pod-1/api", "dup:30,20", "limit:Codex:5-hour:7"]);
+        assert_eq!(ids, ["crash:a", "crash:default/pod-1/api", "dup:30,20", "dup:50,51", "limit:Codex:5-hour:7"]);
         assert_eq!(f.items[0]["value"], 5);
         assert_eq!(f.items[1]["value"], 4);
         assert!(f.items[0]["subject"].get("pod").is_none());

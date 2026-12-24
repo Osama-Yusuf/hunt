@@ -104,14 +104,15 @@ const GROUP_MODES = ['none', 'project', 'session'];
   }
 
   let lastPillsKey = '';
-  // Same folder, different (unrelated) processes -> probably a second dev server by mistake
+  // Same folder, different (unrelated) processes -> probably a second dev server by mistake.
+  // Two started from Hunt are two commands of one project, like a Procfile's web and api
   function markDuplicates() {
     const byPath = {};
     allPorts.forEach(p => { p.dupOf = []; if (hasProject(p)) (byPath[p.scriptPath] ||= []).push(p); });
     // parent/child (cluster master + worker) is one server, not a duplicate
     const related = (a, b) => a.pid === b.pid || a.ppid === b.pid || b.ppid === a.pid;
     Object.values(byPath).forEach(list => list.forEach(a => {
-      a.dupOf = list.filter(b => !related(a, b)).map(b => ({ port: b.port, pid: b.pid }));
+      a.dupOf = list.filter(b => !related(a, b) && !(a.run && b.run)).map(b => ({ port: b.port, pid: b.pid }));
     }));
   }
 
