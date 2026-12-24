@@ -32,6 +32,7 @@ fn hkey(g: &Value) -> String {
     match g.str_of("kind") {
         "server" => format!("srv:{}", Some(g.str_of("cwd")).filter(|c| !c.is_empty()).unwrap_or(g.str_of("name"))),
         "agent" => format!("agent:{}:{}", g.str_of("agent"), Some(g.str_of("cwd")).filter(|c| !c.is_empty()).unwrap_or(g.str_of("key"))),
+        "app" => format!("a:{}{}", g.str_of("bundleId"), g.str_of("path")),
         _ => g.str_of("key").to_string(),
     }
 }
@@ -47,7 +48,8 @@ fn minute(p: &Snap, cur: &Snap, t: &Table, me: u32, net: &HashMap<i32, (String, 
     }).collect();
     let mut rows: Vec<Row> = top::mine(t, me, &cpu).into_iter().filter(|r| cur.ps.contains_key(&r.pid)).collect();
     let known: HashSet<i32> = rows.iter().map(|r| r.pid).collect();
-    rows.extend(top::others(&cur.ps, &cpu, me));
+    let theirs = top::others(&cur.ps, &cpu, me, &rows);
+    rows.extend(theirs);
     // ours the table hasn't seen yet (it reads every few seconds)
     rows.extend(cur.ps.iter().filter(|(pid, c)| c.0 == me && !known.contains(pid)).map(|(&pid, c)| Row {
         pid, mine: true, name: basename(&c.3).to_string(), path: c.3.clone(), mem: c.2, cpu: cpu[&pid], ..Default::default()
@@ -440,6 +442,6 @@ mod tests {
     fn servers_and_agents_keep_their_key_across_restarts() {
         assert_eq!(hkey(&json!({ "key": "s:123", "kind": "server", "cwd": "/r/shop", "name": "shop" })), "srv:/r/shop");
         assert_eq!(hkey(&json!({ "key": "g:9", "kind": "agent", "agent": "Claude Code", "cwd": "/r/x" })), "agent:Claude Code:/r/x");
-        assert_eq!(hkey(&json!({ "key": "a:com.x/Applications/X.app", "kind": "app" })), "a:com.x/Applications/X.app");
+        assert_eq!(hkey(&json!({ "key": "a:77", "kind": "app", "bundleId": "com.x", "path": "/Applications/X.app" })), "a:com.x/Applications/X.app");
     }
 }
