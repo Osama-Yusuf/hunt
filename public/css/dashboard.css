@@ -829,7 +829,7 @@
     .stat-value.muted { color: var(--text-muted); }
     .status-dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: 9px; vertical-align: middle; }
     .status-dot.running { background: var(--green); box-shadow: 0 0 0 3px rgba(34,197,94,0.12); }
-    .status-dot.stopped { border: 1.5px solid var(--text-dim); }
+    .status-dot.stopped { background: transparent; border: 1.5px solid var(--text-dim); }
     tr.row-stopped td:not(.actions-cell) { opacity: 0.6; }
     tr.row-stopped:hover td { opacity: 1; }
     .path-gone { text-decoration: line-through; color: var(--text-dim); cursor: default; }
@@ -3348,3 +3348,55 @@ body.bin-dragging, body.bin-dragging * { cursor: grabbing !important; user-selec
 
 .cmp-tmux { padding: 8px 12px 4px; font-size: .74rem; color: var(--text-muted); }
 .cmp-tmux .ans-cmd { margin: 6px 0 0; align-items: center; }
+
+    /* ── Servers started from Ports (js/views/runs.js) ── */
+    .runs { margin-bottom: 14px; }
+    .runs h3 { margin: 0 0 6px; font-size: .72rem; font-weight: 600; color: var(--text-dim); }
+    .runs ul { list-style: none; margin: 0; padding: 0; border: 1px solid var(--border); border-radius: 12px; overflow: hidden; background: var(--bg-group); }
+    .run-row { display: flex; align-items: center; gap: 10px; padding: 9px 12px; }
+    .run-row + .run-row { border-top: 1px solid var(--border-row); }
+    .run-row > .status-dot { flex: none; margin: 0; }
+    .run-main { flex: 1; min-width: 0; }
+    .run-top { display: flex; align-items: baseline; gap: 9px; min-width: 0; font-size: .84rem; }
+    .run-top b { flex: 0 1 auto; min-width: 0; font-weight: 600; color: var(--text); }
+    .run-top a { flex: none; font-size: .78rem; }
+    .run-top code { flex: 0 100 auto; min-width: 0; font: .74rem var(--mono); color: var(--text-dim); }
+    .run-state { margin-top: 2px; font-size: .74rem; color: var(--text-muted); overflow-wrap: anywhere; }
+    .run-state.bad { color: var(--bad-text); }
+    .run-acts { flex: none; display: flex; align-items: center; gap: 6px; }
+    .run-acts .actions-trigger { opacity: 1; }
+    .run-acts :focus-visible, .run-more:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+    .run-tick { margin-left: auto; padding-left: 10px; color: var(--accent); }
+    .run-more { width: auto; margin-top: 4px; padding: 4px 2px; font-size: .74rem; color: var(--accent); }
+    .run-body { display: flex; flex-direction: column; gap: 14px; }
+    .run-body > :empty, .run-body p { margin: 0; }
+    .run-body > :empty { display: none; }
+    .run-dim { font-size: .74rem; color: var(--text-dim); line-height: 1.45; }
+    .run-note { font-size: .76rem; color: var(--text-muted); }
+    .run-folders { display: flex; flex-wrap: wrap; gap: 6px; margin-top: -6px; }
+    .run-folders button { max-width: 100%; padding: 4px 10px; border-radius: 999px; border: 1px solid var(--border); background: transparent; color: var(--text-muted); font: .72rem var(--mono); cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .run-cmds { display: flex; flex-direction: column; gap: 6px; }
+    .run-cmd { display: flex; align-items: baseline; gap: 10px; width: 100%; padding: 8px 11px; border-radius: 9px; border: 1px solid var(--border); background: var(--bg-input); color: var(--text); font: inherit; font-size: .8rem; text-align: left; cursor: pointer; }
+    .run-cmd b { flex: 0 0 auto; max-width: 45%; font-weight: 600; }
+    .run-cmd span { flex: 1; min-width: 0; font: .74rem var(--mono); color: var(--text-dim); }
+    .run-cmd em { flex: none; font-style: normal; font-size: .68rem; color: var(--text-dim); }
+    .run-folders button:hover, .run-cmd:hover { background: var(--bg-hover); color: var(--text); }
+    .run-folders button[aria-pressed="true"], .run-cmd[aria-pressed="true"] { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, var(--bg-input)); color: var(--text); }
+    .run-folders button:focus-visible, .run-cmd:focus-visible, .run-conflict .hbtn:focus-visible, .run-form .jc-browse:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+    .run-list details { border-top: 0; padding-top: 2px; }
+    .run-list details .run-cmds { margin-top: 8px; }
+    .run-sum .jc-cs-row { grid-template-columns: 40px 1fr; }
+    .run-sum .jc-cs-row[hidden] { display: none; }
+    .run-sum .jc-cs-row > b { white-space: pre-wrap; overflow-wrap: anywhere; }
+    .run-conflict { padding: 11px 13px; border-radius: 10px; font-size: .79rem; line-height: 1.45; color: var(--text); overflow-wrap: anywhere; border: 1px solid color-mix(in srgb, var(--yellow) 45%, transparent); background: color-mix(in srgb, var(--yellow) 10%, transparent); }
+    .run-conflict-acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 9px; }
+    @media (max-width: 640px) {
+      .run-row { flex-wrap: wrap; }
+      .run-main { flex-basis: calc(100% - 24px); }
+      .run-top { flex-wrap: wrap; }
+      .run-top code { flex-basis: 100%; }
+      .run-acts { margin-left: 17px; }
+      .run-cmd { flex-wrap: wrap; row-gap: 2px; }
+      .run-cmd span { flex-basis: 100%; order: 3; }
+      .run-cmd em { margin-left: auto; }
+    }

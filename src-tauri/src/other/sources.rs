@@ -70,6 +70,15 @@ not_yet! {
         pub fn full_disk_access() -> bool { true }
     }
     jobs Jobs {}
+    servers Servers {
+        impl Servers {
+            pub fn refresh(&self, _: &Ctx) -> (Vec<(i32, String)>, Vec<(String, String)>) { Default::default() }
+            pub fn note_ports(&self, _: &Ctx, _: &[Value]) {}
+            pub fn list(&self, _: &Ctx) -> Option<Value> { None }
+            pub fn stop_owner(&self, _: &Ctx, _: i32, _: Option<i64>) -> Option<ApiResult<()>> { None }
+        }
+        pub fn owner<'a>(_: i32, _: &crate::table::Table, _: &'a [(i32, String)]) -> Option<&'a str> { None }
+    }
     k8s K8s { impl K8s { pub fn terminal(&self, _: &Ctx, _: &Value) -> ApiResult<Option<TermSpec>> { Ok(None) } } }
 }
 

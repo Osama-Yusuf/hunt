@@ -118,7 +118,7 @@ const WORDS: &[(&str, &str)] = &[
 
 /// Buttons and rows for what isn't here yet, inside markup too long to take out line by line
 const HIDE: &str = "#orbBtn, #usageReveal, #updateCheck, #autoUpdateRow, .settings-row:has(#rexHintToggle), .settings-row:has(#netAlwaysToggle), .settings-row:has(#notificationsToggle), \
-    .ob-tile[data-free], #homeView .hagents, [onclick^=\"openEditor(\"], .actions-menu [onclick^=\"openTerminal(\"], [onclick^=\"startServer(\"]";
+    .ob-tile[data-free], #homeView .hagents, [onclick^=\"openEditor(\"], .actions-menu [onclick^=\"openTerminal(\"], [onclick^=\"startServer(\"], [onclick^=\"HuntRuns.\"]";
 /// Windows has no SIGHUP, can't show where a process writes, and has one way to end it
 const HIDE_WINDOWS: &str = ", [onclick^=\"restartProcess(\"], [onclick^=\"openLogs(\"], .tp-proc button.danger, .actions-menu [onclick^=\"HuntViews.vitals.killGroup\"][onclick$=\",true)\"]";
 

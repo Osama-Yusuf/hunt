@@ -133,7 +133,9 @@ impl DemoData {
         if sig == libc::SIGHUP {
             ports[i]["startedAt"] = json!(T0 as i64);
         } else {
-            let port = ports.remove(i)["port"].clone();
+            let gone = ports.remove(i);
+            let port = gone["port"].clone();
+            for r in rows(&mut d["servers"]["runs"]).iter_mut().filter(|r| r["id"] == gone["run"]) { r["status"] = json!("stopped"); }
             for (source, list) in [("sessions", "sessions"), ("coding", "agents")] {
                 for row in rows(&mut d[source][list]) {
                     if let Some(a) = row["ports"].as_array_mut() { a.retain(|v| v != &port); }
@@ -144,24 +146,72 @@ impl DemoData {
         Ok(())
     }
 
-    pub fn start(&self, path: &str) -> ApiResult<()> {
+    /// Servers started from Ports, made up: rows change and nothing runs
+    fn servers(&self, name: &str, p: &Value) -> ApiResult {
+        let full = |v: &Value| shift(v, 0.0, &home().to_string_lossy());
         let mut d = self.lock();
-        let ports = rows(&mut d["ports"]);
-        let home = home();
-        let seed = data()["ports"].as_array().unwrap().iter().find(|p| {
-            shift(&p["scriptPath"], 0.0, &home.to_string_lossy()) == path
-                && !ports.iter().any(|r| r["pid"] == p["pid"])
-        }).ok_or_else(|| ApiErr::gone("No stopped demo server at that path"))?;
-        let mut row = seed.clone();
-        row["startedAt"] = json!(T0 as i64);
-        ports.push(row);
-        Ok(())
+        if name == "folders" { return Ok(json!({ "folders": full(&d["servers"]["folders"]) })); }
+        let find = |d: &Value, id: &Value| index(d["servers"]["runs"].as_array().unwrap(), "id", id);
+        let (mut dir, mut command) = (p["dir"].clone(), p["command"].clone());
+        if !p["id"].is_null() {
+            let r = &d["servers"]["runs"][find(&d, &p["id"])?];
+            (dir, command) = (full(&r["dir"]), r["command"].clone());
+        }
+        let place = dir.as_str().unwrap_or("").replacen("~", &home().to_string_lossy(), 1);
+        let place = place.trim_end_matches('/');
+        let project = d["servers"]["projects"].as_array().unwrap().iter().find(|x| full(&x["dir"]) == place).cloned();
+        match name {
+            "inspect" => {
+                let mut out = full(&project.ok_or_else(|| ApiErr::gone("The demo only has its own made-up projects"))?);
+                let last = d["servers"]["runs"].as_array().unwrap().iter().find(|r| full(&r["dir"]) == place);
+                out["last"] = json!(last.map(|r| json!({ "command": r["command"], "restart": r["restart"] })));
+                return Ok(out);
+            }
+            "log" => { let i = find(&d, &p["id"])?; return Ok(json!({ "file": "Made-up output", "text": d["servers"]["runs"][i]["log"] })); }
+            "keep" => { let i = find(&d, &p["id"])?; d["servers"]["runs"][i]["restart"] = json!(p["on"] == true); }
+            "remove" => remove(&mut d["servers"]["runs"], "id", &p["id"])?,
+            "stop" => {
+                let i = find(&d, &p["id"])?;
+                d["servers"]["runs"][i]["status"] = json!("stopped");
+                rows(&mut d["ports"]).retain(|r| r["run"] != p["id"]);
+            }
+            "start" | "restart" => {
+                let port = project.as_ref().and_then(|x| x["commands"].as_array()?.iter().find(|c| c["command"] == command)?["port"].as_u64());
+                let known = d["servers"]["runs"].as_array().unwrap().iter().position(|r| full(&r["dir"]) == place && r["command"] == command);
+                let id = known.map(|i| d["servers"]["runs"][i]["id"].clone()).unwrap_or_else(|| json!(format!("{:016x}", now_ms())));
+                let held = d["ports"].as_array().unwrap().iter().find(|r| port.is_some() && r["port"].as_u64() == port && r["run"] != id).cloned();
+                if let Some(h) = held.filter(|_| p["anyway"] != true) {
+                    if p["stop"]["pid"] != h["pid"] {
+                        return Ok(json!({ "conflict": { "port": port, "pid": h["pid"], "started": 0, "name": h["procName"], "dir": full(&h["scriptPath"]), "canStop": true } }));
+                    }
+                    rows(&mut d["ports"]).retain(|r| r["pid"] != h["pid"]);
+                }
+                let log = format!("[Hunt] Started: {}\n\nThis is the demo: nothing runs here.\n", command.as_str().unwrap_or(""));
+                let run = json!({ "id": id, "name": crate::util::basename(place), "dir": place, "command": command, "restart": p["restart"] == true || known.is_some_and(|i| d["servers"]["runs"][i]["restart"] == true),
+                    "ports": port.map(|p| vec![p]), "status": "running", "since": T0 as i64, "log": log });
+                let list = rows(&mut d["servers"]["runs"]);
+                match known { Some(i) => list[i] = run, None => list.insert(0, run) }
+                rows(&mut d["ports"]).retain(|r| r["run"] != id);
+                if let Some(port) = port {
+                    let seed = data()["ports"].as_array().unwrap();
+                    let mut row = seed.iter().find(|r| r["port"].as_u64() == Some(port)).or_else(|| seed.iter().find(|r| r["run"].is_string())).ok_or_else(missing)?.clone();
+                    for k in ["launcher", "tmux"] { row[k] = Value::Null; }
+                    for k in ["orphan", "idle"] { row[k] = json!(false); }
+                    for (k, v) in [("port", json!(port)), ("pid", json!((60000 + port).to_string())), ("scriptPath", json!(place)), ("startedAt", json!(T0 as i64)), ("run", id.clone())] { row[k] = v; }
+                    rows(&mut d["ports"]).push(row);
+                }
+                return Ok(json!({ "id": id }));
+            }
+            _ => return Err(crate::sources::unknown()),
+        }
+        Ok(json!({}))
     }
 
     /// A container a pretend install started
     pub fn add_container(&self, row: Value) { rows(&mut self.lock()["containers"]["containers"]).push(row); }
 
     pub fn action(&self, source: &str, name: &str, p: &Value) -> ApiResult {
+        if source == "servers" { return self.servers(name, p); }
         if (source, name) == ("home", "kill") {
             let pid = crate::util::pid_of(&p["pid"]).ok_or_else(|| ApiErr::bad("Invalid PID"))?;
             self.signal(&pid.to_string(), libc::SIGTERM)?;
@@ -409,7 +459,7 @@ mod tests {
         assert_eq!(v, json!({ "at": 940_000, "size": 2.4e9, "cwd": "/Users/me/code/x", "cmd": "cd /Users/me/a && ls" }));
         assert_eq!(shift(&json!({"start":3999999990_i64,"finishedAt":3999999999_i64,"mem":4000000000_i64}), 100000.0, ""), json!({"start":90,"finishedAt":99,"mem":4000000000_i64}));
         let (snap, health) = ports(get("ports"));
-        assert_eq!(snap.ports.len(), 8);
+        assert_eq!(snap.ports.len(), 9);
         assert!(snap.ports.iter().all(|p| p["runtimeName"].is_string() && p.get("_health").is_none()));
         assert_eq!(health[&5432], "unreachable");
         let s = get("sessions");
@@ -451,5 +501,18 @@ fn pretend_actions_change_only_this_demo_instance() {
     assert_eq!(DemoData::default().get("storageClean"), get_frozen("storageClean"));
     act("jobs", "run", json!({"id":"d1"}));
     assert!(d.get("jobs")["jobs"][0]["pid"].is_number());
+    // a server: its port is taken, the one in the way goes, it runs, it stops
+    let web = format!("{}/code/storefront/apps/web", home().display()); // "/" on Windows too, like the demo's own
+    let mut start = json!({"dir":web, "command":"pnpm run dev"});
+    let held = act("servers", "start", start.clone())["conflict"].clone();
+    assert_eq!((held["port"].as_u64(), held["pid"].as_str()), (Some(3000), Some("41388")));
+    start["stop"] = held;
+    let id = act("servers", "start", start)["id"].clone();
+    let port = |d: &DemoData| d.get("ports").as_array().unwrap().iter().filter(|p| p["port"] == 3000).map(|p| p["run"].clone()).collect::<Vec<_>>();
+    assert_eq!(port(&d), [id.clone()]);
+    act("servers", "stop", json!({"id":id}));
+    assert!(port(&d).is_empty());
+    act("servers", "remove", json!({"id":id}));
+    assert!(d.action("servers", "log", &json!({"id":id})).is_err());
     assert_eq!(d.action("newSource", "execute", &json!({})).unwrap_err().status, 403);
 }

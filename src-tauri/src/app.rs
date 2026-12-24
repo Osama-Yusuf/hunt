@@ -272,6 +272,13 @@ pub fn run() {
     // Info.plist sets it for our allocator, which read it before main. What we start (your shells,
     // agents, dev servers) keeps macOS's default. One thread still, so this is safe
     unsafe { std::env::remove_var("MallocSpaceEfficient") };
+    let arg = |n| std::env::args().nth(n).unwrap_or_default();
+    match arg(1).as_str() {
+        // keeps a dev server going without the window (sources/servers.rs starts these). It forks, so before anything of macOS's
+        "run-server" => crate::runner::server::main(&arg(2), &arg(3)),
+        "print-env" => return crate::runner::server::print_env(&arg(2)),
+        _ => {}
+    }
     crate::mac::register_defaults();
     match std::env::args().nth(1).as_deref() {
         Some("serve") => return serve(),

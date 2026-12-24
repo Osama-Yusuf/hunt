@@ -84,7 +84,6 @@ pub fn router() -> Router {
         .route("/api/health/{port}", get(health_one))
         .route("/api/kill/{pid}", post(kill))
         .route("/api/restart/{pid}", post(restart))
-        .route("/api/start-server", post(start_server))
         .route("/api/open-terminal", post(open_terminal))
         .route("/api/app-icon/{pid}", get(app_icon))
         .route("/api/bundle-icon/{id}", get(bundle_icon))
@@ -339,7 +338,8 @@ fn signal_port(c: &crate::state::Ctx, pid: &str, selection: Selection, sig: i32,
 }
 
 async fn kill(Path(pid): Path<String>, axum::extract::Query(selection): axum::extract::Query<Selection>) -> R {
-    signal_port(ctx(), &pid, selection, libc::SIGTERM, crate::procs::signal_selected)?;
+    signal_port(ctx(), &pid, selection, libc::SIGTERM, |pid, started, sig|
+        ctx().sources.servers.stop_owner(ctx(), pid, started).unwrap_or_else(|| crate::procs::signal_selected(pid, started, sig)))?;
     tokio::spawn(async { tokio::time::sleep(std::time::Duration::from_millis(150)).await; ctx().poke_ports(); });
     Ok(Json(json!({ "success": true, "pid": pid, "message": format!("Process {pid} killed") })))
 }
@@ -365,19 +365,6 @@ pub async fn in_terminal_app(cmd: &str) -> bool {
 /// Terminal types the command, so a Ctrl-C or Ctrl-U in a folder's name would act before its quotes
 /// count. A line break is only text inside them.
 fn typeable(cmd: &str) -> bool { !cmd.chars().any(|c| c.is_control() && c != '\n') }
-
-async fn start_server(b: Bytes) -> R {
-    if ctx().demo {
-        ctx().demo_data.start(body(&b).str_of("path"))?;
-        ctx().poke_ports();
-        return Ok(Json(json!({ "success": true, "command": "npm run dev" })));
-    }
-    let dir = dir_param(&body(&b))?;
-    let pkg: Value = std::fs::read_to_string(std::path::Path::new(&dir).join("package.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or(Value::Null);
-    let cmd = if pkg["scripts"]["dev"].is_string() { "npm run dev" } else { "npm start" };
-    if !in_terminal_app(&format!("cd {} && {cmd}", shq(&dir))).await { return Err(ApiErr::new(500, "Failed to start server")); }
-    Ok(Json(json!({ "success": true, "command": cmd })))
-}
 
 async fn open_terminal(b: Bytes) -> R {
     let dir = dir_param(&body(&b))?;

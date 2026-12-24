@@ -134,10 +134,11 @@
 
     // ── Logs ──────────────────────────────────────────────────────────
     let logsTimer = null, logsToken = 0;
-    async function openLogs(pid, port) {
+    // run: a server Hunt started ({ id, name, command }), whose output it keeps
+    async function openLogs(pid, port, run) {
       const token = ++logsToken;
       let pending = false;
-      $('logsTitle').textContent = `Logs \u00B7 :${port} \u00B7 pid ${pid}`;
+      $('logsTitle').textContent = run ? `Logs \u00B7 ${run.name}` : `Logs \u00B7 :${port} \u00B7 pid ${pid}`;
       $('logsBody').textContent = 'Loading\u2026';
       $('logsMeta').textContent = '';
       $('logsModal').style.display = 'flex';
@@ -145,7 +146,8 @@
       const tick = async () => {
         if (token !== logsToken || pending) return;
         pending = true;
-        const d = await fetch(`/api/logs/${pid}`).then(r => r.json()).catch(() => null);
+        const d = run ? await sourceAction('servers', 'log', { id: run.id }, () => {}).then(r => r && { logs: [{ file: r.file, text: r.text || 'Nothing written yet.' }] })
+          : await fetch(`/api/logs/${pid}`).then(r => r.json()).catch(() => null);
         pending = false;
         if (token !== logsToken || !d) return;
         if (!d.logs) { clearInterval(logsTimer); body.textContent = d.error || "Couldn't read its logs."; return; }
@@ -170,7 +172,10 @@
       body.scrollTop = body.scrollHeight;
       logsTimer = setInterval(tick, 1000);
     }
-    function closeLogs() { ++logsToken; clearInterval(logsTimer); $('logsModal').style.display = 'none'; }
+    function closeLogs() {
+      ++logsToken; clearInterval(logsTimer); $('logsModal').style.display = 'none';
+      if (document.activeElement === document.body) dialogFrom?.focus?.({ preventScroll: true }); // opened by a sheet that's gone (js/menus.js)
+    }
     $('logsClose').addEventListener('click', closeLogs);
     let helpFrom = null;
     const closeHelp = () => { if ($('helpModal').style.display === 'none') return; $('helpModal').style.display = 'none'; helpFrom?.focus?.(); };

@@ -149,7 +149,7 @@ impl Scanner {
     }
 
     /// Every listener with everything the page shows about it
-    async fn listeners(&self, t: &Table, settings: &Settings, watched: bool) -> Vec<Value> {
+    async fn listeners(&self, t: &Table, settings: &Settings, runs: &[(i32, String)], watched: bool) -> Vec<Value> {
         let me = unsafe { libc::getuid() };
         let mut found: Vec<(i32, u16, bool, Option<std::net::IpAddr>)> = t.values()
             .filter(|p| p.uid == me && p.nfiles > 0)
@@ -186,7 +186,9 @@ impl Scanner {
             let Some(proc_) = t.get(&pid) else { continue };
             let command = proc_.name.clone();
             let rt = identify_runtime(&command);
-            if !settings.runtime_enabled(rt) || (rt == "other" && !show_other) { hidden.insert((port, rt)); continue; }
+            // one started from here shows whatever it runs on
+            let run = crate::sources::servers::owner(pid, t, runs);
+            if run.is_none() && (!settings.runtime_enabled(rt) || (rt == "other" && !show_other)) { hidden.insert((port, rt)); continue; }
             let user = users.entry(proc_.uid).or_insert_with(|| self.users.lock().unwrap().entry(proc_.uid).or_insert_with(|| user_name(proc_.uid)).clone()).clone();
             let cwd = crate::procs::cwd(pid).map(|p| p.to_string_lossy().into_owned());
             let exe = crate::procs::exe_path(pid);
@@ -196,6 +198,7 @@ impl Scanner {
             // elsewhere pid 1 isn't the only one that adopts, and Windows has nobody who does
             #[cfg(not(target_os = "macos"))]
             { e["orphan"] = json!(left_behind(proc_) && e["scriptPath"].as_str().is_some_and(|c| c != "/")); }
+            if let Some(id) = run { e["run"] = json!(id); e["launcher"] = Value::Null; e["orphan"] = json!(false); }
             out.push(e);
         }
         { let mut h = self.hidden.lock().unwrap(); *h = (std::mem::take(&mut h.1), hidden); }
@@ -252,8 +255,8 @@ impl Scanner {
     }
 
     /// One scan: listeners, the 2-scan rule, health; returns the confirmed ports
-    pub async fn scan(&self, t: &Table, settings: &Settings, watched: bool) -> Snapshot {
-        let results = self.listeners(t, settings, watched).await;
+    pub async fn scan(&self, t: &Table, settings: &Settings, runs: &[(i32, String)], watched: bool) -> Snapshot {
+        let results = self.listeners(t, settings, runs, watched).await;
         let now = now_ms();
         let pid_alive = |pid: i32| unsafe { libc::kill(pid, 0) == 0 || *libc::__error() == libc::EPERM };
         let health = self.health.lock().unwrap().clone();
@@ -488,12 +491,12 @@ mod tests {
         let t = Table::from([(pid, Proc { pid, name: "nc".into(), uid: unsafe { libc::getuid() }, nfiles: 64, ..Default::default() })]);
         let (mut seen, mut said) = (vec![], vec![]);
         show(true);
-        let mut last = s.scan(&t, &settings, true).await;
+        let mut last = s.scan(&t, &settings, &[], true).await;
         seen.push(last.ports.len());
         for on in [false, true] {
             show(on);
             for _ in 0..3 {
-                let next = s.scan(&t, &settings, true).await;
+                let next = s.scan(&t, &settings, &[], true).await;
                 said.extend(crate::state::port_changes(&last.ports, &next.ports, &next.hidden));
                 last = next;
             }

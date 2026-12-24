@@ -368,13 +368,14 @@ pub fn gather(q: &str, areas: &[&'static str], d: &Data, now: i64) -> Vec<Fact> 
     if has("mac") {
         let by = or(d.top.str_of("by"), "cpu"); // the ranking it came from
         let by = by.as_str();
-        for g in d.top["groups"].as_array().into_iter().flatten().filter(|g| !seen.contains(&pid(&g["pid"]))).take(10) {
+        for (i, g) in d.top["groups"].as_array().into_iter().flatten().filter(|g| !seen.contains(&pid(&g["pid"]))).take(10).enumerate() {
             let p = pid(&g["pid"]);
             let (area, kind, show) = match g.str_of("kind") { "server" => ("ports", "server", to("servers", format!("{p}:"))), "agent" => ("agents", "agent", to("coding", format!("g:{p}"))), "app" => ("mac", "app", to("apps", format!("a:{p}"))), "system" | "rest" => ("mac", "system process", to("home", by)), _ => ("mac", "process", to("home", by)) };
             let (cpu, mem, net) = (num(&g["cpu"]), if g["kind"] == "rest" { String::new() } else { mb(num(&g["mem"])) }, num(&g["rx"]) + num(&g["tx"]));
             let count = if num(&g["count"]) > 1.0 { format!("{} processes", num(&g["count"])) } else { String::new() };
             let split = format!("{} down, {} up", rate(num(&g["rx"])), rate(num(&g["tx"])));
-            o.add(7, area, kind, basename(g.str_of("name")), join(vec![format!("CPU {cpu:.0}% of one core"), mem.clone(), if net > 0.0 { format!("network {} ({split})", rate(net)) } else { String::new() }, count.clone()]), "", show, vec![]);
+            // the busiest few go before the long lists, which can fill what is sent
+            o.add(if i < 3 { 2 } else { 7 }, area, kind, basename(g.str_of("name")), join(vec![format!("CPU {cpu:.0}% of one core"), mem.clone(), if net > 0.0 { format!("network {} ({split})", rate(net)) } else { String::new() }, count.clone()]), "", show, vec![]);
             let b = match by {
                 "mem" if !mem.is_empty() => bar("mem", num(&g["mem"]), mem, &join(vec![format!("{cpu:.0}% CPU"), count])),
                 "net" => bar("net", net, rate(net), &split),
@@ -588,6 +589,15 @@ mod tests {
         for n in ["curl", "api", "Codex"] { for part in one(n).bars[0].str_of("rest").split(", ") { assert!(one(n).text.contains(part), "{part} wasn't sent: {}", one(n).text); } }
         assert!(one("curl").text.contains(one("curl").bars[0].str_of("label")));
         assert!(one("api").bars[0].str_of("rest").contains("failing: HTTP 500, orphaned"));
+    }
+
+    #[test]
+    fn long_lists_never_push_out_the_busiest_app() {
+        let mut d = demo();
+        d.top = json!({ "by": "cpu", "groups": [{ "pid": "1", "kind": "app", "name": "Chrome", "cpu": 210, "mem": 10752 }] });
+        d.ports = (0..80).map(|i| json!({ "pid": i.to_string(), "port": 4000 + i, "procName": "api", "health": "ok" })).collect();
+        let f = gather("why is my mac slow", &["mac", "ports"], &d, NOW);
+        assert!(f.len() == MAX_FACTS && f.iter().any(|x| x.name == "Chrome"));
     }
 
     #[test]

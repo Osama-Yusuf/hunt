@@ -124,7 +124,9 @@
           <button role="tab" data-g="session" aria-label="By agent session" title="Group by agent session  ⌥3"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/><path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z"/></svg><span class="tab-label">Sessions</span></button>
         </div>
         <div class="patterns"></div>
+        <button class="tool-btn subbar-action" onclick="HuntRuns.open()"><svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 4.5v15l12-7.5z"/></svg>Start a server</button>
       </div>
+      <div id="runs"></div>
       <!-- Table -->
       <div class="scroll">
         <table>
@@ -545,6 +547,7 @@
   <script src="/js/views/storage.js"></script>
   <script src="/js/views/jobs.js"></script>
   <script src="/js/views/recipes.js"></script>
+  <script src="/js/views/runs.js"></script>
   <script src="/js/suggest.js"></script>
   <script src="/js/selection.js"></script>
   <script src="/js/keys.js"></script>

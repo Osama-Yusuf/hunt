@@ -472,7 +472,7 @@ impl Home {
         let pid = selection.pid()?;
         let sig = if selection.force.unwrap_or(false) { libc::SIGKILL } else { libc::SIGTERM };
         let started = selection.started.or_else(|| c.table().get(&pid)?.started_at);
-        crate::procs::signal_selected(pid, started, sig)?;
+        c.sources.servers.stop_owner(c, pid, started).unwrap_or_else(|| crate::procs::signal_selected(pid, started, sig))?;
         c.poke_ports();
         Ok(json!({}))
     }
