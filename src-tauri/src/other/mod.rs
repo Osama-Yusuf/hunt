@@ -4,7 +4,6 @@ pub mod identity;
 pub mod libc;
 pub mod listener;
 pub mod page;
-pub mod route;
 
 /// A child that does nothing for a minute
 #[cfg(test)]

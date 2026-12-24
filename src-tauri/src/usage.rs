@@ -34,7 +34,7 @@ const SPARK: usize = 30;
 #[derive(Default)]
 pub struct Usage { prev: Mutex<Option<Snap>>, keys: Mutex<Option<Map<String, Value>>>, pruned: Mutex<(i64, u64)>, pub(crate) generation: Mutex<u64> }
 
-struct Snap { at: i64, up: Instant, ps: Ps, ticks: Option<CpuTicks>, disk: HashMap<i32, (Option<i64>, (u64, u64))>, iface: Option<(u64, u64)> }
+struct Snap { at: i64, up: Instant, ps: Ps, ticks: Option<CpuTicks>, disk: HashMap<i32, (Option<i64>, (u64, u64))>, iface: Option<(String, (u64, u64))> }
 
 /// Who a group is, the same across restarts: servers and agents by their folder, not their pid
 fn hkey(g: &Value) -> String {
@@ -106,7 +106,8 @@ fn minute(p: &Snap, cur: &Snap, t: &Table, me: u32, net: &HashMap<i32, (String, 
         if let Some(m) = meta.as_object_mut() { for f in ["key", "pid", "cpu", "mem", "diskR", "diskW", "rx", "tx", "count", "pids", "starts", "procs"] { m.remove(f); } }
         who.push((k, meta));
     }
-    let iface = p.iface.zip(cur.iface).filter(|(a, b)| b.0 >= a.0 && b.1 >= a.1).map(|(a, b)| (((b.0 - a.0) as f64 / secs).round(), ((b.1 - a.1) as f64 / secs).round()));
+    let iface = p.iface.as_ref().zip(cur.iface.as_ref()).filter(|(a, b)| a.0 == b.0).map(|(a, b)| (a.1, b.1)) // each interface has its own counter
+        .filter(|(a, b)| b.0 >= a.0 && b.1 >= a.1).map(|(a, b)| (((b.0 - a.0) as f64 / secs).round(), ((b.1 - a.1) as f64 / secs).round()));
     Some((json!({ "t": cur.at, "s": secs, "ns": round1(net_secs), "cpu": total.map(round1), "rx": iface.map(|i| i.0), "tx": iface.map(|i| i.1), "g": entries }), who))
 }
 
@@ -145,10 +146,7 @@ impl Usage {
         #[cfg(target_os = "macos")]
         let ps = top::parse_ps(&crate::util::run("/bin/ps", &["-A", "-o", "pid=,uid=,time=,rss=,comm="], crate::util::secs(5)).await.stdout);
         if ps.is_empty() { return None; }
-        #[cfg(not(target_os = "macos"))]
-        let iface = crate::other::route::bytes();
-        #[cfg(target_os = "macos")]
-        let iface = match crate::sources::home::default_iface().await { Some(i) => sys::iface_bytes(&i), None => None };
+        let iface = match crate::sources::home::default_iface().await { Some(i) => sys::iface_bytes(&i).map(|b| (i, b)), None => None };
         let t = c.table();
         let cur = Snap {
             at: now_ms(), up: Instant::now(), ps, ticks: sys::cpu_ticks(), iface,
@@ -366,6 +364,14 @@ mod tests {
         assert_eq!(line["s"], json!(60.0));
         assert!(who.iter().all(|(_, m)| m.get("pids").is_none() && m.get("cpu").is_none()), "who it is, not what it used");
         assert!(minute(&a, &snap(3_600_000, b.ps.clone()), &Table::new(), 501, &HashMap::new(), 0.0, &[], &[], &[]).is_none(), "an hour asleep isn't a minute");
+    }
+
+    #[test]
+    fn a_minute_that_changed_interface_has_no_network_total() {
+        let at = |t, name: &str, rx| Snap { iface: Some((name.into(), (rx, 0))), ..snap(t, ps(&[(20, 501, 5.0, "/bin/zsh")])) };
+        let rx = |a: &Snap, b: &Snap| minute(a, b, &Table::new(), 501, &HashMap::new(), 0.0, &[], &[], &[]).unwrap().0["rx"].clone();
+        assert_eq!(rx(&at(0, "en0", 1_000), &at(60_000, "en0", 61_000)), json!(1000.0));
+        assert_eq!(rx(&at(0, "en0", 1_000), &at(60_000, "en7", 900_000_000_000)), Value::Null, "Wi-Fi to cable: not 900 GB in a minute");
     }
 
     #[test]
