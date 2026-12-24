@@ -224,10 +224,6 @@ func (d *Docker) Containers() ([]Container, error) {
 				rx += n.RX
 				tx += n.TX
 			}
-			cache := s.MemoryStats.Stats["inactive_file"]
-			if cache == 0 {
-				cache = s.MemoryStats.Stats["total_inactive_file"]
-			}
 			now := time.Now()
 			mu.Lock()
 			defer mu.Unlock()
@@ -236,7 +232,7 @@ func (d *Docker) Containers() ([]Container, error) {
 			secs := now.Sub(d.prevAt[id]).Seconds()
 			d.prev[id], d.prevAt[id] = cur, now
 			c := &out[i]
-			c.Mem, c.Limit = s.MemoryStats.Usage-min(cache, s.MemoryStats.Usage), s.MemoryStats.Limit
+			c.Mem, c.Limit = withoutCache(s.MemoryStats.Usage, s.MemoryStats.Stats), s.MemoryStats.Limit
 			if ok && cur[1] > prev[1] && cur[0] >= prev[0] {
 				c.CPU = float64(cur[0]-prev[0]) / float64(cur[1]-prev[1]) * float64(max(1, s.CPUStats.OnlineCPUs)) * 100
 				c.RX, c.TX = rate(rx, prev[2], secs), rate(tx, prev[3], secs)
@@ -264,6 +260,19 @@ func (d *Docker) Containers() ([]Container, error) {
 	return out, nil
 }
 
+// As docker stats does it: total_inactive_file covers the whole tree and exists only on cgroup v1,
+// where inactive_file is the container's top group alone.
+func withoutCache(usage uint64, stats map[string]uint64) uint64 {
+	cache, ok := stats["total_inactive_file"]
+	if !ok {
+		cache = stats["inactive_file"]
+	}
+	if cache < usage {
+		return usage - cache
+	}
+	return usage
+}
+
 type diskBucket struct {
 	Total       int64 `json:"total,omitempty"`
 	Reclaimable int64 `json:"reclaimable,omitempty"`
@@ -274,7 +283,7 @@ type DockerDisk struct {
 	BuildCache diskBucket `json:"buildCache,omitempty"`
 }
 type engineDF struct {
-	LayersSize *int64
+	LayersSize int64
 	Images     []struct {
 		Id         string
 		Size       int64
@@ -285,8 +294,8 @@ type engineDF struct {
 		SizeRw         int64
 	}
 	BuildCache []struct {
-		Size  int64
-		InUse bool
+		Size          int64
+		InUse, Shared bool
 	}
 }
 
@@ -308,13 +317,13 @@ func (df *engineDF) summary() *DockerDisk {
 			out.Images.Reclaimable += max(0, i.Size-max(0, i.SharedSize))
 		}
 	}
-	if df.LayersSize != nil {
-		out.Images.Total = max(0, *df.LayersSize)
+	if df.LayersSize > 0 { // older Podman always says 0
+		out.Images.Total = df.LayersSize
 	}
 	for _, b := range df.BuildCache {
 		size := max(0, b.Size)
 		out.BuildCache.Total += size
-		if !b.InUse {
+		if !b.InUse && !b.Shared { // shared bytes stay with the image that has them
 			out.BuildCache.Reclaimable += size
 		}
 	}

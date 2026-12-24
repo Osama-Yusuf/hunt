@@ -638,7 +638,7 @@ func TestDockerImageTotalFallback(t *testing.T) {
 		total int64
 	}{
 		{`{"Images":[{"Size":12},{"Size":8}]}`, 20},
-		{`{"LayersSize":0,"Images":[{"Size":12}]}`, 0},
+		{`{"LayersSize":0,"Images":[{"Size":12}]}`, 12}, // older Podman always says 0
 	} {
 		var df engineDF
 		if err := json.Unmarshal([]byte(tc.json), &df); err != nil {

@@ -158,7 +158,7 @@ pub fn clean(b: &Value) -> Option<Value> {
     o.insert("dockerDisk".into(), obj(&b["dockerDisk"]).map(|v| Value::Object(["images","containers","buildCache"].into_iter()
         .map(|k| (k.into(), json!({"total": bytes(&v[k]["total"]), "reclaimable": bytes(&v[k]["reclaimable"])}))).collect())).unwrap_or(Value::Null));
     o.insert("disks".into(), bounded_records(&b["disks"], 32, |d| json!({ "mount": bounded_text(&d["mount"], 128), "fs": bounded_text(&d["fs"], 32), "total": json_number(&d["total"]), "used": json_number(&d["used"]) })));
-    o.insert("net".into(), bounded_records(&b["net"], 32, |i| json!({ "name": bounded_text(&i["name"], 32), "rx": json_number(&i["rx"]), "tx": json_number(&i["tx"]),
+    o.insert("net".into(), bounded_records(&b["net"], 32, |i| json!({ "name": bounded_text(&i["name"], 32), "rx": json_number(&i["rx"]), "tx": json_number(&i["tx"]), "virtual": i["virtual"] == true,
         "addrs": i["addrs"].as_array().map(|a| a.iter().take(16).map(|x| bounded_text(x, 64)).collect::<Vec<_>>()).unwrap_or_default() })));
     o.insert("processes".into(), bounded_records(&b["processes"], 64, |p| json!({ "pid": num(int(&p["pid"])), "ppid": bounded(&p["ppid"], i32::MAX as f64), "start": stamp(&p["start"]), "name": bounded_text(&p["name"], 64), "user": bounded_text(&p["user"], 32), "cpu": json_number(&p["cpu"]), "mem": json_number(&p["mem"]) })));
     o.insert("ports".into(), bounded_records(&b["ports"], 256, |p| {
@@ -742,6 +742,7 @@ impl Machines {
         let with = |mut extra: Value| { for (k, v) in &base { if extra.get(k).is_none() { extra[k] = v.clone(); } } extra };
         with(json!({
             "items": items, "agents": agents, "procSpark": proc_spark, "ctrSpark": ctr_spark,
+            "clockAhead": clock_ahead(st),
             "status": status, "error": if online { Value::Null } else { json!(st.error) }, "lastSeen": st.at,
             "snap": if untrusted { Value::Null } else { st.snap.clone().unwrap_or(Value::Null) },
             "spark": { "cpu": h(|x| x.cpu), "mem": h(|x| x.mem), "rx": h(|x| x.rx), "tx": h(|x| x.tx) },
@@ -1169,7 +1170,7 @@ fn pair_proof_ok(token: &str, agent_fp: &str, master_fp: &str, proof: &str) -> b
 }
 
 fn record(st: &mut Live, s: &Value, now: i64) {
-    let (rx, tx) = s["net"].as_array().into_iter().flatten().fold((0.0, 0.0), |(r, t), i| (r + finite_number(&i["rx"]), t + finite_number(&i["tx"])));
+    let (rx, tx) = s["net"].as_array().into_iter().flatten().filter(|i| i["virtual"] != true).fold((0.0, 0.0), |(r, t), i| (r + finite_number(&i["rx"]), t + finite_number(&i["tx"])));
     let total = finite_number(&s["mem"]["total"]);
     st.hist.push(Hist { t: now, cpu: finite_number(&s["cpu"]["usage"]), mem: if total > 0.0 { finite_number(&s["mem"]["used"]) / total * 100.0 } else { 0.0 }, rx, tx });
     st.hist.retain(|h| now - h.t <= KEEP);
@@ -1189,6 +1190,18 @@ fn watch_procs(st: &mut Live, s: &Value, now: i64) {
     st.procs.retain(|k, _| seen.contains(k)); // ponytail: history covers up to 40 CPU/memory leaders plus coding agents
 }
 
+/// Seconds a machine's clock is ahead of this Mac's. A few are only the time its answer took
+fn clock_ahead(st: &Live) -> i64 {
+    st.at.zip(st.snap.as_ref().and_then(|s| s["at"].as_i64()).filter(|t| *t > 0)).map(|(at, theirs)| theirs - at / 1000).filter(|s| s.abs() > 5).unwrap_or(0)
+}
+
+/// The samples since the last time nobody was reading: nothing "held for 5 minutes" across a hole.
+/// With no page open a machine is read once a minute
+fn unbroken<T>(list: &[T], t: fn(&T) -> i64) -> &[T] {
+    let start = (1..list.len()).rev().find(|i| t(&list[*i]) - t(&list[i - 1]) > 150_000).unwrap_or(0);
+    &list[start..]
+}
+
 /// Only what needs you, like Home: each rule waits for its condition to hold
 fn attention(m: &Value, st: &mut Live, status: &str, now: i64) -> Vec<Value> {
     let mut items = vec![];
@@ -1205,10 +1218,11 @@ fn attention(m: &Value, st: &mut Live, status: &str, now: i64) -> Vec<Value> {
     for p in arr("processes") {
         let l = st.procs.get(&format!("{}:{}", p["pid"], p.str_of("name"))).cloned().unwrap_or_default();
         let subject = json!({ "pid": p["pid"], "name": p["name"], "user": p["user"] });
-        if let Some(r) = runaway(&l, now) {
+        let seen = unbroken(&l, |x| x.t);
+        if let Some(r) = runaway(seen, now) {
             add("cpu", "critical", p["pid"].to_string(), json!({ "subject": subject, "since": r.since, "value": r.value, "spark": l.iter().map(|x| x.cpu.round() as i64).collect::<Vec<_>>() }));
         }
-        if let Some(k) = leak(&l, now) {
+        if let Some(k) = leak(seen, now) {
             add("mem", "critical", p["pid"].to_string(), json!({ "subject": subject, "since": k.since, "from": k.from, "value": k.value, "rate": k.rate, "spark": l.iter().map(|x| x.mem.round() as i64).collect::<Vec<_>>() }));
         }
     }
@@ -1230,9 +1244,9 @@ fn attention(m: &Value, st: &mut Live, status: &str, now: i64) -> Vec<Value> {
     }
     // sustained for 5 minutes, not a spike
     let held = |f: fn(&Hist) -> f64, min: f64| -> Option<Vec<f64>> {
-        let first = st.hist.first()?;
-        if now - first.t < 5 * MIN { return None; }
-        let r: Vec<f64> = st.hist.iter().filter(|h| now - h.t <= 5 * MIN).map(f).collect();
+        let seen = unbroken(&st.hist, |h| h.t);
+        if now - seen.first()?.t < 5 * MIN { return None; }
+        let r: Vec<f64> = seen.iter().filter(|h| now - h.t <= 5 * MIN).map(f).collect();
         (!r.is_empty() && r.iter().all(|x| *x >= min)).then_some(r)
     };
     if let Some(mp) = held(|h| h.mem, 90.0) { add("pressure", "critical", String::new(), json!({ "value": mp.last(), "spark": mp.iter().map(|x| x.round() as i64).collect::<Vec<_>>() })); }
@@ -1610,6 +1624,24 @@ mod tests {
         assert_eq!(crash["severity"], "critical");
         st.at = Some(now);
         assert_eq!(attention(&m, &mut st, "offline", now)[0]["type"], "offline");
+    }
+
+    #[test]
+    fn nothing_held_for_minutes_nobody_read() {
+        let s = json!({ "cpu": { "usage": 95 }, "mem": { "total": 100, "used": 95 }, "processes": [{ "pid": 7, "name": "build", "cpu": 400 }],
+            "net": [{ "name": "eth0", "rx": 10, "tx": 1 }, { "name": "wg0", "rx": 9, "tx": 1, "virtual": true }] });
+        assert_eq!(clean(&s).unwrap()["net"].as_array().unwrap().iter().map(|i| i["virtual"] == true).collect::<Vec<_>>(), [false, true]);
+        let ahead = |theirs: i64| clock_ahead(&Live { at: Some(1_000_000_000), snap: Some(json!({ "at": theirs })), ..Default::default() });
+        assert_eq!([992_800, 1_003_600, 999_998, 0].map(ahead), [-7200, 3600, 0, 0], "2 s is the answer's own delay; 0 is an agent that sent no time");
+        let types = |ages: &[i64]| {
+            let (mut st, now) = (Live::default(), 1_000_000_000_000);
+            for a in ages { record(&mut st, &s, now - a * 1000); watch_procs(&mut st, &s, now - a * 1000); }
+            assert_eq!((st.hist[0].rx, st.hist[0].tx), (10.0, 1.0), "traffic through wg0 is already in eth0");
+            st.snap = Some(clean(&s).unwrap());
+            attention(&json!({ "id": "m" }), &mut st, "online", now).iter().map(|i| i.str_of("type").to_string()).collect::<Vec<_>>()
+        };
+        assert_eq!(types(&[840, 837, 3, 0]), Vec::<String>::new(), "two short looks, 14 minutes apart");
+        assert_eq!(types(&(0..=14).rev().map(|m| m * 60).collect::<Vec<_>>()), ["cpu", "pressure", "busy"], "read every minute with no page open");
     }
 
     #[test]
