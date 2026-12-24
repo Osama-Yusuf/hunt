@@ -122,7 +122,7 @@ impl Coding {
         }
         let mut by_pid: HashMap<String, Vec<u64>> = HashMap::new();
         for p in c.ports() { if let (Some(pid), Some(port)) = (p["pid"].as_str(), p["port"].as_u64()) { by_pid.entry(pid.into()).or_default().push(port); } }
-        let last: Vec<Value> = agent_pids(&t).into_iter().map(|pid| {
+        let last: Vec<Value> = crate::util::aside(|| agent_pids(&t).into_iter().map(|pid| {
             let p = &t[&pid];
             // everything it started: servers, shells, MCP servers
             let tree = crate::table::tree(pid, &kids);
@@ -147,7 +147,7 @@ impl Coding {
                 "pids": tree.iter().map(|x| x.to_string()).collect::<Vec<_>>(),
                 "ports": ports,
             })
-        }).collect();
+        }).collect());
         *self.last.lock().unwrap() = last.clone();
         Ok(json!({ "agents": last }))
     }
