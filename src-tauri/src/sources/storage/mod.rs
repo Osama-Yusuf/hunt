@@ -19,6 +19,9 @@ use cleanup::freed_log;
 pub use findings::{How, Item, docker_size, findings};
 pub use remove::safe;
 pub(super) use large::is_package;
+pub(super) use volumes::mounted_inside;
+#[cfg(test)]
+pub(super) use volumes::MOUNTED;
 use serde_json::{Value, json};
 pub use state::Storage;
 use std::time::Duration;
