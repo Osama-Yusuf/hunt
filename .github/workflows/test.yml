@@ -58,3 +58,59 @@ jobs:
           cache: false
       - run: go test ./...
         working-directory: agent
+
+  # Linux and Windows, apart from the Mac job so neither waits for the other
+  cross-platform:
+    name: ${{ matrix.name }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: linux, os: ubuntu-latest }
+          - { name: windows, os: windows-latest }
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+          cache: npm
+      - uses: Swatinem/rust-cache@98c8021b550208e191a6a3145459bfc9fb29c4c0 # v2.8.0
+        with:
+          workspaces: src-tauri -> target
+      - name: Install WebKitGTK
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libxdo-dev librsvg2-dev libayatana-appindicator3-dev xvfb imagemagick
+      - name: Prepare
+        run: |
+          npm ci
+          npm run -s build:info
+      - name: Build
+        working-directory: src-tauri
+        run: cargo build --locked
+      - name: Rust tests
+        working-directory: src-tauri
+        run: cargo test --locked -- --nocapture --test-threads=2
+      - name: Serve once and compare with the system's tools
+        if: ${{ !cancelled() }}
+        run: node scripts/cross-platform/check.mjs "src-tauri/target/debug/hunt" shots
+      - name: Open the window
+        if: ${{ !cancelled() }}
+        run: sh scripts/cross-platform/window.sh "src-tauri/target/debug/hunt" shots
+      - name: Page tests
+        if: ${{ !cancelled() && runner.os == 'Linux' }} # the same scripts on both; update-migration is about the Mac's app bundle
+        run: node --test $(ls tests/*.test.js test/*.test.cjs | grep -v update-migration)
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: screens-${{ matrix.name }}
+          path: shots
+          retention-days: 7

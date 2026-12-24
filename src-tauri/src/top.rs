@@ -5,8 +5,13 @@
 //! 2 seconds. Every CPU figure comes from the same two ps readings, so they add up to the Mac's
 //! own total over that window. What's left is the kernel (which ps can't see) and processes that
 //! came and went between two readings: checked against top, kernel_task alone is a fraction of it.
+#[cfg(not(target_os = "macos"))]
+use crate::other::libc;
 use crate::sys::{self, CpuTicks};
 use crate::table::{children, tree, Table};
+#[cfg(target_os = "linux")]
+use crate::{procs::basename, util::{round1, Get}};
+#[cfg(not(target_os = "linux"))]
 use crate::util::{basename, round1, Get};
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
@@ -27,6 +32,9 @@ impl Top {
         let mut rows = mine(&c.table(), me, &HashMap::new());
         if by == "net" && !c.demo { self.net.start(); } // its first rates take two samples: start before ps's warm-up
         if !c.demo {
+            #[cfg(not(target_os = "macos"))]
+            let read = || async { crate::procs::ps() };
+            #[cfg(target_os = "macos")]
             let read = || async { parse_ps(&crate::util::run("/bin/ps", &["-A", "-o", "pid=,uid=,time=,rss=,comm="], crate::util::secs(5)).await.stdout) };
             // a rate needs two readings: the one from the last refresh, or one taken just now
             // the newest reading at least a second old: two pages polling a moment apart would
@@ -157,6 +165,11 @@ impl Net {
         if on { self.start(); }
     }
 
+    /// nettop is the Mac's
+    #[cfg(not(target_os = "macos"))]
+    pub fn start(&self) {}
+
+    #[cfg(target_os = "macos")]
     /// Starts nettop if it isn't running, unless it failed in the last 30 s
     pub fn start(&self) {
         let mut st = self.st.lock().unwrap();

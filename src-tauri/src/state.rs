@@ -1,5 +1,7 @@
 //! What the whole app shares: settings, the process table, the latest ports, the sources,
 //! and the hub that pushes changes to every open page. One instance, made at startup.
+#[cfg(not(target_os = "macos"))]
+use crate::other::libc;
 use crate::ports::{Scanner, Snapshot};
 use crate::settings::Settings;
 use crate::table::{Sampler, Table};

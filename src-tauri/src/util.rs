@@ -1,8 +1,17 @@
 //! Small things every part uses: running a command, finding a binary, errors the API returns.
+#[cfg_attr(windows, allow(unused_imports))]
 use std::path::{Path, PathBuf};
+#[cfg(not(windows))]
 use std::sync::OnceLock;
 use std::time::Duration;
 
+#[cfg(windows)]
+#[path = "windows/util.rs"]
+mod windows;
+#[cfg(windows)]
+pub use windows::{find_bin, home, search_path};
+
+#[cfg(not(windows))]
 pub fn home() -> PathBuf {
     static H: OnceLock<PathBuf> = OnceLock::new();
     H.get_or_init(|| std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("/"))).clone()
@@ -21,6 +30,7 @@ pub fn bin_dirs() -> Vec<PathBuf> {
     dirs
 }
 
+#[cfg(not(windows))]
 pub fn search_path() -> String {
     let mut parts: Vec<String> = bin_dirs().iter().map(|d| d.to_string_lossy().into_owned()).collect();
     for p in std::env::var("PATH").unwrap_or_default().split(':').chain(["/usr/bin", "/bin", "/usr/sbin", "/sbin"]) {
@@ -29,11 +39,13 @@ pub fn search_path() -> String {
     parts.join(":")
 }
 
+#[cfg(not(windows))]
 fn executable(p: &Path) -> bool {
     use std::os::unix::fs::PermissionsExt;
     std::fs::metadata(p).map(|m| m.is_file() && m.permissions().mode() & 0o111 != 0).unwrap_or(false)
 }
 
+#[cfg(not(windows))]
 pub fn find_bin(name: &str) -> Option<String> {
     search_path().split(':').map(|d| Path::new(d).join(name)).find(|p| executable(p)).map(|p| p.to_string_lossy().into_owned())
 }
@@ -51,6 +63,8 @@ pub async fn run_env(file: &str, args: &[&str], timeout: Duration, env: &[(&str,
     let mut cmd = tokio::process::Command::new(file);
     cmd.args(args).env("PATH", search_path()).kill_on_drop(true).stdin(std::process::Stdio::null());
     for (k, v) in env { cmd.env(k, v); }
+    #[cfg(windows)]
+    cmd.creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW);
     // dropping the future on timeout kills the child (kill_on_drop)
     match tokio::time::timeout(timeout, cmd.output()).await {
         Ok(Ok(o)) => Out {
@@ -116,6 +130,7 @@ pub fn pid_of(v: &serde_json::Value) -> Option<i32> {
 
 pub fn round1(x: f64) -> f64 { (x * 10.0).round() / 10.0 }
 
+#[cfg(unix)]
 #[cfg(test)]
 mod tests {
     use super::*;

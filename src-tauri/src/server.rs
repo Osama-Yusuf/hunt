@@ -3,6 +3,8 @@
 //! rebinding, the Origin check stops other websites (a form POST or a WebSocket needs no CORS),
 //! and the key (auth.rs) stops other processes on this Mac.
 
+#[cfg(not(target_os = "macos"))]
+use crate::other::libc;
 use crate::state::ctx;
 use crate::util::{find_bin, pid_of, run, secs, shq, ApiErr, Get};
 use axum::body::{Body, Bytes};
@@ -161,6 +163,8 @@ async fn read_file(path: std::path::PathBuf, root: Option<&std::path::Path>) -> 
     } else if let Some(bytes) = read(format!("{}.gz", path.display()).into()).await {
         (bytes, true)
     } else { return StatusCode::NOT_FOUND.into_response() };
+    #[cfg(not(target_os = "macos"))]
+    let bytes = crate::other::page::rewrite(&path, bytes);
     let mut r = Response::new(Body::from(bytes));
     r.headers_mut().insert(header::CONTENT_TYPE, HeaderValue::from_static(mime(&path)));
     r.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
@@ -196,6 +200,7 @@ async fn static_file(root: Option<std::path::PathBuf>, req: Request) -> Response
     read_file(path, Some(&root)).await
 }
 
+#[cfg(unix)]
 #[cfg(test)]
 #[tokio::test]
 async fn static_fallback_confines_plain_and_compressed_assets() {
@@ -221,6 +226,7 @@ async fn static_fallback_confines_plain_and_compressed_assets() {
     assert_eq!(response.headers()[header::CONTENT_ENCODING], "gzip");
 }
 
+#[cfg(unix)]
 #[cfg(test)]
 #[tokio::test]
 async fn static_root_is_resolved_at_router_build() {
@@ -270,6 +276,8 @@ async fn appearance_page(path: &str) -> Response {
     let Ok(html) = tokio::fs::read_to_string(ctx().res.join(path)).await else {
         return StatusCode::NOT_FOUND.into_response();
     };
+    #[cfg(not(target_os = "macos"))]
+    let html = crate::other::page::html(path, &html);
     let settings = ctx().settings.get();
     let html = render_appearance(&html, &settings);
     ([(header::CACHE_CONTROL, "no-store")], axum::response::Html(html)).into_response()
@@ -467,7 +475,10 @@ async fn logs(Path(pid): Path<String>) -> R {
     let fds = crate::fds::describe(n, &[1, 2]);
     let mut files: Vec<String> = vec![];
     for f in &fds { if f.kind == "REG" { if let Some(p) = &f.path { if p.starts_with('/') && !files.contains(p) { files.push(p.clone()); } } } }
+    #[cfg(target_os = "macos")]
     let tty = fds.iter().find(|f| f.kind == "CHR" && f.path.as_deref().is_some_and(|p| p.starts_with("/dev/tty"))).and_then(|f| f.path.clone());
+    #[cfg(not(target_os = "macos"))]
+    let tty = fds.iter().find(|f| f.kind == "CHR" && f.path.as_deref().is_some_and(|p| p.starts_with("/dev/pts/"))).and_then(|f| f.path.clone());
     const MAX: u64 = 64 * 1024;
     let logs: Vec<Value> = files.iter().map(|f| match tail(f, MAX) {
         Ok((size, text)) => json!({ "file": f, "size": size, "text": text }),

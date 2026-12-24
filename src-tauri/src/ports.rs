@@ -8,6 +8,9 @@
 use crate::detect::{agent_of, app_from_path, git_branch, github_url};
 use crate::settings::{identify_runtime, runtime, Settings};
 use crate::table::{Proc, Table};
+#[cfg(target_os = "linux")]
+use crate::{procs::basename, util::{find_bin, now_ms, run, secs}};
+#[cfg(not(target_os = "linux"))]
 use crate::util::{basename, find_bin, now_ms, run, secs};
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
@@ -44,6 +47,10 @@ pub struct Scanner {
 /// What the scan produced: every listener, and the confirmed ones the page shows
 pub struct Snapshot { pub timestamp: String, pub ports: Vec<Value> }
 
+#[cfg(not(target_os = "macos"))]
+use crate::{other::libc, procs::left_behind, sys::user_name};
+
+#[cfg(target_os = "macos")]
 fn user_name(uid: u32) -> String {
     let mut pw: libc::passwd = unsafe { std::mem::zeroed() };
     let mut buf = vec![0 as libc::c_char; 1024];
@@ -108,6 +115,9 @@ impl Scanner {
     /// The runtime's version, asked once per binary in the background; None until it answers
     fn version(&self, rt: &str, exe: Option<&str>) -> Option<String> {
         let flag = VERSION_FLAGS.iter().find(|(k, _)| *k == rt)?.1;
+        #[cfg(windows)]
+        let exe = exe.filter(|e| std::path::Path::new(e).is_absolute())?.to_string();
+        #[cfg(not(windows))]
         let exe = exe.filter(|e| e.starts_with('/'))?.to_string();
         let mut v = self.versions.lock().unwrap();
         if let Some(x) = v.get(&exe) { return x.clone(); }
@@ -162,6 +172,9 @@ impl Scanner {
             let mut e = self.entry(t, proc_, port, &command, rt, user, cwd, exe, &panes, &favorites, idle_hours, now);
             e["localOnly"] = json!(local);
             e["boundIp"] = json!(only.map(|ip| ip.to_string()));
+            // elsewhere pid 1 isn't the only one that adopts, and Windows has nobody who does
+            #[cfg(not(target_os = "macos"))]
+            { e["orphan"] = json!(left_behind(proc_) && e["scriptPath"].as_str().is_some_and(|c| c != "/")); }
             out.push(e);
         }
         // forget pids that are gone

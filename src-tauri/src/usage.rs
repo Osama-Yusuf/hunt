@@ -6,15 +6,23 @@
 //! seconds the Network panel was open, as nettop costs too much to run always. The Mac's own
 //! network total, from the interface, is always recorded.
 use crate::state::Ctx;
+#[cfg(not(target_os = "macos"))]
+use crate::other::libc;
 use crate::sys::{self, CpuTicks};
 use crate::table::Table;
 use crate::top::{self, Ps, Row};
+#[cfg(target_os = "linux")]
+use crate::{procs::basename, util::{now_ms, round1, Get}};
+#[cfg(not(target_os = "linux"))]
 use crate::util::{basename, now_ms, round1, Get};
 use serde_json::{json, Map, Value};
 use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, Write};
 use std::path::Path;
 use std::sync::Mutex;
+#[cfg(windows)]
+use crate::sys::Instant;
+#[cfg(not(windows))]
 use std::time::Instant;
 
 const FILE: &str = "usage.jsonl";
@@ -133,6 +141,9 @@ impl Usage {
     }
 
     async fn minute(&self, c: &Ctx, generation: u64, net: HashMap<i32, (String, (u64, u64))>, net_secs: f64) -> Option<(Value, Vec<(String, Value)>)> {
+        #[cfg(not(target_os = "macos"))]
+        let ps = crate::procs::ps();
+        #[cfg(target_os = "macos")]
         let ps = top::parse_ps(&crate::util::run("/bin/ps", &["-A", "-o", "pid=,uid=,time=,rss=,comm="], crate::util::secs(5)).await.stdout);
         if ps.is_empty() { return None; }
         let iface = match crate::sources::home::default_iface().await { Some(i) => sys::iface_bytes(&i).map(|b| (i, b)), None => None };
@@ -442,6 +453,7 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
+    #[cfg(unix)]
     #[test]
     fn prune_replaces_only_when_lines_drop_and_retains_their_keys() {
         use std::os::unix::fs::MetadataExt;

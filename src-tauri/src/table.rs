@@ -4,6 +4,9 @@
 use crate::procs;
 use std::collections::HashMap;
 use std::sync::Arc;
+#[cfg(windows)]
+use crate::sys::Instant;
+#[cfg(not(windows))]
 use std::time::Instant;
 
 #[derive(Debug, Clone, Default)]
