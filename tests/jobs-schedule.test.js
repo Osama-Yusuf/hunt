@@ -170,6 +170,21 @@ test('next runs: daily, weekly days, every N hours, monthly on day 31', () => {
   assert.deepEqual(J.nextRuns({ kind: 'minutes', n: 45 }, from, 3, 'cron'), []);
 });
 
+test('next runs across a clock change are the ones the clock really shows', () => {
+  const zone = process.env.TZ, iso = d => d.toISOString().slice(0, 16);
+  try {
+    process.env.TZ = 'America/New_York';
+    const half = { kind: 'hours', n: 1, minute: 30 };
+    // 8 March 2026: 02:00 to 03:00 never happens
+    assert.deepEqual(J.nextRuns(half, new Date('2026-03-08T06:00Z')).map(iso), ['2026-03-08T06:30', '2026-03-08T07:30', '2026-03-08T08:30'], '01:30, 03:30, 04:30');
+    // 1 November 2026: 01:00 to 02:00 happens twice
+    assert.deepEqual(J.nextRuns({ kind: 'minutes', n: 30 }, new Date('2026-11-01T05:10Z'), 3, 'cron').map(iso), ['2026-11-01T05:30', '2026-11-01T06:00', '2026-11-01T06:30'], '01:30, then 01:00 and 01:30 again');
+    assert.deepEqual(J.nextRuns({ kind: 'daily', time: '09:00' }, new Date('2026-03-07T15:00Z'), 1).map(iso), ['2026-03-08T13:00']);
+    process.env.TZ = 'Asia/Kolkata';
+    assert.deepEqual(J.nextRuns({ kind: 'hours', n: 12, minute: 0 }, new Date('2026-03-08T00:00Z'), 2).map(iso), ['2026-03-08T06:30', '2026-03-08T18:30']);
+  } finally { if (zone === undefined) delete process.env.TZ; else process.env.TZ = zone; }
+});
+
 test('schedules read back in plain words', () => {
   assert.equal(J.summary({ kind: 'weekly', days: [1, 2, 3, 4, 5], time: '09:00' }), 'Every weekday at 09:00');
   assert.equal(J.summary({ kind: 'weekly', days: [1, 3], time: '09:00' }), 'Every Mon, Wed at 09:00');
