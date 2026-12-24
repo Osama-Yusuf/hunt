@@ -137,15 +137,17 @@ impl Ctx {
         let _g = self.scanning.lock().await;
         let table = if self.demo { crate::demo::table() } else { tokio::task::block_in_place(|| self.sampler.lock().unwrap().sample()) };
         *self.table.write().unwrap() = table.clone();
+        let (runs, crashed) = self.sources.servers.refresh(self);
         let snap = if self.demo {
             let (snap, health) = crate::demo::ports(self.demo_data.get("ports"));
             self.scanner.seed(health, crate::demo::get("transient").as_array().cloned().unwrap_or_default());
             snap
-        } else { self.scanner.scan(&table, &self.settings).await };
+        } else { self.scanner.scan(&table, &self.settings, &runs).await };
+        self.sources.servers.note_ports(self, &snap.ports);
         let before = self.snapshot.read().unwrap().as_ref().map(|s| s.ports.clone());
         if let Some(before) = before {
             if !self.demo && self.settings.get()["notifications"] == json!(true) {
-                for (title, body) in port_changes(&before, &snap.ports) { notify(&title, &body); }
+                for (title, body) in port_changes(&before, &snap.ports).into_iter().chain(crashed) { notify(&title, &body); }
             }
         }
         *self.snapshot.write().unwrap() = Some(Arc::new(snap));
@@ -169,20 +171,22 @@ impl Ctx {
                     h
                 }).collect()
         } else { vec![] };
-        json!({
+        let mut out = json!({
             "timestamp": snap.as_ref().map(|s| s.timestamp.clone()).unwrap_or_else(|| crate::ports::iso(now_ms())),
             "count": ports.len(),
             "ports": ports,
             "history": history,
             "transient": self.scanner.transient(now_ms() - 10 * 60 * 1000),
-        })
+        });
+        if let Some(runs) = self.sources.servers.list(self) { out["runs"] = runs; }
+        out
     }
 
     /// Push the ports when something visible changed (cpu and memory included, the timestamp not)
     pub fn broadcast_ports(&self, force: bool) {
         if self.hub.clients() == 0 { self.last_ports.lock().unwrap().clear(); return; }
         let mut body = self.payload();
-        let sig = json!([body["ports"], body["history"].as_array().map_or(0, |a| a.len()), body["transient"].as_array().map_or(0, |a| a.len())]).to_string();
+        let sig = json!([body["ports"], body["runs"], body["history"].as_array().map_or(0, |a| a.len()), body["transient"].as_array().map_or(0, |a| a.len())]).to_string();
         {
             let mut last = self.last_ports.lock().unwrap();
             if sig == *last && !force { return; }
@@ -231,7 +235,8 @@ impl Ctx {
         if s["autoKillIdle"] != json!(true) || s["idleAfterHours"].as_f64().unwrap_or(0.0) <= 0.0 || self.demo { return; }
         let reaped: Vec<Value> = self.ports().into_iter().filter(|p| p["idle"] == json!(true) && p["favorite"] != json!(true)).filter_map(|p| {
             let pid: i32 = p["pid"].as_str()?.parse().ok()?;
-            crate::procs::signal_selected(pid, p["startedAt"].as_i64(), libc::SIGTERM).is_ok().then(|| json!({ "port": p["port"], "pid": p["pid"], "path": p["scriptPath"] }))
+            let started = p["startedAt"].as_i64();
+            self.sources.servers.stop_owner(self, pid, started).unwrap_or_else(|| crate::procs::signal_selected(pid, started, libc::SIGTERM)).is_ok().then(|| json!({ "port": p["port"], "pid": p["pid"], "path": p["scriptPath"] }))
         }).collect();
         if reaped.is_empty() { return; }
         let ports: Vec<String> = reaped.iter().map(|r| format!(":{}", r["port"])).collect();

@@ -28,7 +28,6 @@ Ordered by what should happen next. Score = impact (1-5) x urgency (1-5), with a
 |---|------|-------|-----|
 | 17 | S.M.A.R.T. disk health, opt-in (agent sudo rule for smartctl only) | 8 | Homelab value |
 | 18 | Remote Storage: Docker images/build cache clean, disk map via SSH `du -x`, apt/journal cleans | 8 | After 12 |
-| 19 | Run dev servers per project (package.json scripts, Procfile), restart on crash, logs, port-conflict "stop and run" | 8 | From devdash ideas |
 | 20 | API-equivalent cost from local Claude/Codex transcripts; usage % in the menu bar | 6 | Nice to have |
 | 21 | Process details: children, connections, open files, env; resume ended agent sessions | 6 | Nice to have |
 | 22 | Antivirus | ? | Needs a design talk first |
@@ -38,6 +37,7 @@ Ordered by what should happen next. Score = impact (1-5) x urgency (1-5), with a
 
 | Backlog # | Item | PRs |
 |---|------|-----|
+| 19 | Start a project's dev server from Ports: package.json scripts, Procfile lines or a typed command, with logs, restart on crash, and "Stop it and start" when the port is taken | |
 | 13 | Large files in Storage, and Compress with presets and a before and after preview | #186 to #189 |
 | 7, 24 | Create and manage local Kubernetes clusters | #183 to #185 |
 | 15, 24 | App store for self-hosted apps in Containers | #179, #180 |

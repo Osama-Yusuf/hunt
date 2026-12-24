@@ -60,13 +60,8 @@ function copyText(text, label) {
   navigator.clipboard.writeText(text).then(() => showToast(`${label} copied`));
 }
 
-async function startServer(port, dir) {
-  const res = await fetch('/api/start-server', {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ path: dir, port }),
-  }).catch(() => null);
-  if (res?.ok) { showToast(`Starting server in ${dir.split('/').pop()}…`); setTimeout(loadHistory, 2000); }
-  else showToast((await res?.json().catch(() => null))?.error || 'Failed to start server', 'warn');
-}
+// The dashboard's sheet shows the command and folder first (js/views/runs.js)
+function startServer(dir) { location.href = `/?tab=servers&start=${encodeURIComponent(dir)}`; }
 
 async function removeFromHistory(port) {
   if (!await confirmDialog(`Remove port ${port} from history?`, '', 'Remove')) return;
@@ -157,7 +152,7 @@ function rowHTML(e) {
     <td class="actions-cell" style="text-align:right;">
       <button class="actions-trigger" onclick="event.stopPropagation();toggleMenu('${id}',this)" aria-label="Actions">⋯</button>
       <div class="actions-menu" id="hmenu-${id}">
-        ${canStart ? `<button onclick="startServer(${e.port}, this.dataset.path)" data-path="${esc(e.scriptPath)}">${ICON.play} Start server</button>` : ''}
+        ${canStart ? `<button onclick="startServer(this.dataset.path)" data-path="${esc(e.scriptPath)}">${ICON.play} Start again</button>` : ''}
         ${e.scriptPath && !gone ? `<button onclick="openTerminal(this.dataset.path)" data-path="${esc(e.scriptPath)}">${ICON.term} Open terminal</button>
         <button onclick="copyText(this.dataset.path, 'Path')" data-path="${esc(e.scriptPath)}">${ICON.copy} Copy path</button>` : ''}
         ${e.stopped ? `<div class="actions-divider"></div>

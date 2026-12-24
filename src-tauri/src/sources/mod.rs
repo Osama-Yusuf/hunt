@@ -40,6 +40,8 @@ pub mod limits;
 #[cfg(target_os = "macos")]
 pub mod machines;
 #[cfg(target_os = "macos")]
+pub mod servers;
+#[cfg(target_os = "macos")]
 pub mod sessions;
 #[cfg(target_os = "macos")]
 pub mod storage;
@@ -86,6 +88,8 @@ pub struct Sources {
     pub storage: storage::Storage,
     pub jobs: jobs::Jobs,
     pub k8s: k8s::K8s,
+    /// not in IDS: the port scan carries its news, so there is no loop for it
+    pub servers: servers::Servers,
     latest: Mutex<HashMap<&'static str, Arc<str>>>,
     pokes: [Notify; 11],
 }
@@ -118,7 +122,7 @@ impl Sources {
             if result.is_ok() {
                 self.poke(id);
                 self.poke("home");
-                if id == "home" { c.poke_ports(); }
+                if matches!(id, "home" | "servers") { c.poke_ports(); }
             }
             return result;
         }
@@ -133,6 +137,7 @@ impl Sources {
             "storage" => self.storage.action(c, name, p?).await,
             "jobs" => self.jobs.action(c, name, p?).await,
             "k8s" => self.k8s.action(c, name, p?).await,
+            "servers" => self.servers.action(c, name, p?).await,
             _ => p.and_then(|_| Err(unknown())),
         };
         self.refresh_after_action(id, name);

@@ -25,7 +25,7 @@ async function capture(run) {
   await cdp('Emulation.setDeviceMetricsOverride', { ...size, mobile: false });
   await cdp('Emulation.setTimezoneOverride', { timezoneId: 'UTC' });
   await cdp('Page.navigate', { url: auth });
-  await until("window.Hunt?.sourceData?.storage?.demo && typeof allPorts !== 'undefined' && allPorts.length === 8", 'demo ports');
+  await until("window.Hunt?.sourceData?.storage?.demo && typeof allPorts !== 'undefined' && allPorts.length === 9", 'demo ports');
   await js("sourceAction('k8s','probe',{})");
   await until('Hunt.sourceData.k8s?.demo && connection.isConnected()', 'connected isolated demo');
   const seed = JSON.parse(await readFile(join(root, 'src-tauri/src/demo.json'), 'utf8'), fixedSeed);

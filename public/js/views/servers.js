@@ -214,7 +214,7 @@ const GROUP_MODES = ['none', 'project', 'session'];
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="16" rx="2"/><line x1="12" y1="4" x2="12" y2="20"/><line x1="12" y1="12" x2="21" y2="12"/></svg>
               Open tmux pane
             </button>` : ''}
-            <button onclick="openLogs('${p.pid}', ${p.port})">
+            <button onclick="${p.run ? `HuntRuns.log('${esc(p.run)}')` : `openLogs('${p.pid}', ${p.port})`}">
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>
               View logs
             </button>
@@ -231,14 +231,14 @@ const GROUP_MODES = ['none', 'project', 'session'];
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
               Copy context for agent
             </button>
-            <button onclick="restartProcess('${p.pid}', ${p.startedAt ?? 'null'})">
+            <button onclick="${p.run ? `HuntRuns.again('${esc(p.run)}','restart')` : `restartProcess('${p.pid}', ${p.startedAt ?? 'null'})`}">
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
-              Restart (SIGHUP)
+              ${p.run ? 'Restart' : 'Restart (SIGHUP)'}
             </button>
             <div class="actions-divider"></div>
-            <button class="danger" onclick="killProcess('${p.pid}', ${p.startedAt ?? 'null'})">
+            <button class="danger" onclick="${p.run ? `HuntRuns.stop('${esc(p.run)}')` : `killProcess('${p.pid}', ${p.startedAt ?? 'null'})`}">
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="15" y1="9" x2="9" y2="15"/><line x1="9" y1="9" x2="15" y2="15"/></svg>
-              Kill process
+              ${p.run ? 'Stop server' : 'Kill process'}
             </button>
           </div>
         </td>`;
@@ -250,7 +250,7 @@ const GROUP_MODES = ['none', 'project', 'session'];
     // Only inputs to the controls, labels and chips can invalidate the row shell.
     const signature = JSON.stringify([p.favorite, p.command, p.procName, p.user, p.exePath, p.appName,
       p.runtime, p.runtimeName, p.runtimeIcon, p.runtimeColor, p.version, p.scriptPath, p.branch,
-      p.github, p.launcher, p.tmux, p.orphan, p.dupOf, p.startedAt, p.idle,
+      p.github, p.launcher, p.tmux, p.orphan, p.run, p.dupOf, p.startedAt, p.idle,
       p.idle && [p.lastActive, timeAgo(p.lastActive)], editorName(),
       p.launcher?.kind === 'agent' && agentNames(a => a.pid == p.launcher.pid)[0]]);
     if (tr._signature !== signature) {
@@ -284,6 +284,7 @@ const GROUP_MODES = ['none', 'project', 'session'];
   // One group per agent process: everything a single Claude/Codex session spawned
   function sessionKey(p) {
     const l = p.launcher;
+    if (p.run) return 'Started from Hunt';
     if (l?.kind === 'agent') {
       const where = l.cwd ? l.cwd.split('/').slice(-2).join('/') : '';
       return `${l.name}${where ? ' \u00B7 ' + where : ''} \u00B7 pid ${l.pid}`;
@@ -314,6 +315,7 @@ const GROUP_MODES = ['none', 'project', 'session'];
     updateIdle();
     queueMicrotask(refreshExport);
     renderServerPatterns();
+    window.HuntRuns?.render();
     const filtered = getFilteredAndSortedPorts();
 
     const filtering = searchInput.value || runtimeFilter.value !== 'all' || HuntPatterns.on('servers');
@@ -327,7 +329,7 @@ const GROUP_MODES = ['none', 'project', 'session'];
       emptyStateEl.style.display = 'block';
       emptyStateEl.html = (searchInput.value || runtimeFilter.value !== 'all') ? emptyMatch('processes')
         : emptyHero({ tab: 'servers', title: 'Nothing listening yet', text: 'Start a dev server and it shows up here within 2 seconds, with its project, runtime and port.',
-          hints: [['Node', 'npm run dev'], ['Python', 'python3 -m http.server'], ['Rust', 'cargo run']] });
+          hints: [['Node', 'npm run dev'], ['Python', 'python3 -m http.server'], ['Rust', 'cargo run']], act: ['Start a server', 'HuntRuns.open()'] });
       if (tableBody.children.length > 0) {
         tableBody.innerHTML = '';
         portLayout = '';
@@ -423,6 +425,7 @@ const GROUP_MODES = ['none', 'project', 'session'];
     portsLoaded = true;
     healthMap = Object.fromEntries(allPorts.map(p => [p.port, p.health]));
     transientLog = data.transient || [];
+    Hunt.runs = data.runs || []; // js/views/runs.js
     markDuplicates();
     announceDuplicates();
 

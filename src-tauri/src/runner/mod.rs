@@ -10,6 +10,7 @@
 //! it picks up where the events file left off and answers what's waiting in the inbox.
 //! The same files the Node runner wrote, so runs from either carry on in the other.
 pub mod adapters;
+pub mod server;
 
 use adapters::{Agent, Opts, Reducer};
 use serde_json::{json, Value};
