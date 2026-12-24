@@ -33,6 +33,7 @@ pub fn safe(path: &str, data: &Path) -> Result<PathBuf, String> {
         || p.to_string_lossy().to_lowercase().starts_with(&data.to_string_lossy().to_lowercase()) {
         return Err("macOS or your apps rely on that folder".into());
     }
+    super::volumes::mounted_inside(&p)?;
     Ok(p)
 }
 const PROTECT: [&str; 22] = [
@@ -53,6 +54,7 @@ pub(super) fn remove_staged(tmp: &Path) -> std::io::Result<()> {
 }
 
 pub(super) fn delete_with(p: &Path, remove: impl FnOnce(&Path) -> std::io::Result<()>) -> std::io::Result<()> {
+    super::volumes::mounted_inside(p).map_err(std::io::Error::other)?;
     // Only the first clean in each parent needs to look for earlier sessions' staging.
     static CHECKED: std::sync::LazyLock<Mutex<std::collections::HashSet<PathBuf>>> =
         std::sync::LazyLock::new(Mutex::default);
@@ -66,6 +68,28 @@ pub(super) fn delete_with(p: &Path, remove: impl FnOnce(&Path) -> std::io::Resul
     remove(&tmp).inspect_err(|_| {
         if rename_exclusive(&tmp, p).is_ok() { let _ = xattr::remove(p, STAGING_ATTR); }
     })
+}
+
+/// JetBrains IDEs and Android Studio keep Local History, the only undo for work not in git, in their caches
+pub(super) const HISTORY: &str = "LocalHistory";
+
+/// Every Local History folder below `dir`
+pub(super) fn histories(dir: &Path) -> std::io::Result<Vec<PathBuf>> {
+    let mut out = vec![];
+    for e in std::fs::read_dir(dir)? {
+        let e = e?;
+        if !e.file_type()?.is_dir() { continue; }
+        if e.file_name() == HISTORY { out.push(e.path()); } else { out.extend(histories(&e.path())?); }
+    }
+    Ok(out)
+}
+
+/// `delete`, around the folders in `kept`. `gone` lists what went, also when it stops halfway
+pub(super) fn delete_around(p: &Path, kept: &[PathBuf], gone: &mut Vec<PathBuf>) -> std::io::Result<()> {
+    if kept.iter().any(|k| k == p) { return Ok(()); }
+    if !kept.iter().any(|k| k.starts_with(p)) { delete(p)?; gone.push(p.into()); return Ok(()); }
+    let inside = std::fs::read_dir(p)?.map(|e| e.map(|e| e.path())).collect::<Result<Vec<_>, _>>()?;
+    inside.iter().try_for_each(|e| delete_around(e, kept, gone))
 }
 
 pub(super) const STAGING_ATTR: &str = "com.hunt.staging";
@@ -86,7 +110,7 @@ fn reclaim_staging(parent: &Path) {
         // Another Hunt instance can still be removing or rolling back this directory.
         if unsafe { libc::kill(owner, 0) } == 0 || std::io::Error::last_os_error().raw_os_error() != Some(libc::ESRCH) { continue; }
         if entry.file_type().is_ok_and(|t| t.is_dir()) &&
-            xattr::get(entry.path(), attr).ok().flatten().as_deref() == Some(b"1") {
+            xattr::get(entry.path(), attr).ok().flatten().as_deref() == Some(b"1") && super::volumes::mounted_inside(&entry.path()).is_ok() {
             let _ = std::fs::remove_dir_all(entry.path());
         }
     }

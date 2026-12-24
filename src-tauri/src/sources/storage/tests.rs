@@ -276,6 +276,10 @@ fn an_open_app_blocks_its_own_cache_only() {
     assert_eq!(open_app("electron", &running), None, "Ollama's bundle id names electron, its cache isn't Ollama's");
     assert_eq!(open_app("Google", &running).as_deref(), Some("Quit Google Chrome first"));
     assert_eq!(open_app("com.google.Chrome", &running).as_deref(), Some("Quit Google Chrome first"));
+    let mut jetbrains = vec![("JetBrains Toolbox".to_string(), "com.jetbrains.toolbox".to_string())];
+    assert_eq!(open_app("jetbrains", &jetbrains), None, "in the menu bar all day");
+    jetbrains.push(("GoLand".into(), "com.jetbrains.goland".into()));
+    assert_eq!(open_app("jetbrains", &jetbrains).as_deref(), Some("Quit GoLand first"));
     let studio = vec![("Android Studio".to_string(), "com.google.android.studio".to_string())];
     assert_eq!(open_app("Google", &studio).as_deref(), Some("Quit Android Studio first"), "a vendor folder is held by any of its apps");
 }
