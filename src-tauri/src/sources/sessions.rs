@@ -496,9 +496,10 @@ async fn rex_list(bin: &str) -> Result<Vec<Raw>, String> {
 }
 
 // The session's tab as the server has it: the focused pane of its active window.
-pub(super) fn rex_active_block(inspect: &Value) -> Option<String> {
+/// The focused block of the active window, and that window
+pub(super) fn rex_active_block(inspect: &Value) -> Option<(String, String)> {
     let w = inspect["windows"].as_array()?.iter().find(|w| w["window_id"] == inspect["active_window_id"])?;
-    Some(w["focused_block_id"].as_str()?.to_owned())
+    Some((w["focused_block_id"].as_str()?.to_owned(), w["window_id"].as_str()?.to_owned()))
 }
 
 fn rex_session(session: &Value, blocks: &[Value]) -> Raw {
@@ -623,7 +624,7 @@ mod tests {
         assert_eq!(s.rex_windows["block:c"], "window:two");
         let inspect = json!({"session_id": "session:s", "active_window_id": "window:two", "windows": [
             {"window_id": "window:one", "focused_block_id": "block:a"}, {"window_id": "window:two", "focused_block_id": "block:c"}]});
-        assert_eq!(rex_active_block(&inspect).as_deref(), Some("block:c"));
+        assert_eq!(rex_active_block(&inspect), Some(("block:c".into(), "window:two".into())));
         assert_eq!(rex_active_block(&json!({})), None);
     }
 

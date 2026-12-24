@@ -111,7 +111,7 @@ async fn show_rex(s: &Raw, block: Option<&str>, bin: Option<&str>, execute: impl
         (None, Some(bin)) => json_of(&execute(bin, &["session", "inspect", id, "--json", "--autostart=false"], secs(10)).await).and_then(|d| rex_active_block(&d)),
         _ => None,
     };
-    let pane = block.or(active.as_deref()).and_then(|block| s.rex_windows.get_key_value(block));
+    let pane = match block { Some(block) => s.rex_windows.get_key_value(block), None => active.as_ref().map(|(block, window)| (block, window)) };
     let mut tab = RexTab::Unknown;
     if let (Some(bin), Some((block, window))) = (bin, pane) {
         let (tab_args, clients_args) = (["focus", "-s", id, "--autostart=false", "--", window], ["client", "ls", "--json", "--autostart=false"]);
@@ -462,7 +462,7 @@ mod tests {
 
     #[tokio::test]
     async fn rex_session_show_selects_its_active_tab() {
-        let s = Raw { id: "session:s".into(), rex_windows: [("block:a".into(), "window:a".into())].into(), ..Default::default() };
+        let s = Raw { id: "session:s".into(), ..Default::default() }; // the tab opened after the last scan
         let tab = std::sync::Mutex::new(None);
         show_rex(&s, None, Some("rex"), async |_, args, _| {
             if args.get(2) == Some(&"do") { *tab.lock().unwrap() = Some(args[7].to_owned()); }
