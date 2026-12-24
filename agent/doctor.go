@@ -205,8 +205,15 @@ func readText(p string) string { b, _ := os.ReadFile(p); return string(b) }
 
 // listening says whether an agent answers on its port; a just-restarted one gets a moment to bind
 func listening(cfg *Config) bool {
+	host, port, err := net.SplitHostPort(cfg.Listen)
+	if err != nil {
+		return false
+	}
+	if ip := net.ParseIP(host); host == "" || ip != nil && ip.IsUnspecified() {
+		host = "127.0.0.1"
+	}
 	for i := 0; i < 8; i++ {
-		if c, err := net.DialTimeout("tcp", net.JoinHostPort("127.0.0.1", strings.TrimPrefix(cfg.Listen, ":")), time.Second); err == nil {
+		if c, err := net.DialTimeout("tcp", net.JoinHostPort(host, port), time.Second); err == nil {
 			c.Close()
 			return true
 		}

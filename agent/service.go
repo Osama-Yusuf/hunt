@@ -204,16 +204,37 @@ func installService(p Paths, u svcUser, reinstall bool) error {
 }
 
 func staysUp(p Paths) error {
+	if err := answers(p); err != nil {
+		return err
+	}
+	was := agentPids(p.Bin)
 	for i := 0; i < 6; i++ {
 		time.Sleep(500 * time.Millisecond)
-		if !serviceRunning(p) {
+		if !serviceRunning(p) || agentPids(p.Bin) != was {
 			return fmt.Errorf("it started and then stopped: run `hunt-agent doctor` to see why")
 		}
 	}
-	return answers(p)
+	return nil
 }
 
-// answers catches what the service manager misses: OpenRC calls an agent started while it crashes over and over
+// agentPids names the processes running this agent. OpenRC calls it started while it crashes over and over,
+// so only the same process still being there says it stayed up. Linux only: empty on a Mac, where launchd knows
+func agentPids(bin string) string {
+	if real, err := filepath.EvalSymlinks(bin); err == nil {
+		bin = real
+	}
+	found := []string{}
+	exes, _ := filepath.Glob("/proc/[0-9]*/exe")
+	for _, exe := range exes {
+		cmd, _ := os.ReadFile(filepath.Join(filepath.Dir(exe), "cmdline"))
+		args := strings.Split(string(cmd), "\x00")
+		if to, err := os.Readlink(exe); err == nil && to == bin && len(args) > 1 && args[1] == "run" {
+			found = append(found, filepath.Base(filepath.Dir(exe)))
+		}
+	}
+	return strings.Join(found, " ")
+}
+
 func answers(p Paths) error {
 	cfg, err := loadConfig(p.Config)
 	if err != nil {

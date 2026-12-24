@@ -4,9 +4,12 @@ import (
 	"errors"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestAFailedRestartPutsTheOldAgentBack(t *testing.T) {
@@ -57,8 +60,51 @@ func TestAnAgentThatNeverAnswersHasNotStarted(t *testing.T) {
 	if err := answers(p); err != nil {
 		t.Fatal(err)
 	}
+	for listen, want := range map[string]bool{"127.0.0.1:" + port: true, "0.0.0.0:" + port: true, "[::]:" + port: true, "nonsense": false} {
+		if listening(&Config{Listen: listen}) != want {
+			t.Fatal(listen)
+		}
+	}
 	l.Close()
 	if err := answers(p); err == nil || !strings.Contains(err.Error(), "nothing answers on port "+port) {
 		t.Fatal(err)
+	}
+}
+
+func TestAnAgentStartedAgainIsAnotherProcess(t *testing.T) {
+	if _, err := os.Stat("/proc/self/exe"); err != nil {
+		t.Skip("needs /proc")
+	}
+	bin := filepath.Join(t.TempDir(), "hunt-agent")
+	sleep, err := exec.LookPath("tail")
+	if err != nil {
+		t.Skip(err)
+	}
+	if err := copyProgram(sleep, bin); err != nil {
+		t.Fatal(err)
+	}
+	start := func() *exec.Cmd {
+		cmd := exec.Command(bin, "run")
+		cmd.Args = []string{"tail", "run", "-f", "/dev/null"}
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(200 * time.Millisecond)
+		return cmd
+	}
+	a := start()
+	first := agentPids(bin)
+	if first != strconv.Itoa(a.Process.Pid) {
+		t.Fatal(first)
+	}
+	a.Process.Kill()
+	a.Wait()
+	if agentPids(bin) != "" {
+		t.Fatal("it's gone")
+	}
+	b := start()
+	defer func() { b.Process.Kill(); b.Wait() }()
+	if now := agentPids(bin); now == "" || now == first {
+		t.Fatal(now)
 	}
 }
