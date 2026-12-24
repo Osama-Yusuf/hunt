@@ -31,7 +31,7 @@
   const held = () => new Set((window.HuntBin?.held() || []).map(i => i.path));
   const rows = () => { const out = held(); return (data?.files || []).filter(r => !out.has(r.path)); };
   const row = p => rows().find(r => r.path === p);
-  const age = t => { const d = (Date.now() - t) / 864e5; return d < 1 ? 'today' : d < 2 ? 'yesterday' : d < 45 ? `${Math.round(d)} days ago` : d < 365 ? `${Math.round(d / 30.4)} months ago` : `${(d / 365).toFixed(1).replace('.0', '')} year${d < 380 ? '' : 's'} ago`; };
+  const age = t => { const d = (Date.now() - t) / 864e5; return d < 1 ? 'today' : d < 2 ? 'yesterday' : d < 46 ? `${Math.round(d)} days ago` : d < 365 ? `${Math.round(d / 30.4)} months ago` : `${(d / 365).toFixed(1).replace('.0', '')} year${d < 380 ? '' : 's'} ago`; };
   const filtered = () => f.kind || f.age || f.min || f.folder || query();
   // which previews loaded and which can't: a repaint keeps the one and doesn't ask for the other again
   const seen = new Map();
@@ -90,7 +90,7 @@
     const n = picked.size, bytes = [...picked.values()].reduce((a, r) => a + r.size, 0);
     if (!n) return `<div class="st-list-head lf-head"><span>${data.count.toLocaleString()} file${data.count === 1 ? '' : 's'}</span><b>${fmtBytes(data.bytes)}</b></div>`;
     const off = opts.state().demo ? 'disabled title="Disabled in demo"' : '';
-    return `<div class="st-list-head lf-head on"><span><b>${n} picked</b> · ${fmtBytes(bytes)}</span><button class="hbtn ghost" data-lf-act="none">Clear</button>${window.HuntCompress?.bulk([...picked.values()], off) || ''}<button class="hbtn" data-lf-act="binAll" ${off || ([...picked.values()].every(r => r.lock) ? 'disabled title="None of these can be moved"' : '')}>${viewIcon(TRASH, 14)}Add to the bin</button></div>`;
+    return `<div class="st-list-head lf-head on"><span><b>${n} picked</b> <i>${fmtBytes(bytes)}</i></span><button class="hbtn ghost" data-lf-act="none">Clear</button>${window.HuntCompress?.bulk([...picked.values()], off) || ''}<button class="hbtn" data-lf-act="binAll" ${off || ([...picked.values()].every(r => r.lock) ? 'disabled title="None of these can be moved"' : '')}>${viewIcon(TRASH, 14)}Add to the bin</button></div>`;
   }
   function line(r, i) {
     const on = r.path === current;

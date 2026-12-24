@@ -272,8 +272,8 @@ function setInitialTab(savedTab) {
 
 function handleSourceData(m) {
   Hunt.sourceData[m.id] = m.data;
-  // k8s data belongs to the Containers tab's Kubernetes mode
-  if (m.id === Hunt.tab || m.id === 'k8s' && Hunt.tab === 'containers' && HuntViews.containers?.k8sMode()) renderActiveView(true);
+  // k8s data belongs to the Containers tab, and comes only when it asks: it also decides if the tab offers Kubernetes
+  if (m.id === Hunt.tab || m.id === 'k8s' && Hunt.tab === 'containers') renderActiveView(true);
   document.dispatchEvent(new CustomEvent('hunt:source', { detail: m.id }));
 }
 

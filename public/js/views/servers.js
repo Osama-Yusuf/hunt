@@ -77,19 +77,27 @@ const GROUP_MODES = ['none', 'project', 'session'];
   }
 
   let lastFiltersKey = '';
+  const filterOptions = new Map();
   function updateFilters() {
-    const runtimes = new Set();
-    allPorts.forEach(p => runtimes.add(p.runtime));
-    const key = Array.from(runtimes).sort().join(',');
-    if (key === lastFiltersKey) return;
+    const runtimes = new Map();
+    allPorts.forEach(p => runtimes.set(p.runtime, (runtimes.get(p.runtime) || 0) + 1));
+    const label = rt => `${runtimeDefs[rt]?.name || rt} (${runtimes.get(rt)})`;
+    const key = [...runtimes.keys()].sort().join(',');
+    // counts change in place, so an open menu stays open
+    if (key === lastFiltersKey) {
+      for (const [rt, opt] of filterOptions) if (opt.textContent !== label(rt)) opt.textContent = label(rt);
+      return;
+    }
     lastFiltersKey = key;
 
     const cur = runtimeFilter.value;
     runtimeFilter.innerHTML = '<option value="all">All Runtimes</option>';
-    Array.from(runtimes).sort().forEach(rt => {
+    filterOptions.clear();
+    [...runtimes.keys()].sort().forEach(rt => {
       const opt = document.createElement('option');
       opt.value = rt;
-      opt.textContent = runtimeDefs[rt]?.name || rt;
+      opt.textContent = label(rt);
+      filterOptions.set(rt, opt);
       runtimeFilter.appendChild(opt);
     });
     if (cur !== 'all' && runtimes.has(cur)) runtimeFilter.value = cur;
