@@ -17,6 +17,9 @@
     list: svg('<line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><circle cx="4" cy="6" r="1"/><circle cx="4" cy="12" r="1"/><circle cx="4" cy="18" r="1"/>'),
     term: svg('<polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/>'),
     down: svg('<path d="M18 6 6 18"/><path d="m6 6 12 12"/>'),
+    apps: svg('<rect x="3" y="3" width="7.5" height="7.5" rx="2"/><rect x="13.5" y="3" width="7.5" height="7.5" rx="2"/><rect x="3" y="13.5" width="7.5" height="7.5" rx="2"/><path d="M17.25 13.5v7.5M13.5 17.25H21"/>', 15),
+    open: svg('<path d="M14 4h6v6"/><path d="M20 4 10 14"/><path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/>'),
+    key: svg('<circle cx="7.5" cy="15.5" r="4.5"/><path d="m11 12 9-9M16 7l3 3"/>'),
   };
 
   // Sub-tabs and their filters; the choice survives refresh (per-window, so localStorage)
@@ -164,7 +167,7 @@
     // A compose project: its services at a glance, and the stack-wide actions
     stacks: (regions, list) => table(regions, 'ctr-table stk-table', '<th>Stack</th><th>Services</th><th>Ports</th><th>CPU</th><th>Memory</th><th class="col-user">Last ran</th><th class="col-user">Created</th><th></th>',
       list.map((s, i) => [KEY.stacks(s), `<tr data-key="s:${esc(s.name)}">
-        <td class="col-name"><div class="stk-name"><b class="trunc">${esc(s.name)}</b>${s.dir ? `<span class="code trunc dim" title="${esc(s.dir)}">${esc(tildify(s.dir))}</span>` : ''}</div></td>
+        <td class="col-name"><div class="stk-name"><span class="path-cell"><b class="trunc">${esc(s.name)}</b>${s.app?.update ? '<span class="chip chip-agent" title="Hunt has a newer version. Choose Update in the menu">update</span>' : ''}</span>${s.app ? `<span class="trunc dim">${esc(s.app.app)}, installed by Hunt</span>` : s.dir ? `<span class="code trunc dim" title="${esc(s.dir)}">${esc(tildify(s.dir))}</span>` : ''}</div></td>
         <td><div class="stk-svcs">${s.services.map(x => `<span class="stk-svc ${x.state === 'running' ? 'on' : x.state === 'restarting' ? 'bad' : ''}" title="${esc(x.name)} · ${esc(x.image)}\n${esc(x.status)}"><i></i>${esc(x.name)}</span>`).join('')}</div>
           <span class="stk-count">${s.running}/${s.total} running</span></td>
         <td>${s.ports.map(p => `<a href="http://localhost:${p}" target="_blank" class="code port-link">${p}</a>`).join(' ') || '<span class="code">—</span>'}</td>
@@ -173,6 +176,8 @@
         <td class="col-user">${when(s.running > 0, s.lastUsed)}</td>
         <td class="col-user">${created(s.createdAt)}</td>
         <td class="actions-cell" style="text-align:right;">${menu(`stk-${i}`, [
+          s.app?.url && s.running && `<button onclick="window.open(this.dataset.v)" data-v="${esc(s.app.url)}">${ICON.open}Open ${esc(s.app.app)}</button>`,
+          s.app && `<button onclick="AppMarket.open(this.dataset.v)" data-v="${esc(s.app.id)}">${ICON.key}Address and login</button><div class="actions-divider"></div>`,
           s.running < s.total && stackItem('start', s.name, ICON.play, s.running ? 'Start the rest' : 'Start'),
           s.running && stackItem('restart', s.name, ICON.restart, 'Restart'),
           s.running && stackItem('stop', s.name, ICON.stop, 'Stop'),
@@ -180,7 +185,7 @@
           s.filesFound.length ? stackItem('update', s.name, ICON.update, 'Update: pull and recreate') : `<button onclick="HuntViews.containers.locate(this.dataset.v)" data-v="${esc(s.name)}" title="It was started from ${esc(s.files[0] || 'a file that is gone')}">${ICON.file}Locate compose file…</button>`,
           s.filesFound.length && `<button onclick="HuntViews.containers.openCompose(this.dataset.v)" data-v="${esc(s.name)}">${ICON.file}Open compose file in ${esc(editorName())}</button>`,
           stackItem('show', s.name, ICON.list, 'Show its containers'),
-          `<div class="actions-divider"></div>${stackItem('down', s.name, ICON.down, 'Take down', 'danger')}`,
+          `<div class="actions-divider"></div>${s.app ? `<button class="danger" onclick="AppMarket.uninstall(this.dataset.v)" data-v="${esc(s.name)}">${ICON.trash}Uninstall…</button>` : stackItem('down', s.name, ICON.down, 'Take down', 'danger')}`,
           hideItem('stacks', s),
         ])}</td></tr>`]), 'No Docker Compose stacks here. Containers started with <span class="code">docker compose up</span> show up as one stack.'),
     images: (regions, list) => table(regions, 'img-table', '<th>Tag</th><th>Used by</th><th class="col-user">Last used</th><th class="col-user">Created</th><th class="col-user">Size</th><th></th>',
@@ -205,6 +210,10 @@
         <div class="stat-label">Layers <span class="code">docker build</span> keeps to make the next build faster. Safe to clear; the next build is just slower.</div>
       </div>`,
   };
+
+  const appsBtn = `<button class="tool-btn" onclick="AppMarket.open()" title="Databases, tools and media servers, one click each">${ICON.apps}Browse apps</button>`;
+  // an install whose page is gone (a reload, another window) still shows, and can still be stopped
+  const goingHTML = d => (d.installs || []).map(j => `<div class="am-going" role="status"><i></i><span class="trunc"><b>${esc(j.name)}</b> · ${esc(j.text)}</span><button class="hbtn" data-v="${esc(j.name)}" data-id="${esc(j.id)}" onclick="sourceAction('containers', 'appCancel', { name: this.dataset.v, id: this.dataset.id })">Cancel</button></div>`).join('');
 
   function cleanupMenuHTML(r) {
     return `<div class="cleanup-wrapper">
@@ -541,6 +550,7 @@
       stats.html = tools.html = '';
       view.html = (d && modeSwitch() ? `<div class="subbar">${modeSwitch()}</div>` : '') + (!d ? '<div class="empty-view">Looking for Docker…</div>' : emptyHero({ title: d.reason,
         text: 'Start your container runtime and its containers, images, volumes and Kubernetes pods show up here on their own.',
+        act: ['Browse apps', 'AppMarket.open()'],
         hints: [['OrbStack', 'open -a OrbStack'], ['Docker Desktop', 'open -a Docker'], ['Colima', 'colima start']] }));
       return;
     }
@@ -548,7 +558,7 @@
     stats.html = `
       <div class="stat"><span class="stat-value">${up}/${n}</span><span class="stat-label">running</span></div>
       <div class="stat"><span class="stat-value">${bytes(total(['containers', 'images', 'build', 'volumes'], r).size)}</span><span class="stat-label">reclaimable</span></div>`;
-    tools.html = cleanupMenuHTML(r);
+    tools.html = appsBtn + cleanupMenuHTML(r);
 
     const tab = TABS[state.tab] ? state.tab : 'containers';
     const filters = TABS[tab].filters;
@@ -589,14 +599,15 @@
             : `Remove ${plural(ctxTotal.count, ctx.label.toLowerCase().replace(/s$/, ''), ctx.label.toLowerCase())}${inclHidden(ctx.kinds)} · ${bytes(ctxTotal.size)}`}
         </button>`}
       </div>
+      ${goingHTML(d)}
       ${empty(tab, d, list, f, q, pattern) || (tab === 'build' ? BODIES.build(d) : BODIES[tab](regions, list, d.k8sContext))}`);
   }
 
   // Nothing to list: a search or filter says so with the way back; a truly empty tab gets the full screen
   const NOUN = { containers: 'containers', stacks: 'stacks', images: 'images', volumes: 'volumes' };
   const HEROES = {
-    containers: { title: 'No containers yet', text: 'Run one and it shows up here with its CPU, memory, ports and a shell.', hints: [['Try one', 'docker run -d -p 8080:80 nginx'], ['Or a project', 'docker compose up -d']] },
-    stacks: { title: 'No Compose stacks', text: 'Containers started with docker compose show up here as one stack you can start, stop or tear down together.', hints: [['In a project with a compose file', 'docker compose up -d']] },
+    containers: { title: 'No containers yet', text: 'Run one and it shows up here with its CPU, memory, ports and a shell.', hints: [['Try one', 'docker run -d -p 8080:80 nginx'], ['Or a project', 'docker compose up -d']], act: ['Browse apps', 'AppMarket.open()'] },
+    stacks: { title: 'No Compose stacks', text: 'Containers started with docker compose show up here as one stack you can start, stop or tear down together.', hints: [['In a project with a compose file', 'docker compose up -d']], act: ['Browse apps', 'AppMarket.open()'] },
     images: { title: 'No images yet', text: 'Images you pull or build land here, with what uses each one and how much space it takes.', hints: [['Pull one', 'docker pull alpine'], ['Or build', 'docker build -t my-app .']] },
     volumes: { title: 'No volumes', text: 'Named volumes keep a container\'s data between runs. They show up here with what uses them.', hints: [['Make one', 'docker volume create my-data']] },
     build: { title: 'Build cache is empty', text: 'docker build keeps layers here so the next build is faster. Nothing to clear.', tone: 'green' },

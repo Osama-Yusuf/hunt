@@ -1083,11 +1083,11 @@
     .cache-card { display: grid; gap: 8px; padding: 18px; border: 1px solid var(--border); border-radius: 12px; background: var(--bg-card, transparent); max-width: 560px; }
 
     .cleanup-wrapper { position: relative; }
-    .cleanup-btn {
+    .cleanup-btn, .tool-btn {
       display: inline-flex; align-items: center; gap: 7px; padding: 7px 12px; border-radius: 8px; cursor: pointer;
       border: 1px solid var(--border); background: var(--bg-input); color: var(--text); font-size: 0.8rem; font-weight: 500;
     }
-    .cleanup-btn:hover, .cleanup-btn.open { background: var(--bg-hover); }
+    .cleanup-btn:hover, .tool-btn:hover, .cleanup-btn.open { background: var(--bg-hover); }
     .cleanup-menu { min-width: 320px; }
     .cleanup-menu button { justify-content: space-between; gap: 16px; padding: 8px 12px; }
     .cleanup-menu button[disabled] { opacity: 0.4; cursor: default; background: none; }
