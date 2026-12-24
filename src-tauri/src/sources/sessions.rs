@@ -597,7 +597,7 @@ mod tests {
         for _ in 0..3 { assert!(s.screen_list(&bin).await.is_empty()); }
         assert_eq!(starts(), 1);
         std::fs::write(sockets.join("42.work"), "").unwrap();
-        counted(dir.path(), "There is a screen on:\\n\\t42.work\\t(Detached)\\n1 Socket in x.\\n");
+        let _ = counted(dir.path(), "There is a screen on:\\n\\t42.work\\t(Detached)\\n1 Socket in x.\\n");
         for n in 2..4 { assert_eq!(s.screen_list(&bin).await[0].name, "work"); assert_eq!(starts(), n); }
         std::fs::remove_dir_all(&sockets).unwrap();
         s.screen_list(&bin).await;
