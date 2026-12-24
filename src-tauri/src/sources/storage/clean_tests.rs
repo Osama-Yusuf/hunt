@@ -856,6 +856,29 @@ async fn forgetting_matches_a_new_scan() {
     assert_eq!(st.tree.as_ref().unwrap().nodes[0].files, look().0.nodes[0].files);
 }
 
+/// A deleted folder frees what it held right then: not what an old scan saw, and not what the
+/// rest of the Mac freed meanwhile. What goes to the Trash frees nothing yet
+#[tokio::test]
+async fn a_delete_reports_what_the_folder_held() {
+    let Some(c) = in_fixture("a_delete_reports_what_the_folder_held") else { return };
+    let h = home();
+    let storage = &c.sources.storage;
+    for (name, how, want) in [("grown", How::Delete, 5u64 << 20), ("binned", How::Trash, 0)] {
+        fs::create_dir_all(h.join(name)).unwrap();
+        fs::write(h.join(name).join("a"), vec![1u8; 2 << 20]).unwrap();
+        map_now(c);
+        let path = h.join(name).to_string_lossy().into_owned();
+        storage.st.lock().unwrap().items.push(Item { id: name.into(), group: "caches", title: name.into(), size: 2 << 20, shared: 0, path: Some(path), how, after: String::new(), pick: true, age: None, blocked: None });
+        fs::write(h.join(name).join("since"), vec![1u8; 3 << 20]).unwrap();
+        let mut free = [0, 9 << 30].into_iter(); // something else gives back 9 GB meanwhile
+        let r = storage.clean_item(c, name, "", || free.next()).await.unwrap();
+        assert_eq!(r["freed"], want, "{name}");
+        assert_eq!(entries(c).pop().unwrap()["freed"], want);
+    }
+    let log = freed_log(c, 0);
+    assert_eq!(log["log"].as_array().unwrap().iter().map(|v| v[1].as_u64().unwrap()).collect::<Vec<_>>(), [5 << 20]);
+}
+
 #[tokio::test]
 async fn quick_look_restarted_runs_once_and_skips_symlinks() {
     let Some(c) = in_fixture("quick_look_restarted_runs_once_and_skips_symlinks") else { return };

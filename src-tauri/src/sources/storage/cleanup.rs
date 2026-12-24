@@ -101,7 +101,7 @@ impl Storage {
         let _clean = self.cleans.start();
         let finished = self.thinnings.finishes.load(Ordering::SeqCst);
         let before = available();
-        let reported = match &item.how {
+        let measured = match &item.how {
             How::Command(argv) => {
                 let bin = find_bin(&argv[0]).ok_or_else(|| ApiErr::gone(format!("Hunt couldn't find {} on its PATH", argv[0])))?;
                 match self.tools.run(&bin, argv, step, tool::OVERALL_LIMIT).await? {
@@ -122,20 +122,25 @@ impl Storage {
                 let p = safe(&path, &c.data).map_err(ApiErr::bad)?;
                 // the folder must still be what the list described: a build folder still sits in its project
                 if item.group == "builds" && !project_still_there(&p) { return Err(ApiErr::gone("Its project changed; scan again")); }
-                if item.how == How::Trash { trash(&p).map_err(|e| ApiErr::new(500, e))?; }
-                else { tokio::task::spawn_blocking(move || delete(&p)).await.unwrap_or_else(|e| Err(std::io::Error::other(e))).map_err(|e| ApiErr::new(500, format!("Couldn't delete it: {e}")))?; }
-                None
+                if item.how == How::Trash { trash(&p).map_err(|e| ApiErr::new(500, e))?; Some(0) } // nothing until the Trash is emptied
+                else {
+                    // what it holds now, which may not be what the scan saw; the disk's free space moves with everything else running
+                    let held = tokio::task::spawn_blocking(move || { let held = crate::sources::uninstall::size(&p); delete(&p).map(|()| held) }).await
+                        .unwrap_or_else(|e| Err(std::io::Error::other(e))).map_err(|e| ApiErr::new(500, format!("Couldn't delete it: {e}")))?;
+                    Some(held.saturating_sub(item.shared))
+                }
             }
         };
         let after = available();
-        let docker = id.starts_with("docker:");
-        let unattributed = !docker && self.thinnings.starts.load(Ordering::SeqCst) != finished;
-        let freed = if docker { reported.unwrap_or(item.size) }
+        let (docker, command) = (id.starts_with("docker:"), matches!(item.how, How::Command(_)));
+        let unattributed = command && !docker && self.thinnings.starts.load(Ordering::SeqCst) != finished;
+        let freed = if docker || !command { measured.unwrap_or(item.size) }
             else if unattributed { 0 } else { recovered_bytes(before, after) };
         let how = match item.how { How::Delete => "delete", How::Trash => "trash", How::Command(_) => "command" };
-        log(c, json!({ "do": id, "title": item.title, "size": item.size, "freed": freed, "unattributed": unattributed, "how": how, "status": "done" }));
+        let size = if item.how == How::Delete { freed } else { item.size };
+        log(c, json!({ "do": id, "title": item.title, "size": size, "freed": freed, "unattributed": unattributed, "how": how, "status": "done" }));
         match &item.path { Some(p) => self.forget(p, item.size), None => { self.st.lock().unwrap().items.retain(|i| i.id != id); } }
-        Ok(json!({ "freed": freed, "size": item.size }))
+        Ok(json!({ "freed": freed, "size": size }))
     }
 }
 
