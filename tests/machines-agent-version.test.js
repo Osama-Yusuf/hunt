@@ -21,10 +21,10 @@ function openMachineSettings(machine, latestAgentVersion, globals = {}) {
   const views = {};
   const source = { machines: [machine], latestAgentVersion };
   const read = f => readFileSync(require.resolve(f), 'utf8');
-  runDashboardScript(read('../public/js/live.js') + '\nthis.Live = Live;\n' + read('../public/js/views/machines.js'), {
+  runDashboardScript(read('../public/js/live.js') + '\nthis.Live = Live;\n' + (globals.onRows ? 'const regions = Live.regions; Live.regions = () => { const r = regions(); return { ...r, list: e => (onRows(e), r.list(e)) }; };\n' : '') + read('../public/js/views/machines.js'), {
     Hunt: { tab: 'machines', sourceData: { machines: source } },
     HuntViews: views,
-    document: { getElementById: id => elements[id], querySelector: () => null, addEventListener() {} },
+    document: { getElementById: id => elements[id], querySelector: () => null, addEventListener() {}, hasFocus: () => false },
     window: { addEventListener() {}, scrollTo() {} },
     localStorage: { getItem: key => key === 'hunt:machine-tab' ? 'settings' : null },
     esc: String,
@@ -226,7 +226,7 @@ test('traffic is added up once and start times follow the machine\'s own clock',
       Hunt: { tab: 'machines', sourceData: { machines: { machines: [machine] } } }, HuntViews: views, HuntRow: { rowMenu: () => '' }, HuntPatterns: { find: () => [], filter: (_, l) => l, on: () => null, html: () => '' },
       // each list's rows where the page puts them
       Live: { regions: () => ({ render: (el, html) => { out.html = html; }, list: rows => `>${rows.map(r => r[1]).join('')}<i ` }) },
-      document: { getElementById: id => ({ machinesView: { ...view_, addEventListener() {} }, searchInput: { value: '' } })[id] ?? {}, querySelector: () => null, addEventListener() {} },
+      document: { getElementById: id => ({ machinesView: { ...view_, addEventListener() {} }, searchInput: { value: '' } })[id] ?? {}, querySelector: () => null, addEventListener() {}, hasFocus: () => false },
       window: { addEventListener() {}, scrollTo() {} }, localStorage: { getItem: k => k === 'hunt:machine-tab' ? tab : null, setItem() {} },
       Date: class extends Date { static now() { return now; } }, esc: String, timeAgo: String, sparkline: () => '', STATE_ICON: {}, setViewResult() {}, sourceAction: async () => null, setTimeout, clearTimeout,
     });
@@ -236,4 +236,23 @@ test('traffic is added up once and start times follow the machine\'s own clock',
   assert.match(page('overview'), /↓ 400 KB\/s/);
   assert.match(page('processes'), />3 h</);
   assert.match(page('processes', { clockAhead: -7200 }), />1 h</, 'its clock is two hours behind');
+});
+
+test('a process action names the process you saw, not only its pid', () => {
+  const p = { pid: 7, ppid: 1, start: 1000, name: 'node', user: 'app', cpu: 1, mem: 1 }, sparkline = () => '';
+  const targets = (tab, snap, rest = {}) => {
+    const rows = [], HuntPatterns = { find: () => [], html: () => '', on: () => null, filter: (s, list) => list };
+    const machine = { id: 'test', host: '10.0.0.5', status: 'online', scope: { actions: true, processes: true, ports: true }, snap: { version: '1.9.0', uptime: 60, processes: [], ports: [], ...snap }, ...rest };
+    const { view } = openMachineSettings(machine, '1.9.0', {
+      localStorage: { getItem: key => key === 'hunt:machine-tab' ? tab : null }, HuntPatterns, sparkline, onRows: r => rows.push(...r),
+      agentHTML: () => '', agentStateHTML: () => '', agentName: String, runtimeIconHTML: () => '', runtimeDefs: {}, cpuClass: () => '', usageBarWidth: () => '', formatMem: String, probeTitle: () => '',
+    });
+    return [...(rows.map(r => r[1]).join('') + view.html).matchAll(/data-a="process-[a-z]+"\s+data-t="([^"]*)"/g)].map(x => x[1]);
+  };
+  for (const [tab, snap, rest] of [['processes', { processes: [p] }], ['ports', { ports: [{ port: 80, proto: 'tcp', addr: '::', ...p }] }], ['agents', {}, { agents: [{ ...p, state: { status: 'idle' } }] }]]) {
+    const all = targets(tab, snap, rest);
+    assert.ok(all.length >= 2, tab);
+    assert.deepEqual([...new Set(all)], ['7:1000'], tab);
+  }
+  assert.deepEqual([...new Set(targets('processes', { processes: [{ ...p, start: 0 }] }))], ['7'], 'an agent that sends no start');
 });

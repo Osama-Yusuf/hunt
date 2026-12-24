@@ -4,6 +4,7 @@ package main
 import (
 	"crypto/tls"
 	"encoding/hex"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -247,7 +248,7 @@ func installAgent(p Paths, cfg *Config, pair *Pairing, reinstall bool) error {
 			return err
 		}
 	}
-	if err := step("binary at "+p.Bin, copyBinary(p.Bin)); err != nil {
+	if err := step("binary at "+p.Bin, errors.Join(copyBinary(p.Bin), removeUnit(p.oldBin()))); err != nil {
 		return err
 	}
 	if err := os.MkdirAll(filepath.Dir(p.Config), 0o755); err != nil {
@@ -400,6 +401,10 @@ func copyBinary(dst string) error {
 	if err != nil {
 		return err
 	}
+	return copyProgram(self, dst)
+}
+
+func copyProgram(self, dst string) error {
 	src, err := os.Open(self)
 	if err != nil {
 		return err

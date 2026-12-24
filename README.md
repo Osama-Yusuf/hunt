@@ -51,7 +51,7 @@ Claude Code reports its own state, so Hunt shows whether a session is working, w
 
 **Ask Hunt** `⌘K` answers questions about what's happening on your Mac, using the Claude Code, Codex or OpenCode you already have. It can't run anything itself. Any action it suggests waits for your click.
 
-Also: a menu bar icon with a count, launch at login, history to restart stopped servers, and a QR code that opens a dev server on your phone over your local network.
+Also: alerts when a machine goes offline, a pinned port goes down or the disk fills up, on your Mac or through ntfy, Discord, Slack, Uptime Kuma or a webhook, a menu bar icon with a count, launch at login, history to restart stopped servers, and a QR code that opens a dev server on your phone over your local network.
 
 ## Adding a machine
 
@@ -83,6 +83,7 @@ Hunt runs locally. Its API listens on 127.0.0.1 only and needs a key the app hol
 - container registries and tool download sites, when you install an app or create a cluster
 - the sites you name in a site or certificate recipe. The site recipe also asks captive.apple.com whether your Mac is online
 - machines and Kubernetes clusters you add yourself
+- ntfy, Discord, Slack, Uptime Kuma or a webhook, only if you add one under Settings, Alerts. It gets the alert's text, such as a machine, process or folder name and a number
 
 ## Build from source
 

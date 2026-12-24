@@ -269,6 +269,6 @@ pub(super) fn weekly(items: &[Item]) -> impl Iterator<Item = &Item> {
 }
 
 /// Whether the low-disk banner state changes: low under the line, clear again 20% above it
-pub(super) fn low_now(free_gb: f64, line: f64, was: bool) -> Option<bool> {
+pub(crate) fn low_now(free_gb: f64, line: f64, was: bool) -> Option<bool> {
     if !was && free_gb < line { Some(true) } else if was && free_gb > line * 1.2 { Some(false) } else { None }
 }

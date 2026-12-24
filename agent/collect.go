@@ -93,6 +93,7 @@ type Snapshot struct {
 	LegacyInstall bool `json:"legacyInstall,omitempty"`
 
 	Updater    bool        `json:"updater"`
+	PidStart   bool        `json:"pidStart"` // process actions take "pid:start"
 	Services   []Service   `json:"services,omitempty"`
 	DiskIO     *DiskIO     `json:"diskIO,omitempty"`
 	DockerDisk *DockerDisk `json:"dockerDisk,omitempty"`
@@ -123,6 +124,8 @@ type Collector struct {
 	prevProc    map[int]uint64 // pid -> cpu ticks
 	host        *Host
 	docker      *Docker
+	parts       stuckReads
+	mounts      stuckReads
 }
 
 func NewCollector() *Collector {
@@ -148,51 +151,56 @@ func (c *Collector) Snapshot(s Scope) *Snapshot {
 	return c.read(s)
 }
 
+// Every part that reads other processes, disks or commands has a deadline, so none can keep the lock.
+// Docker's own calls have theirs.
 func (c *Collector) read(s Scope) *Snapshot {
 	now := time.Now()
 	secs := now.Sub(c.prevAt).Seconds()
 	if c.prevAt.IsZero() || secs <= 0 {
 		secs = 0 // first call: no rates yet
 	}
-	snap := &Snapshot{Version: version, At: now.Unix(), Scope: s}
+	snap := &Snapshot{Version: version, PidStart: true, At: now.Unix(), Scope: s}
 	fail := func(what string, err error) {
 		if err != nil {
 			snap.Errors = append(snap.Errors, what+": "+err.Error())
 		}
 	}
 	if s.System {
-		if c.host == nil {
-			c.host = hostInfo()
-		}
-		host := *c.host // the last answer may still be on its way out
-		host.BootTime = bootTime()
-		snap.Host = &host
-		snap.Uptime = now.Unix() - host.BootTime
 		var err error
-		snap.CPU, err = c.cpu(secs)
+		if c.host == nil {
+			c.host, err = within(&c.parts, "host", partWait, func() (*Host, error) { return hostInfo(), nil })
+			fail("host", err)
+		}
+		if c.host != nil {
+			host := *c.host // the last answer may still be on its way out
+			host.BootTime = bootTime()
+			snap.Host = &host
+			snap.Uptime = now.Unix() - host.BootTime
+		}
+		snap.CPU, err = within(&c.parts, "cpu", partWait, func() (*CPU, error) { return c.cpu(secs) })
 		fail("cpu", err)
-		snap.Mem, err = memory()
+		snap.Mem, err = within(&c.parts, "memory", partWait, memory)
 		fail("memory", err)
-		snap.Disks, err = disks()
+		snap.Disks, err = within(&c.parts, "disks", partWait, c.disks)
 		fail("disks", err)
-		snap.Net, err = c.network(secs)
+		snap.Net, err = within(&c.parts, "network", partWait, func() ([]Iface, error) { return c.network(secs) })
 		fail("network", err)
-		counts, err := machineDiskCounts()
+		counts, err := within(&c.parts, "diskIO", partWait, machineDiskCounts)
 		snap.DiskIO = c.diskRates(counts, secs)
 		fail("diskIO", err)
 	}
 	if s.Processes {
 		var err error
-		snap.Processes, err = c.processes(secs)
+		snap.Processes, err = within(&c.parts, "processes", partWait, func() ([]Proc, error) { return c.processes(secs) })
 		fail("processes", err)
 		if runtime.GOOS == "linux" {
-			snap.Services, err = c.services("/sys/fs/cgroup/system.slice", secs)
+			snap.Services, err = within(&c.parts, "services", partWait, func() ([]Service, error) { return c.services("/sys/fs/cgroup/system.slice", secs) })
 			fail("services", err)
 		}
 	}
 	if s.Ports {
 		var err error
-		snap.Ports, err = ports()
+		snap.Ports, err = within(&c.parts, "ports", partWait, ports)
 		fail("ports", err)
 	}
 	setPortUsage(snap.Ports, snap.Processes)

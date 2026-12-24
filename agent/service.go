@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"os/user"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -25,7 +26,7 @@ type svcUser struct {
 }
 
 func serviceUser(s Scope) svcUser {
-	u := svcUser{name: "hunt-agent", docker: s.Containers, kill: s.Actions}
+	u := svcUser{name: "hunt-agent", docker: s.Containers && hasDockerGroup(), kill: s.Actions}
 	if isDarwin() {
 		// a Mac's Docker socket lives in the user's home: run as the admin who installed it
 		u.name = os.Getenv("SUDO_USER")
@@ -39,6 +40,11 @@ func serviceUser(s Scope) svcUser {
 	}
 	return u
 }
+
+var lookupGroup = user.LookupGroup
+
+// systemd won't start a unit that names a missing group, and Podman hosts have none
+func hasDockerGroup() bool { _, err := lookupGroup("docker"); return err == nil }
 
 func (p Paths) serviceName() string {
 	if filepath.Base(p.Bin) == oldAgent {
@@ -77,7 +83,7 @@ func installedUser(p Paths, s Scope) (svcUser, error) {
 }
 
 func resolveInstalledUser(p Paths, s Scope, manager, unit string, lookup func(string) (*user.User, error)) (svcUser, error) {
-	u := svcUser{name: p.serviceName(), docker: s.Containers, kill: s.Actions}
+	u := svcUser{name: p.serviceName(), docker: s.Containers && hasDockerGroup(), kill: s.Actions}
 	if manager == "launchd" {
 		out, err := exec.Command("/usr/bin/plutil", "-extract", "UserName", "raw", "-o", "-", unit).Output()
 		if err != nil {
@@ -122,14 +128,37 @@ func ensureUser(u svcUser, s Scope) error {
 			return err
 		}
 	}
-	if s.Containers {
-		if _, err := user.LookupGroup("docker"); err == nil {
-			if has("usermod") {
-				_ = sh("usermod", "-aG", "docker", u.name)
-			} else {
-				_ = sh("addgroup", u.name, "docker")
-			}
+	g, err := lookupGroup("docker")
+	if err != nil {
+		return nil
+	}
+	member := false
+	if !s.Containers {
+		account, err := user.Lookup(u.name)
+		if err != nil {
+			return err
 		}
+		groups, err := account.GroupIds()
+		if err != nil {
+			return err
+		}
+		member = slices.Contains(groups, g.Gid)
+	}
+	return dockerAccess(u.name, s.Containers, member)
+}
+
+// The docker group is as good as root, so turning Containers off must take the agent's own account
+// out of it again.
+func dockerAccess(name string, share, member bool) error {
+	switch {
+	case share && has("usermod"):
+		_ = sh("usermod", "-aG", "docker", name)
+	case share:
+		_ = sh("addgroup", name, "docker")
+	case member && has("gpasswd"):
+		return sh("gpasswd", "-d", name, "docker")
+	case member:
+		return sh("delgroup", name, "docker")
 	}
 	return nil
 }
@@ -171,11 +200,44 @@ func installService(p Paths, u svcUser, reinstall bool) error {
 	if err := startService(p, u, manager, p.unitPath(manager), reinstall); err != nil {
 		return err
 	}
+	return staysUp(p)
+}
+
+func staysUp(p Paths) error {
+	if err := answers(p); err != nil {
+		return err
+	}
+	was := agentPids(p.Bin)
 	for i := 0; i < 6; i++ {
 		time.Sleep(500 * time.Millisecond)
-		if !serviceRunning(p) {
+		if !serviceRunning(p) || agentPids(p.Bin) != was {
 			return fmt.Errorf("it started and then stopped: run `hunt-agent doctor` to see why")
 		}
+	}
+	return nil
+}
+
+// agentPids names the processes running this agent. OpenRC calls it started while it crashes over and over,
+// so only the same process still being there says it stayed up. Linux only: empty on a Mac, where launchd knows
+func agentPids(bin string) string {
+	found := []string{}
+	files, _ := filepath.Glob("/proc/[0-9]*/cmdline")
+	for _, file := range files {
+		cmd, _ := os.ReadFile(file) // not exe: a container's root may not read another user's
+		if args := strings.Split(string(cmd), "\x00"); len(args) > 1 && args[0] == bin && args[1] == "run" {
+			found = append(found, filepath.Base(filepath.Dir(file)))
+		}
+	}
+	return strings.Join(found, " ")
+}
+
+func answers(p Paths) error {
+	cfg, err := loadConfig(p.Config)
+	if err != nil {
+		return err
+	}
+	if !listening(cfg) {
+		return fmt.Errorf("it started but nothing answers on port %s: run `hunt-agent doctor` to see why", strings.TrimPrefix(cfg.Listen, ":"))
 	}
 	return nil
 }
@@ -419,7 +481,7 @@ func removeInstall(p Paths, system, managed bool) error {
 			}
 		}
 	}
-	if err := removeUnit(p.Bin); err != nil {
+	if err := errors.Join(removeUnit(p.Bin), removeUnit(p.oldBin())); err != nil {
 		return err
 	}
 	fmt.Printf("Removed %s, its config and keys.\n", p.serviceName())

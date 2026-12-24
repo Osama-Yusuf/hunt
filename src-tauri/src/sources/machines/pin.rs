@@ -57,7 +57,7 @@ fn master_signer(master: &Master, provider: &CryptoProvider) -> Result<Arc<dyn r
 /// Hunt's key as ring can load it: LibreSSL drops a leading zero byte from the P-256
 /// scalar (1 key in 256), and ring only takes the fixed 32 bytes. Same key, padded back in
 /// memory; the file is left alone. PKCS#8 or SEC1; anything else comes back unchanged.
-fn normalize_key(pem: &str) -> String {
+pub(super) fn normalize_key(pem: &str) -> String {
     match PrivateKeyDer::from_pem_slice(pem.as_bytes()) {
         Ok(PrivateKeyDer::Pkcs8(k)) => pad_pkcs8(k.secret_pkcs8_der()).map(|d| pem_block("PRIVATE KEY", &d)).unwrap_or_else(|| pem.into()),
         Ok(PrivateKeyDer::Sec1(k)) => pad_sec1(k.secret_sec1_der(), true).map(|d| pem_block("EC PRIVATE KEY", &d)).unwrap_or_else(|| pem.into()),
@@ -145,13 +145,13 @@ fn pem_block(label: &str, der: &[u8]) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use std::io::{Read, Write};
     use std::process::{Command, Stdio};
 
     /// v1 like Hunt's own (plain `req -x509`), or v3 like the Go agent's (an extension makes it v3)
-    fn keypair(dir: &std::path::Path, name: &str, v3: bool) -> (String, String) {
+    pub fn keypair(dir: &std::path::Path, name: &str, v3: bool) -> (String, String) {
         let (k, c) = (dir.join(format!("{name}k.pem")), dir.join(format!("{name}c.pem")));
         let ext: &[&str] = if v3 { &["-addext", "basicConstraints=critical,CA:FALSE"] } else { &[] };
         let ok = Command::new("/usr/bin/openssl").args(["req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-pkeyopt", "ec_param_enc:named_curve",

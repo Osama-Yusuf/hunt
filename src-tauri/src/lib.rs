@@ -4,6 +4,8 @@
 mod migration;
 #[cfg_attr(not(target_os = "macos"), path = "other/app.rs")]
 pub mod app;
+#[cfg(target_os = "macos")]
+pub mod alerts;
 pub mod auth;
 pub mod demo;
 pub mod detect;
