@@ -3,11 +3,11 @@
 //! pass a minute over what Hunt reads anyway (engine.rs decides, send.rs sends).
 //!
 //!   ~/Library/Application Support/Hunt/alerts.json        (0600) channels, with their addresses and tokens
-//!   ~/Library/Application Support/Hunt/alerts-told.json   (0600) problems told and not cleared yet
+//!   ~/Library/Application Support/Hunt/alerts-told.json   (0600) problems told and not cleared yet, and which channels know
 use crate::sources::machines::{mkdir, random_hex, write_private, Answer};
 use crate::state::Ctx;
 use crate::util::{basename, now_ms, ApiErr, ApiResult, Get};
-use engine::{Engine, Event, Key, Kind, Now, Problem};
+use engine::{Engine, Event, Key, Kind, Now, Problem, CHANGED};
 use send::{plain, Service};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -25,77 +25,145 @@ const MAC: &str = "mac";
 const MOST: usize = 10; // channels
 const HOUR: i64 = 3_600_000;
 const NAME: usize = 60;
+const UNREAD: &str = "Hunt couldn't read your alerts, and nothing is sent until it can. It tries again every minute";
 
 /// No Debug here: the address and the token are secrets
 #[derive(Clone, Serialize, Deserialize)]
 struct Channel { id: String, service: Service, name: String, url: String, #[serde(default)] token: String, events: BTreeSet<Kind> }
 
+#[derive(Clone, Default)]
+struct Config {
+    mac: BTreeSet<Kind>,
+    channels: Vec<Channel>,
+    /// what this version doesn't know in the file: does nothing, and is saved as it was
+    other: File,
+    /// why the page doesn't show everything
+    unread: Option<String>,
+}
+
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
-struct Config { mac: BTreeSet<Kind>, channels: Vec<Channel> }
+struct File { mac: Vec<Value>, channels: Vec<Value> }
 
 impl Config {
+    fn file(&self) -> File {
+        let all = |a: Value, b: &[Value]| a.as_array().into_iter().flatten().chain(b).cloned().collect();
+        File { mac: all(json!(self.mac), &self.other.mac), channels: all(json!(self.channels), &self.other.channels) }
+    }
     fn wanted(&self) -> BTreeSet<Kind> { self.channels.iter().flat_map(|c| &c.events).chain(&self.mac).copied().collect() }
     fn off(&self) -> bool { self.wanted().is_empty() && !self.channels.iter().any(|c| c.service == Service::Kuma) }
 }
 
-/// What waits to go to a channel, and how the last try went
+type Told = BTreeMap<Key, Problem>;
+
+/// What a channel has heard of, and how the last try went. A problem it hasn't heard of waits for as
+/// long as it goes on; an all-clear waits an hour, and only goes where the problem went.
 #[derive(Default)]
-struct Outbox { queue: Vec<Event>, tries: u32, next: i64, busy: bool, error: Option<String>, sent: Option<i64> }
+struct Outbox { heard: BTreeSet<Key>, cleared: Vec<Event>, tries: u32, tried: i64, wait: i64, busy: bool, error: Option<String>, sent: Option<i64> }
 
 impl Outbox {
-    fn add(&mut self, events: Vec<Event>) { self.queue.extend(events); }
-
-    /// The next message's events, unless one is on its way or it isn't time to try again.
-    /// What couldn't be sent within the hour is no news any more.
-    fn take(&mut self, now: i64) -> Vec<Event> {
-        self.queue.retain(|e| now - e.at < HOUR);
-        if self.busy || now < self.next || self.queue.is_empty() { return vec![]; }
-        self.busy = true;
-        std::mem::take(&mut self.queue)
+    /// The minute's news: what's over, and what this channel no longer asks for
+    fn note(&mut self, events: &[Event], told: &Told, kinds: &BTreeSet<Kind>, now: i64) {
+        for e in events.iter().filter(|e| e.cleared) { if self.heard.remove(&e.key) { self.cleared.push(e.clone()); } }
+        self.heard.retain(|k| kinds.contains(&k.0) && told.contains_key(k));
+        self.cleared.retain(|e| kinds.contains(&e.key.0) && now - e.at < HOUR);
     }
 
-    fn done(&mut self, mut events: Vec<Event>, r: Result<(), send::Fail>, now: i64) {
+    /// The next message's events, unless one is on its way or it isn't time to try again
+    fn take(&mut self, told: &Told, kinds: &BTreeSet<Kind>, now: i64) -> Vec<Event> {
+        if self.busy { return vec![]; }
+        let new = told.iter().filter(|(k, _)| kinds.contains(&k.0) && !self.heard.contains(k));
+        let mut batch: Vec<Event> = new.map(|(k, p)| Event { key: k.clone(), cleared: false, title: p.title.clone(), body: p.body.clone(), at: p.at }).chain(self.cleared.iter().cloned()).collect();
+        if batch.is_empty() { (self.tries, self.wait) = (0, 0); return batch; }
+        // a clock set back is outside the wait too
+        if (0..self.wait).contains(&(now - self.tried)) { return vec![]; }
+        batch.sort_by_key(|e| e.at);
+        self.cleared.clear();
+        self.heard.extend(batch.iter().filter(|e| !e.cleared).map(|e| e.key.clone()));
+        (self.busy, self.tried) = (true, now);
+        batch
+    }
+
+    fn done(&mut self, events: Vec<Event>, r: Result<(), send::Fail>, now: i64) {
         self.busy = false;
-        match r {
-            Ok(()) => (self.tries, self.next, self.error, self.sent) = (0, 0, None, Some(now)),
-            Err(f) => {
-                self.error = Some(f.msg);
-                if !f.again { (self.tries, self.next) = (0, 0); return; }
-                // again in 1, 2, 4, 8 minutes and so on, until an hour has passed
-                self.next = now + (30_000 << self.tries.min(6)).max(50_000);
-                self.tries += 1;
-                events.append(&mut self.queue);
-                self.queue = events.split_off(events.len().saturating_sub(50));
-            }
+        let f = match r { Ok(()) => { (self.tries, self.wait, self.error, self.sent) = (0, 0, None, Some(now)); return; } Err(f) => f };
+        self.error = Some(f.msg);
+        // again in 1, 2, 4 minutes and so on up to half an hour; hourly when it was turned down
+        self.wait = if f.again { (30_000 << self.tries.min(6)).max(50_000) } else { HOUR };
+        self.tries += 1;
+        for e in events {
+            if e.cleared { self.cleared.push(e); continue; }
+            self.heard.remove(&e.key);
+            self.cleared.retain(|c| c.key != e.key); // over before it was heard of
         }
     }
 }
 
+/// What a restart must not forget
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+struct Saved { told: Vec<(Key, Problem)>, heard: BTreeMap<String, Vec<Key>> }
+
 #[derive(Default)]
-struct Live { engine: Option<Engine>, problems: Vec<(Kind, String)>, out: HashMap<String, Outbox> }
+struct Live { engine: Option<Engine>, told: Told, out: HashMap<String, Outbox>, saved: Saved }
 
 impl Live {
+    fn load(&mut self, dir: &Path) -> Engine {
+        self.saved = read(dir, TOLD).unwrap_or_default();
+        for (id, keys) in self.saved.heard.clone() { self.out.entry(id).or_default().heard.extend(keys); }
+        Engine::new(self.saved.told.iter().cloned().collect())
+    }
+
+    /// Written only when something changed. A pid means nothing after a restart: those aren't kept
+    fn save(&mut self, dir: &Path) {
+        let kept = |k: &&Key| k.0 != Kind::Cpu;
+        let now = Saved {
+            told: self.told.iter().filter(|(k, _)| kept(k)).map(|(k, p)| (k.clone(), p.clone())).collect(),
+            heard: self.out.iter().map(|(id, o)| (id.clone(), o.heard.iter().filter(kept).cloned().collect::<Vec<_>>())).filter(|(_, h)| !h.is_empty()).collect(),
+        };
+        if now == self.saved { return; }
+        match save(dir, TOLD, &now) { Ok(()) => self.saved = now, Err(e) => eprintln!("Alerts: {e}") }
+    }
+
     /// Turned off: what was told is forgotten, so turning alerts on later starts fresh
-    fn forget(&mut self, dir: &Path) { if self.engine.take().is_some() || !self.problems.is_empty() { self.problems.clear(); let _ = std::fs::remove_file(dir.join(TOLD)); } }
+    fn forget(&mut self, dir: &Path) {
+        if self.engine.take().is_none() && self.told.is_empty() { return; }
+        self.told.clear();
+        self.saved = Saved::default();
+        for o in self.out.values_mut() { o.heard.clear(); o.cleared.clear(); }
+        let _ = std::fs::remove_file(dir.join(TOLD));
+    }
 }
 
-fn wanted_by(ch: &Channel, problems: &[(Kind, String)]) -> Vec<String> { problems.iter().filter(|p| ch.events.contains(&p.0)).map(|p| p.1.clone()).collect() }
+fn wanted_by(ch: &Channel, told: &Told) -> Vec<String> { told.iter().filter(|(k, _)| ch.events.contains(&k.0)).map(|(_, p)| p.title.clone()).collect() }
 
 #[derive(Default)]
 pub struct Alerts { cfg: Mutex<Option<Config>>, live: Mutex<Live> }
 
 fn read<T: serde::de::DeserializeOwned>(dir: &Path, name: &str) -> Option<T> { serde_json::from_slice(&std::fs::read(dir.join(name)).ok()?).ok() }
 
-/// The channels. A file that can't be read is set aside, so the next change doesn't write over it
-fn stored(dir: &Path) -> Config {
-    let f = dir.join(FILE);
-    if !f.exists() { return Config::default(); }
-    read(dir, FILE).unwrap_or_else(|| {
-        eprintln!("Alerts: {FILE} can't be read, starting without it");
-        let _ = std::fs::rename(&f, dir.join(format!("{FILE}.bad")));
-        Config::default()
-    })
+fn known<T: serde::de::DeserializeOwned, C: FromIterator<T>>(all: Vec<Value>, other: &mut Vec<Value>) -> C {
+    all.into_iter().filter_map(|v| serde_json::from_value(v.clone()).map_err(|_| other.push(v)).ok()).collect()
+}
+
+/// The channels. An error is a read that may work the next time; a file that makes no sense is set
+/// aside, so the next change doesn't write over it.
+fn stored(dir: &Path) -> std::io::Result<Config> {
+    let (f, bad) = (dir.join(FILE), dir.join(format!("{FILE}.bad")));
+    let aside = || Some(format!("{FILE} couldn't be understood. It was kept as {FILE}.bad, next to Hunt's settings, and alerts start empty"));
+    let bytes = match std::fs::read(&f) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Config { unread: bad.exists().then(aside).flatten(), ..Default::default() }),
+        r => r?,
+    };
+    let Ok(file) = serde_json::from_slice::<File>(&bytes) else {
+        std::fs::rename(&f, &bad)?;
+        return Ok(Config { unread: aside(), ..Default::default() });
+    };
+    let mut other = File::default();
+    let (mac, channels) = (known(file.mac, &mut other.mac), known(file.channels, &mut other.channels));
+    let n = other.channels.len();
+    let unread = (n > 0).then(|| format!("This version of Hunt doesn't understand {n} channel{} in {FILE}. Nothing is sent there, and the file keeps {}", if n == 1 { "" } else { "s" }, if n == 1 { "it" } else { "them" }));
+    Ok(Config { mac, channels, other, unread })
 }
 
 /// Readable by you alone from the first byte, and swapped in whole
@@ -120,21 +188,28 @@ fn demo() -> Config {
         ch("d1", Service::Ntfy, "My phone", "https://ntfy.example.com/made-up", &[Kind::Offline, Kind::Ports, Kind::Disk]),
         ch("d2", Service::Discord, "Homelab", "https://discord.com/api/webhooks/1/made-up", &[Kind::Offline, Kind::Machines]),
         ch("d3", Service::Kuma, "Uptime Kuma", "http://kuma.local:3001/api/push/made-up", &[Kind::Offline, Kind::Machines]),
-    ] }
+    ], ..Default::default() }
 }
 
 impl Alerts {
     fn config(&self, c: &Ctx) -> Config {
-        self.cfg.lock().unwrap().get_or_insert_with(|| if c.demo { demo() } else { stored(&c.data) }).clone()
+        let mut cur = self.cfg.lock().unwrap();
+        if let Some(cfg) = &*cur { return cfg.clone(); }
+        match if c.demo { Ok(demo()) } else { stored(&c.data) } {
+            Ok(cfg) => cur.insert(cfg).clone(),
+            // not kept: the next look reads it again
+            Err(_) => Config { unread: Some(UNREAD.into()), ..Default::default() },
+        }
     }
 
     /// Changes the channels and saves them; nothing changes when saving fails
     fn change(&self, c: &Ctx, f: impl FnOnce(&mut Config) -> ApiResult<()>) -> ApiResult<()> {
         self.config(c);
         let mut cur = self.cfg.lock().unwrap();
-        let mut next = cur.clone().unwrap_or_default();
+        let mut next = cur.clone().ok_or_else(|| ApiErr::new(500, UNREAD))?;
         f(&mut next)?;
-        if !c.demo { save(&c.data, FILE, &next).map_err(|e| ApiErr::new(500, format!("Could not save your alerts: {e}")))?; }
+        if next.other.channels.is_empty() { next.unread = None; } // the file makes sense from here on
+        if !c.demo { save(&c.data, FILE, &next.file()).map_err(|e| ApiErr::new(500, format!("Could not save your alerts: {e}")))?; }
         if next.off() { self.live.lock().unwrap().forget(&c.data); }
         *cur = Some(next);
         Ok(())
@@ -156,7 +231,7 @@ impl Alerts {
                 "address": send::address(ch.service, &ch.url).map(|u| send::masked(&u)).unwrap_or_default(),
                 "error": o.and_then(|o| o.error.as_ref()), "sent": o.and_then(|o| o.sent) })
         }).collect();
-        json!({ "mac": { "id": MAC, "events": cfg.mac }, "channels": channels, "demo": c.demo })
+        json!({ "mac": { "id": MAC, "events": cfg.mac }, "channels": channels, "demo": c.demo, "unread": cfg.unread })
     }
 
     pub async fn action(&self, c: &Ctx, name: &str, p: &Value) -> ApiResult<Value> {
@@ -212,11 +287,11 @@ impl Alerts {
         let ch = self.config(c).channels.into_iter().find(|x| x.id == id).ok_or_else(|| ApiErr::gone("That channel is gone"))?;
         if c.demo { return Ok(()); }
         // how things are now: a made-up "up" would clear a problem over there
-        let r = if ch.service == Service::Kuma { let bad = wanted_by(&ch, &self.live.lock().unwrap().problems); send::heartbeat(&c.local_http, &ch.url, &bad).await } else { send::message(&c.local_http, ch.service, &ch.url, &ch.token, &m).await };
+        let r = if ch.service == Service::Kuma { let bad = wanted_by(&ch, &self.live.lock().unwrap().told); send::heartbeat(&c.local_http, &ch.url, &bad).await } else { send::message(&c.local_http, ch.service, &ch.url, &ch.token, &m).await };
         let mut live = self.live.lock().unwrap();
         let o = live.out.entry(ch.id).or_default();
         match r {
-            Ok(()) => { (o.error, o.sent, o.next) = (None, Some(m.at), 0); Ok(()) } // it works again: what waits goes next
+            Ok(()) => { (o.error, o.sent, o.tries, o.wait) = (None, Some(m.at), 0, 0); Ok(()) } // it works again: what waits goes next
             Err(f) => { o.error = Some(f.msg.clone()); Err(ApiErr::new(502, f.msg)) }
         }
     }
@@ -224,72 +299,88 @@ impl Alerts {
     /// Once a minute, right after the machines were read. Sending runs on its own and never holds this up.
     pub async fn tick(&'static self, c: &'static Ctx) { self.tick_at(c, now_ms()).await }
 
-    async fn tick_at(&'static self, c: &'static Ctx, now: i64) {
+    pub(crate) async fn tick_at(&'static self, c: &'static Ctx, now: i64) {
         if c.demo { return; }
         let cfg = self.config(c);
-        if cfg.off() { self.live.lock().unwrap().forget(&c.data); return; }
+        if cfg.off() { if self.cfg.lock().unwrap().is_some() { self.live.lock().unwrap().forget(&c.data); } return; }
         let want = cfg.wanted();
-        let mut engine = { self.live.lock().unwrap().engine.take() }
-            .unwrap_or_else(|| Engine::new(read::<Vec<(Key, Problem)>>(&c.data, TOLD).unwrap_or_default().into_iter().collect()));
-        let read = Readings::take(c, &want, &engine, now).await;
-        let before = engine.told.clone();
-        let events = engine.step(now, read.found, |k| if want.contains(&k.0) { (read.absent)(k) } else { Now::Gone });
-        if engine.told != before {
-            // a pid means nothing after a restart: those aren't kept
-            let keep: Vec<_> = engine.told.iter().filter(|(k, _)| k.0 != Kind::Cpu).collect();
-            if let Err(e) = save(&c.data, TOLD, &keep) { eprintln!("Alerts: {e}"); }
-        }
-        let problems: Vec<(Kind, String)> = engine.told.iter().map(|(k, p)| (k.0, p.title.clone())).collect();
-        { let mut l = self.live.lock().unwrap(); (l.engine, l.problems) = (Some(engine), problems.clone()); }
+        let mut engine = { let mut l = self.live.lock().unwrap(); l.engine.take().unwrap_or_else(|| l.load(&c.data)) };
+        let Readings { found, online, tools } = Readings::take(c, &want, &engine, now).await;
+        let events = engine.step(now, found, |k| if want.contains(&k.0) { absent(k, &online, &tools) } else { Now::Gone });
+        let cfg = self.config(c);
+        let mut live = self.live.lock().unwrap();
+        live.told = engine.told.clone();
+        live.engine = Some(engine);
+        let Live { told, out, .. } = &mut *live;
 
+        let mac = out.entry(MAC.into()).or_default();
+        mac.note(&events, told, &cfg.mac, now);
+        let news = mac.take(told, &cfg.mac, now);
         // what Hunt already shows a notification for doesn't get a second one here
         let s = c.settings.get();
-        let mine = for_mac(&events, &cfg.mac, s["notifications"] == true, s["diskLowAlert"] == true);
+        let mine = for_mac(&news, s["notifications"] == true, s["diskLowAlert"] == true);
+        mac.done(news, Ok(()), now);
         if !mine.is_empty() { let m = send::compose(mine, now); crate::state::notify(&m.title, &m.body); }
-        for ch in self.config(c).channels { self.dispatch(c, ch, &events, &problems, now); }
-    }
 
-    fn dispatch(&'static self, c: &'static Ctx, ch: Channel, events: &[Event], problems: &[(Kind, String)], now: i64) {
-        let mut live = self.live.lock().unwrap();
-        let o = live.out.entry(ch.id.clone()).or_default();
-        if ch.service == Service::Kuma {
-            if std::mem::replace(&mut o.busy, true) { return; }
-            let bad = wanted_by(&ch, problems);
-            tokio::spawn(async move { let r = send::heartbeat(&c.local_http, &ch.url, &bad).await; self.finish(&ch.id, vec![], r); });
-            return;
+        for ch in cfg.channels {
+            let o = out.entry(ch.id.clone()).or_default();
+            if ch.service == Service::Kuma {
+                if std::mem::replace(&mut o.busy, true) { continue; }
+                let bad = wanted_by(&ch, told);
+                tokio::spawn(async move { let r = send::heartbeat(&c.local_http, &ch.url, &bad).await; self.finish(c, &ch.id, vec![], r, now); });
+                continue;
+            }
+            o.note(&events, told, &ch.events, now);
+            let batch = o.take(told, &ch.events, now);
+            if batch.is_empty() { continue; }
+            tokio::spawn(async move {
+                let m = send::compose(batch, now);
+                let r = send::message(&c.local_http, ch.service, &ch.url, &ch.token, &m).await;
+                self.finish(c, &ch.id, m.events, r, now);
+            });
         }
-        o.add(events.iter().filter(|e| ch.events.contains(&e.kind)).cloned().collect());
-        let batch = o.take(now);
-        if batch.is_empty() { return; }
-        tokio::spawn(async move {
-            let m = send::compose(batch, now);
-            let r = send::message(&c.local_http, ch.service, &ch.url, &ch.token, &m).await;
-            self.finish(&ch.id, m.events, r);
-        });
+        live.save(&c.data);
     }
 
     /// Nothing to note when the channel was removed meanwhile
-    fn finish(&self, id: &str, events: Vec<Event>, r: Result<(), send::Fail>) {
-        if let Some(o) = self.live.lock().unwrap().out.get_mut(id) { o.done(events, r, now_ms()); }
+    fn finish(&self, c: &Ctx, id: &str, events: Vec<Event>, r: Result<(), send::Fail>, now: i64) {
+        let mut live = self.live.lock().unwrap();
+        if let Some(o) = live.out.get_mut(id) { o.done(events, r, now); live.save(&c.data); }
     }
 }
 
-fn for_mac(events: &[Event], mac: &BTreeSet<Kind>, ports_told: bool, disk_told: bool) -> Vec<Event> {
-    events.iter().filter(|e| mac.contains(&e.kind)).filter(|e| match e.kind {
-        // the port notifications are about this Mac's ports only
-        Kind::Ports => !ports_told || e.remote,
+fn for_mac(events: &[Event], ports_told: bool, disk_told: bool) -> Vec<Event> {
+    events.iter().filter(|e| match e.key.0 {
+        // the port notifications are about this Mac's ports only; a machine's has its id in front
+        Kind::Ports => !ports_told || e.key.1.contains('/'),
         Kind::Disk => !disk_told || e.cleared,
         _ => true,
     }).cloned().collect()
 }
 
-type Absent = Box<dyn Fn(&Key) -> Now + Send>;
-struct Readings { found: BTreeMap<Key, Now>, absent: Absent }
+struct Readings {
+    found: BTreeMap<Key, Now>,
+    /// machine -> whether it answered
+    online: HashMap<String, bool>,
+    /// plan -> whether its limits could be read
+    tools: HashMap<String, bool>,
+}
+
+/// What it means that something isn't among the minute's readings
+fn absent(k: &Key, online: &HashMap<String, bool>, tools: &HashMap<String, bool>) -> Now {
+    let of = k.1.split(':').next().unwrap_or("");
+    match k.0 {
+        Kind::Offline | Kind::Ports => Now::Gone,
+        Kind::Machines => match online.get(of) { Some(true) => Now::Good, Some(false) => Now::Unknown, None => Now::Gone },
+        Kind::Cpu | Kind::Disk => Now::Good,
+        Kind::Limits => if tools.get(of) == Some(&true) { Now::Gone } else { Now::Unknown },
+    }
+}
 
 impl Readings {
     async fn take(c: &Ctx, want: &BTreeSet<Kind>, engine: &Engine, now: i64) -> Readings {
         let mut found = BTreeMap::new();
-        let mut online = HashMap::new(); // machine -> whether it answered
+        let mut online = HashMap::new();
         if [Kind::Offline, Kind::Ports, Kind::Machines].iter().any(|k| want.contains(k)) {
             let mut state = vec![];
             for (m, r) in c.sources.machines.readings(now) {
@@ -298,6 +389,9 @@ impl Readings {
                 let open = r.as_ref().and_then(|r| r.ports.as_ref());
                 if want.contains(&Kind::Ports) { for p in pins { found.insert((Kind::Ports, format!("{id}/{p}")), open.map_or(Now::Unknown, |o| port(&format!("{} on {name}", p.trim_end_matches("/tcp")), o.contains(p)))); } }
                 if want.contains(&Kind::Machines) { for i in r.iter().flat_map(|r| &r.items) { if let Some(p) = machine_problem(&name, i) { found.insert((Kind::Machines, i.str_of("id").into()), Now::Bad(p)); } } }
+                // near its line: not over yet, so a disk that hovers there is told once
+                for k in r.iter().flat_map(|r| &r.nearly) { let k = (Kind::Machines, k.clone()); if engine.told.contains_key(&k) { found.insert(k, Now::Unknown); } }
+                if want.contains(&Kind::Offline) { found.insert((Kind::Offline, format!("{id}{CHANGED}")), key(&name, r.as_ref().map(|r| &r.answer))); }
                 online.insert(id.clone(), matches!(r.as_ref().map(|r| &r.answer), Some(Answer::Online)));
                 state.push((id, r.map_or(Now::Unknown, |r| machine(&name, &r.answer))));
             }
@@ -327,7 +421,7 @@ impl Readings {
             let line = c.settings.get()["diskLowGB"].as_f64().unwrap_or(15.0);
             found.insert((Kind::Disk, String::new()), disk(free, line, engine.told.contains_key(&(Kind::Disk, String::new()))));
         }
-        let mut tools = HashMap::new(); // plan -> whether its limits could be read
+        let mut tools = HashMap::new();
         if want.contains(&Kind::Limits) {
             let at = |l: &Option<Value>| l.as_ref().and_then(|l| l["at"].as_i64()).unwrap_or(0);
             let mut l = c.sources.limits.last();
@@ -340,13 +434,7 @@ impl Readings {
                 }
             }
         }
-        let absent = move |k: &Key| match k.0 {
-            Kind::Offline | Kind::Ports => Now::Gone,
-            Kind::Machines => match online.get(k.1.split(':').next().unwrap_or("")) { Some(true) => Now::Good, Some(false) => Now::Unknown, None => Now::Gone },
-            Kind::Cpu | Kind::Disk => Now::Good,
-            Kind::Limits => if tools.get(k.1.split(':').next().unwrap_or("")) == Some(&true) { Now::Gone } else { Now::Unknown },
-        };
-        Readings { found, absent: Box::new(absent) }
+        Readings { found, online, tools }
     }
 }
 
@@ -355,7 +443,7 @@ async fn answers(port: u16) -> bool {
     tokio::time::timeout(Duration::from_secs(1), tokio::net::TcpStream::connect(("localhost", port))).await.is_ok_and(|r| r.is_ok())
 }
 
-fn problem(title: String, body: impl Into<String>, cleared: String) -> Problem { Problem { title, body: body.into(), cleared } }
+fn problem(title: String, body: impl Into<String>, cleared: String) -> Problem { Problem { title, body: body.into(), cleared, at: 0 } }
 
 fn port(what: &str, open: bool) -> Now {
     if open { return Now::Good; }
@@ -363,11 +451,18 @@ fn port(what: &str, open: bool) -> Now {
 }
 
 fn machine(name: &str, a: &Answer) -> Now {
-    let back = format!("{name} is back online");
     match a {
         Answer::Online => Now::Good,
-        Answer::Offline => Now::Bad(problem(format!("{name} is offline"), "It stopped answering.", back)),
-        Answer::KeyChanged => Now::Bad(problem(format!("{name}'s key changed"), "It may have been reinstalled, or someone is impersonating it. Hunt stopped talking to it.", back)),
+        Answer::Offline => Now::Bad(problem(format!("{name} is offline"), "It stopped answering.", format!("{name} is back online"))),
+        Answer::KeyChanged => Now::Unknown, // something answers, and key() has its say
+    }
+}
+
+fn key(name: &str, a: Option<&Answer>) -> Now {
+    match a {
+        Some(Answer::Online) => Now::Good,
+        Some(Answer::KeyChanged) => Now::Bad(problem(format!("{name}'s key changed"), "It may have been reinstalled, or someone is impersonating it. Hunt stopped talking to it.", format!("{name} has its own key again"))),
+        _ => Now::Unknown,
     }
 }
 
@@ -409,7 +504,10 @@ fn home_problem(i: &Value) -> Option<Problem> {
     let s = &i["subject"];
     // an agent's name can be what you asked it: its tool and folder say enough outside this Mac
     let name = if s.str_of("kind") == "agent" { s.str_of("agent") } else { s.str_of("name") };
-    let (name, dir) = (plain(name, NAME), plain(basename(s.str_of("cwd")), 40));
+    // a home folder's name is the account's
+    let cwd = Path::new(s.str_of("cwd"));
+    let own = cwd == crate::util::home() || cwd.parent() == Some(Path::new("/Users"));
+    let (name, dir) = (plain(name, NAME), if own { String::new() } else { plain(basename(s.str_of("cwd")), 40) });
     heavy(&if dir.is_empty() { name } else { format!("{name} in {dir}") }, i)
 }
 
@@ -430,8 +528,9 @@ fn machine_problem(on: &str, i: &Value) -> Option<Problem> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::{atomic::{AtomicU16, Ordering}, Arc};
 
-    fn event(kind: Kind, remote: bool, cleared: bool) -> Event { Event { kind, remote, cleared, title: "t".into(), body: String::new(), at: 0 } }
+    fn event(key: Key, cleared: bool) -> Event { Event { key, cleared, title: "t".into(), body: String::new(), at: 0 } }
     fn down(msg: &str, again: bool) -> Result<(), send::Fail> { Err(send::Fail { msg: msg.into(), again }) }
 
     #[tokio::test]
@@ -470,7 +569,14 @@ mod tests {
     fn a_broken_file_is_kept_aside() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join(FILE), "{ half").unwrap();
-        assert!(stored(dir.path()).off());
+        let c = stored(dir.path()).unwrap();
+        assert!(c.off() && c.unread.is_some());
+        assert!(stored(dir.path()).unwrap().unread.is_some(), "still said after a restart");
+        let c = crate::state::test_ctx(dir.path());
+        let a = Alerts::default();
+        assert!(a.list(&c)["unread"].is_string());
+        a.change(&c, |_| Ok(())).unwrap();
+        assert!(a.list(&c)["unread"].is_null() && dir.path().join("alerts.json.bad").exists());
         assert_eq!(std::fs::read_to_string(dir.path().join("alerts.json.bad")).unwrap(), "{ half");
     }
 
@@ -510,41 +616,217 @@ mod tests {
         assert!(!dir.path().join(TOLD).exists(), "off again: nothing is left behind");
     }
 
+    /// Hunt with one thing to say: a disk that is full or not, read by the minute
+    struct Run { c: &'static Ctx, _dir: tempfile::TempDir, start: i64, minute: i64 }
+    impl Run {
+        fn new() -> Run {
+            let dir = tempfile::tempdir().unwrap();
+            let c: &'static Ctx = Box::leak(Box::new(crate::state::test_ctx(dir.path())));
+            Run { c, _dir: dir, start: now_ms(), minute: 0 }
+        }
+        fn full(&self, yes: bool) { self.c.settings.patch(&json!({ "diskLowGB": if yes { 1e9 } else { 1e-6 } })); }
+        async fn act(&self, name: &str, p: Value) -> Value { self.c.alerts.action(self.c, name, &p).await.unwrap() }
+        async fn webhook(&self, at: &str) -> String {
+            let l = self.act("add", json!({ "service": "webhook", "url": format!("{at}/in"), "events": ["disk"] })).await;
+            l["channels"].as_array().unwrap().last().unwrap()["id"].as_str().unwrap().into()
+        }
+        async fn minutes(&mut self, n: i64) {
+            for _ in 0..n {
+                self.minute += 1;
+                self.c.alerts.tick_at(self.c, self.start + self.minute * 60_000).await;
+                while self.c.alerts.live.lock().unwrap().out.values().any(|o| o.busy) { tokio::time::sleep(Duration::from_millis(1)).await; }
+            }
+        }
+    }
+    fn titles(seen: &send::tests::Seen) -> Vec<String> { seen.lock().unwrap().iter().map(|s| s.1.str_of("title").into()).collect() }
+
+    #[tokio::test]
+    async fn a_problem_still_going_on_is_told_once_the_channel_works() {
+        for (status, most) in [(503, 9), (403, 3)] {
+            let mood = Arc::new(AtomicU16::new(status));
+            let (at, seen) = send::tests::moody(mood.clone(), "").await;
+            let mut r = Run::new();
+            r.full(true);
+            r.webhook(&at).await;
+            r.minutes(100).await;
+            let tried = titles(&seen).len();
+            assert!((1..=most).contains(&tried), "{status}: tried {tried} times in 100 minutes");
+            mood.store(200, Ordering::Relaxed);
+            r.minutes(70).await;
+            assert_eq!(titles(&seen).len(), tried + 1, "{status}: told when it works again, and once");
+        }
+    }
+
+    #[tokio::test]
+    async fn what_ended_before_it_could_be_told_is_no_news() {
+        let mood = Arc::new(AtomicU16::new(503));
+        let (at, seen) = send::tests::moody(mood.clone(), "").await;
+        let mut r = Run::new();
+        r.full(true);
+        r.webhook(&at).await;
+        r.minutes(80).await;
+        r.full(false);
+        r.minutes(10).await;
+        let tried = titles(&seen).len();
+        mood.store(200, Ordering::Relaxed);
+        r.minutes(70).await;
+        assert_eq!(titles(&seen).len(), tried, "no all-clear for what it never heard of");
+    }
+
+    #[tokio::test]
+    async fn a_channel_added_meanwhile_hears_what_is_going_on() {
+        let ((a, one), (b, two)) = (send::tests::fake(200, "").await, send::tests::fake(200, "").await);
+        let mut r = Run::new();
+        r.full(true);
+        r.webhook(&a).await;
+        r.minutes(4).await;
+        let id = r.webhook(&b).await;
+        r.minutes(2).await;
+        assert_eq!((titles(&one), titles(&two)), (vec!["Disk almost full".into()], vec!["Disk almost full".to_string()]), "added");
+        r.act("set", json!({ "id": id, "events": [] })).await;
+        r.minutes(2).await;
+        r.act("set", json!({ "id": id, "events": ["disk"] })).await;
+        r.minutes(2).await;
+        assert_eq!((titles(&one).len(), titles(&two).len()), (1, 2), "ticked again");
+        r.full(false);
+        r.minutes(8).await;
+        for s in [&one, &two] { assert_eq!(titles(s).last().unwrap(), "The disk has room again"); }
+    }
+
+    #[tokio::test]
+    async fn a_kind_turned_off_takes_back_what_was_waiting() {
+        let mood = Arc::new(AtomicU16::new(503));
+        let ((a, seen), (b, _)) = (send::tests::moody(mood.clone(), "").await, send::tests::fake(200, "").await);
+        let mut r = Run::new();
+        r.full(true);
+        let id = r.webhook(&a).await;
+        r.webhook(&b).await; // the disk is still watched for this one
+        r.minutes(3).await;
+        let tried = titles(&seen).len();
+        assert!(tried > 0);
+        r.act("set", json!({ "id": id, "events": [] })).await;
+        mood.store(200, Ordering::Relaxed);
+        r.minutes(40).await;
+        assert_eq!(titles(&seen).len(), tried);
+    }
+
+    #[tokio::test]
+    async fn a_clock_set_back_does_not_hold_a_channel() {
+        let mood = Arc::new(AtomicU16::new(503));
+        let (at, seen) = send::tests::moody(mood.clone(), "").await;
+        let mut r = Run::new();
+        r.full(true);
+        r.webhook(&at).await;
+        r.minutes(20).await;
+        let tried = titles(&seen).len();
+        mood.store(200, Ordering::Relaxed);
+        r.minute -= 24 * 60;
+        r.minutes(3).await;
+        assert_eq!(titles(&seen).len(), tried + 1);
+    }
+
     #[test]
-    fn a_failed_message_waits_its_turn_and_is_dropped_in_the_end() {
-        let min = 60_000;
+    fn channels_not_understood_are_kept_and_stop_nobody_else() {
+        let dir = tempfile::tempdir().unwrap();
+        let c = crate::state::test_ctx(dir.path());
+        let ok = json!({ "id": "a", "service": "ntfy", "name": "n", "url": "https://ntfy.sh/x", "token": "", "events": ["disk"] });
+        let new = json!({ "id": "b", "service": "pager", "name": "p", "url": "https://p.example/made-up", "events": ["disk"] });
+        let file = dir.path().join(FILE);
+        std::fs::write(&file, json!({ "mac": ["offline", "moon"], "channels": [new, ok] }).to_string()).unwrap();
+        let a = Alerts::default();
+        assert_eq!(a.config(&c).wanted(), [Kind::Offline, Kind::Disk].into());
+        let l = a.list(&c);
+        assert!(l["unread"].as_str().is_some_and(|u| u.contains("1 channel")) && !l.to_string().contains("made-up"), "{l}");
+        a.change(&c, |cfg| { cfg.mac.insert(Kind::Cpu); Ok(()) }).unwrap();
+        let after = read::<Value>(dir.path(), FILE).unwrap();
+        assert!(after["channels"].as_array().unwrap().contains(&new) && after["mac"].as_array().unwrap().contains(&json!("moon")), "{after}");
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_read_right_now_stays_where_it_is() {
+        let dir = tempfile::tempdir().unwrap();
+        let c = crate::state::test_ctx(dir.path());
+        let file = dir.path().join(FILE);
+        std::fs::create_dir(&file).unwrap(); // a read that fails without the file being bad
+        let a = Alerts::default();
+        assert!(a.list(&c)["unread"].is_string());
+        assert!(a.change(&c, |_| Ok(())).is_err(), "nothing is written over it");
+        assert!(file.is_dir());
+        std::fs::remove_dir(&file).unwrap();
+        std::fs::write(&file, r#"{"mac":["disk"]}"#).unwrap();
+        assert_eq!(a.config(&c).wanted(), [Kind::Disk].into(), "read again the next minute");
+        assert!(a.list(&c)["unread"].is_null());
+    }
+
+    #[test]
+    fn a_home_folder_is_not_named() {
+        let on = |cwd: &str| home_problem(&json!({ "type": "cpu", "value": 300, "subject": { "kind": "server", "name": "node", "cwd": cwd } })).unwrap().title;
+        for home in ["/Users/jane.doe", "/Users/jane.doe/", &crate::util::home().to_string_lossy()] { assert_eq!(on(home), "node is using 300% CPU", "{home}"); }
+        assert_eq!(on("/Users/jane.doe/shop"), "node in shop is using 300% CPU");
+    }
+
+    #[test]
+    fn a_channel_hears_each_problem_once_and_its_end() {
+        let (min, kinds) = (60_000, BTreeSet::from([Kind::Offline]));
+        let (a, b) = ((Kind::Offline, "a".to_string()), (Kind::Offline, "b".to_string()));
+        let told = |keys: &[&Key]| -> Told { keys.iter().map(|k| ((*k).clone(), Problem::default())).collect() };
         let mut o = Outbox::default();
-        o.add(vec![event(Kind::Offline, false, false)]);
         let mut tried = vec![];
         for n in 0..90 {
-            let batch = o.take(n * min);
+            let batch = o.take(&told(&[&a]), &kinds, n * min);
             if batch.is_empty() { continue; }
-            assert!(o.take(n * min).is_empty(), "one at a time");
+            assert!(o.take(&told(&[&a, &b]), &kinds, n * min).is_empty(), "one at a time");
             tried.push(n);
             o.done(batch, down("Couldn't reach it", true), n * min);
         }
-        assert_eq!(tried, [0, 1, 2, 4, 8, 16, 32], "bounded, and no news after an hour");
+        assert_eq!(tried, [0, 1, 2, 4, 8, 16, 32, 64]);
         assert_eq!(o.error.as_deref(), Some("Couldn't reach it"));
 
-        o.add(vec![event(Kind::Offline, false, true)]);
-        o.next = 0;
-        let batch = o.take(1);
-        o.add(vec![event(Kind::Ports, false, false)]); // came while the first was on its way
-        o.done(batch, down("x", true), 1);
-        assert_eq!(o.queue.iter().map(|e| e.kind).collect::<Vec<_>>(), [Kind::Offline, Kind::Ports], "in the order they happened");
-        o.next = 0;
-        let batch = o.take(2);
-        o.done(batch, down("The webhook may have been deleted", false), 2);
-        assert!(o.queue.is_empty(), "trying again wouldn't help");
+        o.note(&[event(a.clone(), true)], &told(&[]), &kinds, 90 * min);
+        assert!(o.take(&told(&[]), &kinds, 90 * min).is_empty(), "it never heard of that one");
+        let t = 100 * min;
+        let batch = o.take(&told(&[&b]), &kinds, t);
+        o.done(batch, down("x", true), t);
+        assert_eq!(o.take(&told(&[&b]), &kinds, t + min).len(), 1, "a new outage starts with short waits");
+
+        // it ends while the message is on its way
+        for (sent, then) in [(Ok(()), 1), (down("x", true), 0)] {
+            let mut o = Outbox::default();
+            let batch = o.take(&told(&[&b]), &kinds, t);
+            o.note(&[Event { at: t, ..event(b.clone(), true) }], &told(&[]), &kinds, t);
+            o.done(batch, sent, t);
+            assert_eq!(o.take(&told(&[]), &kinds, t + min).len(), then, "its end is news only to who heard of it");
+        }
+    }
+
+    #[test]
+    fn a_restart_keeps_what_was_told_but_not_pids() {
+        let dir = tempfile::tempdir().unwrap();
+        let keys = [(Kind::Offline, "a".to_string()), (Kind::Cpu, "cpu:p123".to_string())];
+        let mut l = Live { told: keys.iter().map(|k| (k.clone(), Problem::default())).collect(), ..Default::default() };
+        l.out.entry("ch".into()).or_default().heard.extend(keys.clone());
+        l.save(dir.path());
+        let mut l = Live::default();
+        let e = l.load(dir.path());
+        assert_eq!(e.told.keys().collect::<Vec<_>>(), [&keys[0]]);
+        assert_eq!(l.out["ch"].heard, [keys[0].clone()].into(), "and it isn't told there again");
+    }
+
+    #[test]
+    fn a_machine_that_does_not_answer_has_solved_nothing() {
+        let (online, tools) = (HashMap::from([("up".to_string(), true), ("off".to_string(), false)]), HashMap::from([("Codex".to_string(), false)]));
+        let on = |k, of: &str| absent(&(k, of.into()), &online, &tools);
+        assert_eq!((on(Kind::Machines, "up:disk:/"), on(Kind::Machines, "off:disk:/"), on(Kind::Machines, "gone:disk:/")), (Now::Good, Now::Unknown, Now::Gone));
+        assert_eq!((on(Kind::Limits, "Codex:5-hour"), on(Kind::Offline, "gone")), (Now::Unknown, Now::Gone));
     }
 
     #[test]
     fn this_mac_is_not_told_twice() {
-        let all = [event(Kind::Ports, false, false), event(Kind::Ports, true, false), event(Kind::Disk, false, false), event(Kind::Offline, false, false)];
-        let mac: BTreeSet<Kind> = [Kind::Ports, Kind::Disk].into();
-        let kinds = |p, d| for_mac(&all, &mac, p, d).iter().map(|e| (e.kind, e.remote)).collect::<Vec<_>>();
-        assert_eq!(kinds(false, false), [(Kind::Ports, false), (Kind::Ports, true), (Kind::Disk, false)]);
-        assert_eq!(kinds(true, true), [(Kind::Ports, true)], "Hunt's own notifications cover this Mac's ports and its disk");
+        let all = [(Kind::Ports, "3000"), (Kind::Ports, "aabb/3000/tcp"), (Kind::Disk, ""), (Kind::Offline, "a")].map(|(k, id)| event((k, id.into()), false));
+        let left = |p, d| for_mac(&all, p, d).iter().map(|e| e.key.1.clone()).collect::<Vec<_>>();
+        assert_eq!(left(false, false).len(), 4);
+        assert_eq!(left(true, true), ["aabb/3000/tcp", "a"], "Hunt's own notifications cover this Mac's ports and its disk");
+        assert_eq!(for_mac(&[event((Kind::Disk, String::new()), true)], true, true).len(), 1, "nothing else says it's over");
     }
 
     #[test]

@@ -37,7 +37,7 @@ Ordered by what should happen next. Score = impact (1-5) x urgency (1-5), with a
 
 | Backlog # | Item | PRs |
 |---|------|-----|
-| 11 | Alerts on the Mac and through ntfy, Discord, Slack, a webhook or Uptime Kuma: machines offline, pinned ports down, high CPU or memory, a full disk, plan limits | |
+| 11 | Alerts on the Mac and through ntfy, Discord, Slack, a webhook or Uptime Kuma: machines offline, pinned ports down, high CPU or memory, a full disk, plan limits | #208 |
 | 13 | Large files in Storage, and Compress with presets and a before and after preview | #186 to #189 |
 | 7, 24 | Create and manage local Kubernetes clusters | #183 to #185 |
 | 15, 24 | App store for self-hosted apps in Containers | #179, #180 |

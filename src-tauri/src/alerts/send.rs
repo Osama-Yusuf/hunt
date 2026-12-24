@@ -69,7 +69,7 @@ fn payload(s: Service, topic: &str, m: &Message) -> Value {
         Service::Discord => json!({ "username": "Hunt", "content": format!("**{}**{}", discord(&m.title), text(discord)).chars().take(2000).collect::<String>(), "allowed_mentions": { "parse": [] }, "flags": 4 }),
         Service::Slack => json!({ "text": format!("{}{}", slack(&m.title), text(slack)), "mrkdwn": false, "link_names": false, "unfurl_links": false, "unfurl_media": false }),
         Service::Webhook | Service::Kuma => json!({ "source": "Hunt", "title": m.title, "message": m.body, "at": crate::ports::iso(m.at),
-            "events": m.events.iter().map(|e| json!({ "event": e.kind, "state": if e.cleared { "cleared" } else { "problem" }, "title": e.title, "message": e.body, "at": crate::ports::iso(e.at) })).collect::<Vec<_>>() }),
+            "events": m.events.iter().map(|e| json!({ "event": e.key.0, "state": if e.cleared { "cleared" } else { "problem" }, "title": e.title, "message": e.body, "at": crate::ports::iso(e.at) })).collect::<Vec<_>>() }),
     }
 }
 
@@ -133,9 +133,14 @@ pub async fn on_lan(u: &Url) -> Result<Vec<SocketAddr>, Fail> {
         None => tokio::time::timeout(secs(4), tokio::net::lookup_host((u.host_str().unwrap_or(""), port))).await.ok().and_then(Result::ok)
             .map(Iterator::collect).unwrap_or_default(),
     };
-    if all.is_empty() { return Err(fail(format!("Couldn't find {}", host(u)), true)); }
+    near(all).ok_or_else(|| fail(format!("Couldn't find {}", host(u)), true))?
+}
+
+/// None when there's no address at all
+fn near(all: Vec<SocketAddr>) -> Option<Result<Vec<SocketAddr>, Fail>> {
+    if all.is_empty() { return None; }
     let near: Vec<SocketAddr> = all.into_iter().filter(|a| private(a.ip())).collect();
-    if near.is_empty() { Err(fail(LAN_ONLY, false)) } else { Ok(near) }
+    Some(if near.is_empty() { Err(fail(LAN_ONLY, false)) } else { Ok(near) })
 }
 
 fn unreachable(e: &reqwest::Error, host: &str) -> Fail {
@@ -214,9 +219,9 @@ pub async fn heartbeat(http: &reqwest::Client, url: &str, problems: &[String]) -
 pub(super) mod tests {
     use super::super::engine::Kind;
     use super::*;
-    use std::sync::{Arc, Mutex};
+    use std::sync::{atomic::{AtomicU16, Ordering}, Arc, Mutex};
 
-    fn event(title: &str, cleared: bool) -> Event { Event { kind: Kind::Offline, remote: true, cleared, title: title.into(), body: if cleared { String::new() } else { "No answer".into() }, at: 0 } }
+    fn event(title: &str, cleared: bool) -> Event { Event { key: (Kind::Offline, String::new()), cleared, title: title.into(), body: if cleared { String::new() } else { "No answer".into() }, at: 0 } }
     const DISCORD: &str = "https://discord.com/api/webhooks/123/made-up_token";
     const SLACK: &str = "https://hooks.slack.com/services/T0/B0/madeup";
 
@@ -276,10 +281,12 @@ pub(super) mod tests {
 
     pub(in super::super) type Seen = Arc<Mutex<Vec<(String, Value)>>>;
     /// A server on this Mac standing in for the services: answers `status`, remembers what came
-    pub(in super::super) async fn fake(status: u16, answer: &'static str) -> (String, Seen) {
+    pub(in super::super) async fn fake(status: u16, answer: &'static str) -> (String, Seen) { moody(Arc::new(AtomicU16::new(status)), answer).await }
+    /// The same, with a status that can change meanwhile
+    pub(in super::super) async fn moody(status: Arc<AtomicU16>, answer: &'static str) -> (String, Seen) {
         let seen: Seen = Default::default();
         let s = seen.clone();
-        let app = axum::Router::new().fallback(move |req: axum::extract::Request| { let s = s.clone(); async move {
+        let app = axum::Router::new().fallback(move |req: axum::extract::Request| { let (s, status) = (s.clone(), status.load(Ordering::Relaxed)); async move {
             let head = format!("{} {} host={} auth={}", req.method(), req.uri(), req.headers()["host"].to_str().unwrap(), req.headers().get("authorization").map_or("", |v| v.to_str().unwrap()));
             let body = axum::body::to_bytes(req.into_body(), 1 << 20).await.unwrap();
             s.lock().unwrap().push((head, serde_json::from_slice(&body).unwrap_or(Value::Null)));
@@ -292,7 +299,15 @@ pub(super) mod tests {
     }
     fn http() -> reqwest::Client {
         let _ = rustls::crypto::ring::default_provider().install_default();
-        reqwest::Client::builder().no_proxy().redirect(reqwest::redirect::Policy::none()).build().unwrap()
+        crate::state::test_ctx(tempfile::tempdir().unwrap().path()).local_http.clone() // the app's own, with its rules on redirects
+    }
+
+    #[test]
+    fn a_name_leads_only_to_your_own_network() {
+        let at = |ips: &[&str]| near(ips.iter().map(|i| SocketAddr::new(i.parse().unwrap(), 80)).collect());
+        assert_eq!(at(&["8.8.8.8", "2001:4860:4860::8888"]), Some(Err(fail(LAN_ONLY, false))));
+        assert_eq!(at(&["8.8.8.8", "10.0.0.2"]).unwrap().unwrap(), ["10.0.0.2:80".parse().unwrap()], "only the private one is used");
+        assert_eq!(at(&[]), None);
     }
 
     #[tokio::test]

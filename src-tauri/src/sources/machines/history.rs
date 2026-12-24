@@ -60,6 +60,8 @@ pub(crate) struct Reading {
     pub answer: Answer,
     /// what the Machines tab would show for it
     pub items: Vec<Value>,
+    /// disks just under the line for an item, named like one
+    pub nearly: Vec<String>,
     /// "3000/tcp" for each open port; None when it doesn't share them or couldn't read them all
     pub ports: Option<HashSet<String>>,
 }
@@ -67,7 +69,7 @@ pub(crate) struct Reading {
 /// `got` is this minute's own request; None means a page already read the machine a moment ago
 fn reading(m: &Value, st: &mut Live, got: Option<&Result<Value, String>>, now: i64) -> Reading {
     let changed = |e: &str| e.to_lowercase().contains("key changed");
-    let none = |answer| Reading { at: now, answer, items: vec![], ports: None };
+    let none = |answer| Reading { at: now, answer, items: vec![], nearly: vec![], ports: None };
     match got {
         Some(Err(e)) => { st.client = None; return none(if changed(e) { Answer::KeyChanged } else { Answer::Offline }); }
         None if st.error.as_deref().is_some_and(changed) => return none(Answer::KeyChanged),
@@ -77,11 +79,12 @@ fn reading(m: &Value, st: &mut Live, got: Option<&Result<Value, String>>, now: i
     let page = got.and_then(|g| g.as_ref().ok()).map(|s| st.snap.replace(s.clone()));
     let items = attention(m, st, "online", now);
     let list = |k: &str| st.snap.as_ref().and_then(|s| s[k].as_array()).cloned().unwrap_or_default();
+    let nearly = list("disks").iter().filter(|d| (DISK_AT - 5.0..DISK_AT).contains(&disk_pct(d))).map(|d| format!("{}:disk:{}", m.str_of("id"), d.str_of("mount"))).collect();
     let (open, shared) = (list("ports"), st.snap.as_ref().is_some_and(|s| s["scope"]["ports"] == true));
     let unread = open.len() >= 256 || open.is_empty() && !list("errors").is_empty();
     let ports = (shared && !unread).then(|| open.iter().map(|p| format!("{}/{}", p["port"], p.str_of("proto"))).collect());
     if let Some(page) = page { st.snap = page; }
-    Reading { at: now, answer: Answer::Online, items, ports }
+    Reading { at: now, answer: Answer::Online, items, nearly, ports }
 }
 
 // Release the snapshot lock before the file work.
@@ -269,6 +272,44 @@ mod tests {
         assert!(matches!(reading(&m, &mut st, Some(&Err(pin::KEY_CHANGED.into())), 0).answer, Answer::KeyChanged));
         let hidden = json!({"scope":{"ports":true},"errors":["ports: denied"]});
         assert!(reading(&m, &mut st, Some(&Ok(hidden)), 0).ports.is_none(), "couldn't be read isn't closed");
+    }
+
+    /// Alerts over made-up minutes of one machine; after each, what they have told and not cleared
+    async fn told(events: &[&str], minutes: Vec<Result<Value, String>>) -> Vec<String> {
+        let dir = tempfile::tempdir().unwrap();
+        let c: &'static Ctx = Box::leak(Box::new(crate::state::test_ctx(dir.path())));
+        let m = json!({"id":"aabbccddeeff","name":"nas"});
+        *c.sources.machines.paired.lock().unwrap() = Some(vec![m.clone()].into());
+        c.alerts.action(c, "set", &json!({"id":"mac","events":events})).await.unwrap();
+        let mut out = vec![];
+        for (n, got) in minutes.iter().enumerate() {
+            let now = n as i64 * 60_000;
+            { let mut live = c.sources.machines.live.lock().unwrap(); let st = live.entry("aabbccddeeff".into()).or_default(); st.reading = Some(reading(&m, st, Some(got), now)); }
+            c.alerts.tick_at(c, now).await;
+            out.push(std::fs::read_to_string(dir.path().join("alerts-told.json")).unwrap_or_default());
+        }
+        out
+    }
+
+    #[tokio::test]
+    async fn a_changed_key_is_told_whatever_came_before() {
+        let (up, off, key) = (|| Ok(json!({})), || Err("No answer".to_string()), || Err(pin::KEY_CHANGED.to_string()));
+        let t = told(&["offline"], vec![up(), up(), off(), off(), off(), key(), key(), key()]).await;
+        assert!(t[4].contains("nas is offline") && !t[4].contains("key changed"));
+        assert!(t[7].contains("nas's key changed"), "after it went offline: {}", t[7]);
+        let t = told(&["offline"], vec![key(), key(), key()]).await;
+        assert!(t[2].contains("nas's key changed"), "while Hunt was closed: {}", t[2]);
+    }
+
+    #[tokio::test]
+    async fn a_machine_disk_near_the_line_holds_still() {
+        let disk = |used: u64| Ok(json!({"disks":[{"mount":"/data","total":1000,"used":used}]}));
+        let mut minutes: Vec<_> = [500, 860, 860].map(disk).into();
+        minutes.extend((0..20).map(|n| disk(if n % 10 < 8 { 845 } else { 851 })));
+        minutes.extend((0..6).map(|_| disk(790)));
+        let t = told(&["machines"], minutes).await;
+        assert!(t[2..23].iter().all(|t| t.contains("/data is 86% full")), "told once and still told");
+        assert!(!t[28].contains("/data"), "over once there's clearly room");
     }
 
     #[tokio::test]

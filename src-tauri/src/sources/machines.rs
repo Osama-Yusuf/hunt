@@ -1205,6 +1205,13 @@ fn unbroken<T>(list: &[T], t: fn(&T) -> i64) -> &[T] {
     &list[start..]
 }
 
+/// % of a disk used before it gets an item
+const DISK_AT: f64 = 85.0;
+fn disk_pct(d: &Value) -> f64 {
+    let total = finite_number(&d["total"]);
+    if total != 0.0 { finite_number(&d["used"]) / total * 100.0 } else { 0.0 }
+}
+
 /// Only what needs you, like Home: each rule waits for its condition to hold
 fn attention(m: &Value, st: &mut Live, status: &str, now: i64) -> Vec<Value> {
     let mut items = vec![];
@@ -1241,9 +1248,8 @@ fn attention(m: &Value, st: &mut Live, status: &str, now: i64) -> Vec<Value> {
         add("crash", "critical", c.str_of("id").into(), json!({ "subject": { "id": c["id"], "name": c["name"], "image": c["image"] }, "status": c["status"], "value": super::home::restarting_count(c.str_of("status")) }));
     }
     for d in arr("disks") {
-        let total = finite_number(&d["total"]);
-        let pct = if total != 0.0 { finite_number(&d["used"]) / total * 100.0 } else { 0.0 };
-        if pct >= 85.0 { add("disk", if pct >= 95.0 { "critical" } else { "warning" }, d.str_of("mount").into(), json!({ "subject": { "mount": d["mount"] }, "value": pct, "free": total - finite_number(&d["used"]) })); }
+        let (total, pct) = (finite_number(&d["total"]), disk_pct(&d));
+        if pct >= DISK_AT { add("disk", if pct >= 95.0 { "critical" } else { "warning" }, d.str_of("mount").into(), json!({ "subject": { "mount": d["mount"] }, "value": pct, "free": total - finite_number(&d["used"]) })); }
     }
     // sustained for 5 minutes, not a spike
     let held = |f: fn(&Hist) -> f64, min: f64| -> Option<Vec<f64>> {

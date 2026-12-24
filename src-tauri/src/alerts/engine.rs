@@ -3,6 +3,9 @@
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
 
+/// Ends the name of a machine's key as something to watch, next to whether it answers
+pub const CHANGED: &str = "/key";
+
 /// What a channel can ask for
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -11,7 +14,7 @@ pub enum Kind { Offline, Ports, Machines, Cpu, Disk, Limits }
 pub type Key = (Kind, String);
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-pub struct Problem { pub title: String, pub body: String, pub cleared: String }
+pub struct Problem { pub title: String, pub body: String, pub cleared: String, #[serde(default)] pub at: i64 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Now {
@@ -24,15 +27,7 @@ pub enum Now {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub struct Event {
-    pub kind: Kind,
-    /// a port on one of your machines, not on this Mac
-    pub remote: bool,
-    pub cleared: bool,
-    pub title: String,
-    pub body: String,
-    pub at: i64,
-}
+pub struct Event { pub key: Key, pub cleared: bool, pub title: String, pub body: String, pub at: i64 }
 
 /// Readings come a minute apart; a longer hole means the Mac slept or Hunt was busy
 const GAP: i64 = 150_000;
@@ -74,7 +69,9 @@ impl Engine {
 
         let mut out = vec![];
         for (k, r) in readings {
-            let (kind, remote) = (k.0, k.0 == Kind::Ports && k.1.contains('/'));
+            let kind = k.0;
+            // a changed key is news even when the machine was never seen up
+            let must_be_seen = kind.up_down() && !k.1.ends_with(CHANGED);
             let w = self.watches.entry(k.clone()).or_default();
             match r {
                 Now::Gone => { self.watches.remove(&k); self.told.remove(&k); }
@@ -82,14 +79,15 @@ impl Engine {
                 Now::Good => {
                     (w.bad, w.good, w.seen_up) = (0, w.good + 1, true);
                     if w.good < kind.good_needed() { continue; }
-                    if let Some(p) = self.told.remove(&k) { out.push(Event { kind, remote, cleared: true, title: p.cleared, body: String::new(), at: now }); }
+                    if let Some(p) = self.told.remove(&k) { out.push(Event { key: k.clone(), cleared: true, title: p.cleared, body: String::new(), at: now }); }
                     if !kind.up_down() { self.watches.remove(&k); }
                 }
                 Now::Bad(_) if settling => {}
-                Now::Bad(p) => {
+                Now::Bad(mut p) => {
                     (w.bad, w.good) = (w.bad + 1, 0);
-                    if w.bad < BAD || self.told.contains_key(&k) || kind.up_down() && !w.seen_up { continue; }
-                    out.push(Event { kind, remote, cleared: false, title: p.title.clone(), body: p.body.clone(), at: now });
+                    if w.bad < BAD || self.told.contains_key(&k) || must_be_seen && !w.seen_up { continue; }
+                    p.at = now;
+                    out.push(Event { key: k.clone(), cleared: false, title: p.title.clone(), body: p.body.clone(), at: now });
                     self.told.insert(k, p);
                 }
             }
@@ -109,6 +107,7 @@ impl Engine {
                 title: "None of your machines answer".into(),
                 body: "They all stopped at once, so this Mac may have lost its way to them: check its Wi-Fi or VPN.".into(),
                 cleared: "Your machines answer again".into(),
+                at: 0,
             })
         } else if any_up { Now::Good } else { Now::Unknown };
         let mut out: BTreeMap<Key, Now> = list.into_iter()
@@ -123,7 +122,7 @@ mod tests {
     use super::*;
     const MIN: i64 = 60_000;
 
-    fn bad(t: &str) -> Now { Now::Bad(Problem { title: format!("{t} is down"), body: String::new(), cleared: format!("{t} is back") }) }
+    fn bad(t: &str) -> Now { Now::Bad(Problem { title: format!("{t} is down"), body: String::new(), cleared: format!("{t} is back"), at: 0 }) }
     /// One thing read once a minute: u(p), d(own), ? unknown, z an hour's sleep first. What was told, by minute
     fn run(kind: Kind, minutes: &str) -> Vec<(usize, &'static str)> {
         let (mut e, mut now, mut out, mut i) = (Engine::default(), 0, vec![], 0);
