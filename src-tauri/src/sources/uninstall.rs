@@ -193,6 +193,13 @@ pub fn leftovers(lib: &Path, app: &App, others: &[App], sandbox: bool) -> Vec<Le
     out
 }
 
+/// When a bundle last changed (ms). An app that updates itself in place leaves the .app folder's
+/// own date alone, but not its Info.plist's
+pub fn changed(app: &Path) -> i64 {
+    ["", "Contents", "Contents/Info.plist"].iter().filter_map(|p| std::fs::metadata(app.join(p)).ok()?.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_millis() as i64).max().unwrap_or(0)
+}
+
 /// Bytes on disk: a folder walked, a file's own blocks
 pub fn size(p: &Path) -> u64 {
     let Ok(m) = std::fs::symlink_metadata(p) else { return 0 };
@@ -261,6 +268,20 @@ mod tests {
     #[test]
     fn finder_script_quotes_the_path() {
         assert_eq!(finder_script(Path::new(r#"/Applications/My "App"\x.app"#)), "with timeout of 600 seconds\n".to_string() + r#"tell application "Finder" to delete (POSIX file "/Applications/My \"App\"\\x.app" as alias)"# + "\nend timeout");
+    }
+
+    /// An update in place touches what's inside, not the .app folder: its size must be measured again
+    #[test]
+    fn an_app_updated_in_place_counts_as_changed() {
+        let app = std::env::temp_dir().join(format!("hunt-changed-{}.app", std::process::id()));
+        std::fs::create_dir_all(app.join("Contents")).unwrap();
+        std::fs::write(app.join("Contents/Info.plist"), "1").unwrap();
+        let at = |p: &str, secs: u64| std::fs::File::open(app.join(p)).unwrap().set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(secs)).unwrap();
+        for p in ["", "Contents", "Contents/Info.plist"] { at(p, 1000); }
+        assert_eq!(changed(&app), 1_000_000);
+        at("Contents/Info.plist", 2000);
+        assert_eq!(changed(&app), 2_000_000);
+        std::fs::remove_dir_all(&app).unwrap();
     }
 
     #[test]

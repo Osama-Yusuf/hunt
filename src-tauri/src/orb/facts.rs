@@ -131,7 +131,12 @@ pub fn areas(q: &str, before: &str, d: &Data) -> Vec<&'static str> {
 fn num(v: &Value) -> f64 { v.as_f64().unwrap_or(0.0) }
 fn pid(v: &Value) -> String { v.as_str().map(String::from).unwrap_or_else(|| v.to_string()) }
 fn mb(x: f64) -> String { if x < 1024.0 { format!("{} MB", x.round()) } else { format!("{:.1} GB", x / 1024.0) } }
-fn gb(b: f64) -> String { if b > 0.0 && b < 1e9 { format!("{:.0} MB", (b / 1e6).max(1.0)) } else if b >= 1e12 { format!("{:.2} TB", b / 1e12) } else { format!("{:.0} GB", b / 1e9) } }
+/// To the same digits as the page (fmtBytes): 2.4 GB there is never "2 GB" here
+fn gb(b: f64) -> String {
+    if b >= 1e12 { return format!("{:.2} TB", b / 1e12); }
+    let (n, unit) = if b >= 1e9 || b <= 0.0 { (b / 1e9, "GB") } else if b >= 1e6 { (b / 1e6, "MB") } else { ((b / 1e3).round().max(1.0), "KB") };
+    if n >= 100.0 { format!("{n:.0} {unit}") } else { format!("{} {unit}", (n * 10.0).round() / 10.0) }
+}
 fn rate(b: f64) -> String { if b >= 1e6 { format!("{:.1} MB/s", b / 1e6) } else { format!("{:.0} KB/s", b / 1e3) } }
 fn dur(ms: i64) -> String {
     let m = ms.max(0) / 60_000;
@@ -311,7 +316,7 @@ pub fn gather(q: &str, areas: &[&'static str], d: &Data, now: i64) -> Vec<Fact> 
         if num(&s["scan"]["at"]) <= 0.0 { o.add(2, "storage", "scan", "Storage scan", "Hunt hasn't scanned this disk yet, so it can't say what fills it".into(), "", to("storage", ""), vec![]); }
         else { o.add(2, "storage", "clean-up", "Safe to clean", format!("{} by Hunt's own pick, {} found in all, scanned {} ago", gb(num(&s["clean"])), gb(num(&s["found"])), since(&s["scan"]["at"], now)), "", to("storage", ""), vec![]); }
         for i in d.clean["items"].as_array().or(d.clean.as_array()).into_iter().flatten().take(10) {
-            o.add(4, "storage", "clean-up", i.str_of("title"), join(vec![gb(num(&i["size"])), i.str_of("after").into(), if i["blocked"].is_null() { String::new() } else { "in use right now".into() }]), "", to("storage", ""), vec![]);
+            o.add(4, "storage", "clean-up", i.str_of("title"), join(vec![gb(num(&i["size"])), i.str_of("after").into(), i.str_of("blocked").into()]), "", to("storage", ""), vec![]);
         }
     }
 
@@ -483,6 +488,7 @@ mod tests {
         assert!(!one("remote machine").text.contains("up "));
         assert_eq!((one("agent").area, one("system process").area, one("system process").show["key"].as_str()), ("agents", "mac", Some("mem")));
         assert_eq!((gb(4e8), gb(3e9), gb(0.0)), ("400 MB".into(), "3 GB".into(), "0 GB".into()));
+        assert_eq!([2.441e9, 2.45e10, 2.061e11, 1.2e4, 1.44e6].map(gb), ["2.4 GB", "24.5 GB", "206 GB", "12 KB", "1.4 MB"], "as Storage shows them");
     }
 
     #[test]

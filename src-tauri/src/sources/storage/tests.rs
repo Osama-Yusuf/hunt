@@ -124,6 +124,62 @@ fn shared_packages_stay_listed_with_what_they_free() {
     fs::remove_dir_all(&t).unwrap();
 }
 
+/// Every level of the map adds up to its folder, and "smaller items" counts the files too small to keep
+#[test]
+fn what_a_folder_lists_adds_up_to_it() {
+    let t = std::env::temp_dir().join(format!("hunt-adds-up-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&t);
+    for d in ["both/below", "apart/x", "apart/y", "many"] { fs::create_dir_all(t.join(d)).unwrap(); }
+    // one name in the folder itself and one below it: the file is listed, not pooled as well
+    fs::write(t.join("both/a"), vec![1u8; 3 << 20]).unwrap();
+    fs::hard_link(t.join("both/a"), t.join("both/below/b")).unwrap();
+    fs::write(t.join("apart/x/a"), vec![1u8; 2 << 20]).unwrap();
+    fs::hard_link(t.join("apart/x/a"), t.join("apart/y/b")).unwrap();
+    for i in 0..30 { fs::write(t.join(format!("many/{i}")), vec![1u8; if i < 2 { 2 << 20 } else { 5000 }]).unwrap(); }
+    let tree = walk::walk(&t.to_string_lossy(), &[], &Progress::default());
+    let at = |p: &str| view(&tree, tree.find(&t.join(p).to_string_lossy()).unwrap(), 1);
+    let names = |v: &Value| v["kids"].as_array().unwrap().iter().map(|k| k["n"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+    for i in 0..tree.nodes.len() as u32 {
+        let v = view(&tree, i, 1);
+        let listed: u64 = v["kids"].as_array().unwrap().iter().map(|k| k["s"].as_u64().unwrap()).sum();
+        assert_eq!(v["s"], listed, "{}", tree.path(i));
+    }
+    assert_eq!(names(&at("both")), ["a"]);
+    assert_eq!(names(&at("apart")), ["Shared by folders in here"]);
+    assert_eq!(at("many")["kids"].as_array().unwrap().iter().find(|k| k["n"] == "Smaller items").unwrap()["rest"], 28);
+    fs::remove_dir_all(&t).unwrap();
+}
+
+/// A build folder with a project of its own inside goes as one: its bytes count once in the total
+#[test]
+fn a_build_folder_inside_another_counts_once() {
+    let t = std::env::temp_dir().join(format!("hunt-nested-build-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&t);
+    let inner = t.join("app/build/web");
+    fs::create_dir_all(t.join("app/.git")).unwrap();
+    fs::create_dir_all(inner.join("node_modules")).unwrap();
+    fs::write(t.join("app/build.gradle"), "").unwrap();
+    fs::write(inner.join("package.json"), "{}").unwrap();
+    fs::write(inner.join("node_modules/blob"), vec![1u8; 25 << 20]).unwrap();
+    let h = t.to_string_lossy().into_owned();
+    let tree = walk::walk(&h, &[], &Progress::default());
+    let mut items = findings(&tree, &h, now_ms(), &[], |_| true);
+    settle(&mut items);
+    assert_eq!(items.iter().map(|i| i.id.clone()).collect::<Vec<_>>(), [format!("{h}/app/build")]);
+    assert_eq!(Some(items[0].size), tree.size(&format!("{h}/app/build")));
+    // what an interrupted clean left in there is to be inspected: still listed, and its parent not picked for you
+    let leftover = inner.join(".node_modules.hunt-deleting");
+    fs::rename(inner.join("node_modules"), &leftover).unwrap();
+    let tree = walk::walk(&h, &[], &Progress::default());
+    let mut items = findings(&tree, &h, now_ms() + 400 * 86_400_000, &[], |_| true);
+    assert!(items.iter().any(|i| i.group == "builds" && i.pick), "old enough to be picked: {items:?}");
+    settle(&mut items);
+    let mut got: Vec<_> = items.iter().map(|i| (i.group, i.pick, i.path.clone().unwrap())).collect();
+    got.sort();
+    assert_eq!(got, [("builds", false, format!("{h}/app/build")), ("leftovers", false, leftover.to_string_lossy().into_owned())]);
+    fs::remove_dir_all(&t).unwrap();
+}
+
 /// A project inside a package cache (a module Gradle or Go downloaded) is the cache's: never
 /// also a build folder, so its bytes count once
 #[test]

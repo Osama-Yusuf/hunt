@@ -82,7 +82,7 @@
     el.classList.remove('checking');
     if (!r) return no();
     items = items.filter(i => !inside(i.path, item.path)); // a folder takes the place of what's inside it
-    items.push({ ...item, size: r.size || item.size });
+    items.push({ ...item, size: r.size ?? item.size }); // 0 is an answer: another name or clone keeps its space
     fly();
     el.classList.remove('pop'); void el.offsetWidth; el.classList.add('pop');
     paint();
@@ -140,7 +140,7 @@
         const li = ov.querySelector(`li[data-path="${CSS.escape(i.path)}"]`);
         if (!li) continue;
         const r = await sourceAction('storage', 'trash', { path: i.path });
-        if (r) { li.classList.add('done'); moved += r.size || i.size; items = items.filter(x => x !== i); }
+        if (r) { li.classList.add('done'); moved += r.size ?? i.size; items = items.filter(x => x !== i); }
         else { li.classList.add('failed'); failed++; }
         $('#binTotal').textContent = fmtBytes(moved);
       }

@@ -18,9 +18,11 @@ const PACKAGES: [&str; 16] = [".app", ".photoslibrary", ".bundle", ".framework",
     ".band", ".imovielibrary", ".tvlibrary", ".musiclibrary", ".photolibrary", ".pkg", ".lrlibrary"];
 
 #[derive(Debug, Clone)]
-/// files: path, modified, shared (a hard link or a clone whose blocks another copy holds:
-/// trashing it frees nothing, so it's only ever the copy kept)
-pub struct Group { pub id: String, pub size: u64, pub files: Vec<(String, i64, bool)> }
+/// size: each copy's length. files: path, modified, shared (a hard link or a clone whose blocks
+/// another copy holds: trashing it frees nothing, so it's only ever the copy kept), size on disk
+/// (less than the length for one with holes or squeezed by the disk)
+pub struct Group { pub id: String, pub size: u64, pub files: Vec<File> }
+type File = (String, i64, bool, u64);
 
 #[derive(Default)]
 pub struct Prog { pub done: AtomicU64, pub total: AtomicU64 }
@@ -125,23 +127,23 @@ pub fn hash(p: &Path, limit: u64) -> Option<[u8; 32]> {
 /// dropped. A hard link or a clone sharing all its blocks, wherever its partner is, frees
 /// nothing when trashed: it stays in a group only as the copy kept.
 pub fn find(paths: Vec<(String, Option<bool>)>, prog: &Prog) -> Vec<Group> {
-    let mut by_size: HashMap<u64, Vec<(String, i64, bool)>> = HashMap::new();
+    let mut by_size: HashMap<u64, Vec<File>> = HashMap::new();
     let mut seen = std::collections::HashSet::new();
     for (p, walked) in paths {
         let Ok(m) = std::fs::symlink_metadata(&p) else { continue };
         if !m.is_file() || m.len() < MIN || !seen.insert((m.dev(), m.ino())) { continue; }
         let shared = m.nlink() > 1 || walked.unwrap_or_else(|| crate::walk::shared_clone(&p).is_some());
-        by_size.entry(m.len()).or_default().push((p, m.mtime() * 1000, shared));
+        by_size.entry(m.len()).or_default().push((p, m.mtime() * 1000, shared, m.blocks() * 512));
     }
-    let same: Vec<(u64, Vec<(String, i64, bool)>)> = by_size.into_iter().filter(|(_, v)| v.len() > 1).collect();
+    let same: Vec<(u64, Vec<File>)> = by_size.into_iter().filter(|(_, v)| v.len() > 1).collect();
     prog.total.store(same.iter().map(|(s, v)| s * v.len() as u64).sum(), Ordering::Relaxed);
     let mut out = vec![];
     for (size, files) in same {
         // the first 64 KB tells most apart without reading the rest
-        let mut by_head: HashMap<[u8; 32], Vec<(String, i64, bool)>> = HashMap::new();
+        let mut by_head: HashMap<[u8; 32], Vec<File>> = HashMap::new();
         for f in files { if let Some(h) = hash(Path::new(&f.0), HEAD) { by_head.entry(h).or_default().push(f); } }
         for (_, files) in by_head.into_iter().filter(|(_, v)| v.len() > 1) {
-            let mut by_all: HashMap<[u8; 32], Vec<(String, i64, bool)>> = HashMap::new();
+            let mut by_all: HashMap<[u8; 32], Vec<File>> = HashMap::new();
             for f in files {
                 if let Some(h) = hash(Path::new(&f.0), u64::MAX) { by_all.entry(h).or_default().push(f); }
                 prog.done.fetch_add(size, Ordering::Relaxed);
@@ -153,16 +155,13 @@ pub fn find(paths: Vec<(String, Option<bool>)>, prog: &Prog) -> Vec<Group> {
             }
         }
     }
-    out.sort_by_key(|g| std::cmp::Reverse(g.size * extra(g)));
+    out.sort_by_key(|g| std::cmp::Reverse(extra(g)));
     out.truncate(MAX_GROUPS);
     out
 }
 
-/// Copies that could go: every unshared one but the one kept (a shared one is kept instead)
-pub fn extra(g: &Group) -> u64 {
-    let free = g.files.iter().filter(|f| !f.2).count() as u64;
-    if g.files.iter().any(|f| f.2) { free } else { free - 1 }
-}
+/// Bytes that could go: every unshared copy but the first, which is the one kept (a shared one sorts first)
+pub fn extra(g: &Group) -> u64 { g.files.iter().skip(1).filter(|f| !f.2).map(|f| f.3).sum() }
 
 #[cfg(test)]
 mod tests {
@@ -205,8 +204,15 @@ mod tests {
         let mut free: Vec<&str> = g[0].files.iter().filter(|f| !f.2).map(|f| f.0.rsplit('/').next().unwrap()).collect();
         free.sort();
         assert_eq!(free, if cloned { vec!["c.mov"] } else { vec!["a copy.mov", "c.mov"] });
-        assert!(g[0].files[0].2 && extra(&g[0]) == free.len() as u64, "a shared one is the copy kept: {:?}", g[0].files);
+        assert!(g[0].files[0].2 && extra(&g[0]) == free.len() as u64 * (2 << 20), "a shared one is the copy kept: {:?}", g[0].files);
         assert_eq!(g[0].files.len(), free.len() + 1 + 2 * cloned as usize, "a.mov once for both its names: {:?}", g[0].files);
+        // a copy with holes takes less than its length: that's all trashing it gives back
+        use std::os::unix::fs::FileExt;
+        for f in ["Movies/disk.raw", "Pictures/disk.raw"] { let f = fs::File::create(h.join(f)).unwrap(); f.set_len(64 << 20).unwrap(); f.write_all_at(&a, 32 << 20).unwrap(); }
+        let g = find(["Movies/disk.raw", "Pictures/disk.raw"].map(|f| (h.join(f).to_string_lossy().into_owned(), None)).into(), &Prog::default());
+        assert_eq!((g.len(), g[0].size), (1, 64 << 20));
+        assert_eq!(extra(&g[0]), fs::metadata(h.join("Movies/disk.raw")).unwrap().blocks() * 512);
+        assert!((2 << 20..8 << 20).contains(&extra(&g[0])), "{}", extra(&g[0]));
         assert!(same_bytes(&h.join("Downloads/a.mov"), &h.join("Movies/old/a copy.mov")));
         assert!(!same_bytes(&h.join("Downloads/a.mov"), &h.join("Movies/b.mov")), "same size and head, one byte apart");
         assert!(!same_bytes(&h.join("Downloads/a.mov"), &h.join("code/app/package.json")));

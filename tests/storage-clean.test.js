@@ -50,6 +50,11 @@ test('finished_projection_uses_reported_bytes', () => {
   }
 });
 
+test('free_after_leaves_out_what_only_moves_to_the_trash', () => {
+  const picked = [{ how: 'delete', size: 300 }, { how: 'trash', size: 500 }, { how: 'command', size: 200 }];
+  assert.equal(CleanProgress.estimate(picked), 500);
+});
+
 const fmt = b => `${b}B`, esc = s => String(s);
 
 test('disk_picker_lists_a_single_disk_with_kind_and_space', () => {

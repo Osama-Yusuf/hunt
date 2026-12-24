@@ -33,6 +33,8 @@
       return this.stopRequested ? 'Stopping…' : `Cleaning ${Math.min(this.n + 1, this.total)} of ${this.total}`;
     }
     get fraction() { return this.done ? 1 : this.n / this.total; }
+    // the Trash still holds what's moved there: only the rest comes back now
+    static estimate(items) { return items.reduce((a, i) => i.how === 'trash' ? a : a + i.size, 0); }
     projection(free, capacity, estimate) {
       const gain = this.done ? this.freed : estimate;
       return { freeAfter: free + gain, gainPercent: gain / capacity * 100 };
@@ -1039,7 +1041,7 @@
     // Minimized: the sheet folds into a pill at the bottom left that keeps counting; a click opens it again
     const prog = new CleanProgress(sel.length);
     const paintProjection = () => {
-      const { freeAfter, gainPercent } = prog.projection(d.free, C, total);
+      const { freeAfter, gainPercent } = prog.projection(d.free, C, CleanProgress.estimate(sel));
       ov.querySelector('#stAfter').textContent = `${fmtBytes(freeAfter)} free after`;
       ov.querySelector('#stGain').style.width = `${gainPercent}%`;
     };
