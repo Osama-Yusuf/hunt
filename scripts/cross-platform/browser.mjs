@@ -32,6 +32,8 @@ export async function openPage(link, out) {
   const click = async (selector, ms = 700) => { await run(`document.querySelector(${JSON.stringify(selector)})?.click()`); await sleep(ms); };
   await send('Runtime.enable');
   await send('Page.enable');
+  // anything the page asks for that this system refuses comes up as a toast
+  const refused = setInterval(async () => { if (await run(`document.body?.innerText.includes('Not available on this system')`) && !errors.includes('asked for something hidden')) errors.push('asked for something hidden'); }, 400);
   await send('Page.navigate', { url: link });
   await sleep(4000);
   return {
@@ -51,12 +53,13 @@ export async function openPage(link, out) {
       await picture('ports-menu');
       await run('closeAllMenus()');
       await run(`huntCommand('settings')`);
-      await sleep(600);
+      await sleep(1500);
       await picture('settings');
       const tabs = await run(`[...document.querySelectorAll('#tabs [data-tab]')].map(b => b.dataset.tab)`) ?? [];
       return { tabs, ports, errors };
     },
     async close() {
+      clearInterval(refused);
       cdp.close();
       const gone = new Promise(r => { chrome.removeAllListeners('exit'); chrome.on('exit', r); });
       chrome.kill();
