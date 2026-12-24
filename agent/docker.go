@@ -283,7 +283,7 @@ type DockerDisk struct {
 	BuildCache diskBucket `json:"buildCache,omitempty"`
 }
 type engineDF struct {
-	LayersSize *int64
+	LayersSize int64
 	Images     []struct {
 		Id         string
 		Size       int64
@@ -317,8 +317,8 @@ func (df *engineDF) summary() *DockerDisk {
 			out.Images.Reclaimable += max(0, i.Size-max(0, i.SharedSize))
 		}
 	}
-	if df.LayersSize != nil {
-		out.Images.Total = max(0, *df.LayersSize)
+	if df.LayersSize > 0 { // older Podman always says 0
+		out.Images.Total = df.LayersSize
 	}
 	for _, b := range df.BuildCache {
 		size := max(0, b.Size)

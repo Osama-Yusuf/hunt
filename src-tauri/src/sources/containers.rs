@@ -234,7 +234,7 @@ pub fn summary(d: &Value, containers: &[Value]) -> Value {
     let unique = |i: &Value| num(&i["unique"]);
     json!({
         "images": images, "volumes": volumes, "buildCache": build,
-        "imagesSize": d["LayersSize"], // each layer once, however many images have it
+        "imagesSize": d["LayersSize"].as_i64().filter(|n| *n > 0), // each layer once, however many images have it; older Podman always says 0
         "reclaimable": {
             "containers": { "count": stopped.len(), "size": sum(&stopped, |c| num(&c["size"])) },
             // ponytail: layers shared only between unused images are counted once per image
@@ -758,6 +758,7 @@ mod tests {
         assert_eq!(r["volumes"], json!({ "count": 1, "size": 0.0 })); // Docker didn't measure it
         assert_eq!(r["build"], json!({ "count": 2, "size": 20.0 }));
         assert_eq!(s["imagesSize"], 140);
+        assert_eq!(summary(&json!({ "Images": d["Images"], "LayersSize": 0 }), &[])["imagesSize"], Value::Null, "the page adds the images up instead");
         assert_eq!((s["buildCache"]["size"].clone(), s["buildCache"]["lastUsed"].clone()), (json!(37.0), json!(parse_time("2026-01-01T00:00:00Z").unwrap())));
     }
 
