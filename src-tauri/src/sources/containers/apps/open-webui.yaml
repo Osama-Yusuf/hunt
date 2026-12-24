@@ -1,0 +1,14 @@
+# Installed by Hunt and yours to edit. Ports, passwords and folders are in .env next to this file.
+services:
+  open-webui:
+    image: ghcr.io/open-webui/open-webui:v0.14.3-slim
+    restart: unless-stopped
+    ports:
+      - "${BIND}:${PORT}:8080"
+    environment:
+      WEBUI_SECRET_KEY: ${SECRET_KEY}
+      OLLAMA_BASE_URL: http://host.docker.internal:11434 # Ollama running on this Mac
+    volumes:
+      - data:/app/backend/data
+volumes:
+  data:

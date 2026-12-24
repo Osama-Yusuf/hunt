@@ -1,0 +1,20 @@
+# Installed by Hunt and yours to edit. Ports, passwords and folders are in .env next to this file.
+services:
+  redis:
+    image: redis:8.12.2-alpine
+    restart: unless-stopped
+    ports:
+      - "${BIND}:${PORT}:6379"
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD}
+      REDISCLI_AUTH: ${REDIS_PASSWORD}
+    volumes:
+      - data:/data
+    command: [sh, -c, "exec redis-server --appendonly yes --requirepass $$REDIS_PASSWORD"]
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli ping | grep -q PONG"]
+      interval: 3s
+      timeout: 5s
+      retries: 40
+volumes:
+  data:

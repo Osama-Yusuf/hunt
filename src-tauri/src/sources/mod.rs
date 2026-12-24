@@ -123,6 +123,7 @@ impl Sources {
     fn refresh_after_action(&self, id: &str, name: &str) {
         let quiet = match id {
             "home" => home::Home::quiet(name),
+            "containers" => containers::Containers::quiet(name),
             "machines" => machines::Machines::quiet(name),
             "storage" => storage::Storage::quiet(name),
             "agents" => agents::Agents::quiet(name),
@@ -238,7 +239,7 @@ fn refresh_notifications_for_each_source_action() {
     // The two lists on each row give actions that wake the poller and actions that leave it asleep.
     let cases = [
         ("sessions", "kill rename show unknown", ""),
-        ("containers", "stack locateCompose canShell stopK8s start stop restart removeContainer removeImage removeVolume prune unknown", ""),
+        ("containers", "stack locateCompose canShell stopK8s start stop restart removeContainer removeImage removeVolume prune appInstall appCancel appUninstall unknown", "apps appPlan appFolder appProgress appSecrets"),
         ("apps", "quit forceQuit kill show reveal restart unknown", ""),
         ("coding", "focus worktreeRemove stop unknown", "worktrees"),
         ("agents", "start reply stop dismiss unknown", "models"),
