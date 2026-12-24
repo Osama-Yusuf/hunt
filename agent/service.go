@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"os/user"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -25,7 +26,7 @@ type svcUser struct {
 }
 
 func serviceUser(s Scope) svcUser {
-	u := svcUser{name: "hunt-agent", docker: s.Containers, kill: s.Actions}
+	u := svcUser{name: "hunt-agent", docker: s.Containers && hasDockerGroup(), kill: s.Actions}
 	if isDarwin() {
 		// a Mac's Docker socket lives in the user's home: run as the admin who installed it
 		u.name = os.Getenv("SUDO_USER")
@@ -39,6 +40,11 @@ func serviceUser(s Scope) svcUser {
 	}
 	return u
 }
+
+var lookupGroup = user.LookupGroup
+
+// systemd won't start a unit that names a missing group, and Podman hosts have none
+func hasDockerGroup() bool { _, err := lookupGroup("docker"); return err == nil }
 
 func (p Paths) serviceName() string {
 	if filepath.Base(p.Bin) == oldAgent {
@@ -77,7 +83,7 @@ func installedUser(p Paths, s Scope) (svcUser, error) {
 }
 
 func resolveInstalledUser(p Paths, s Scope, manager, unit string, lookup func(string) (*user.User, error)) (svcUser, error) {
-	u := svcUser{name: p.serviceName(), docker: s.Containers, kill: s.Actions}
+	u := svcUser{name: p.serviceName(), docker: s.Containers && hasDockerGroup(), kill: s.Actions}
 	if manager == "launchd" {
 		out, err := exec.Command("/usr/bin/plutil", "-extract", "UserName", "raw", "-o", "-", unit).Output()
 		if err != nil {
@@ -122,14 +128,37 @@ func ensureUser(u svcUser, s Scope) error {
 			return err
 		}
 	}
-	if s.Containers {
-		if _, err := user.LookupGroup("docker"); err == nil {
-			if has("usermod") {
-				_ = sh("usermod", "-aG", "docker", u.name)
-			} else {
-				_ = sh("addgroup", u.name, "docker")
-			}
+	g, err := lookupGroup("docker")
+	if err != nil {
+		return nil
+	}
+	member := false
+	if !s.Containers {
+		account, err := user.Lookup(u.name)
+		if err != nil {
+			return err
 		}
+		groups, err := account.GroupIds()
+		if err != nil {
+			return err
+		}
+		member = slices.Contains(groups, g.Gid)
+	}
+	return dockerAccess(u.name, s.Containers, member)
+}
+
+// The docker group is as good as root, so turning Containers off must take the agent's own account
+// out of it again.
+func dockerAccess(name string, share, member bool) error {
+	switch {
+	case share && has("usermod"):
+		_ = sh("usermod", "-aG", "docker", name)
+	case share:
+		_ = sh("addgroup", name, "docker")
+	case member && has("gpasswd"):
+		return sh("gpasswd", "-d", name, "docker")
+	case member:
+		return sh("delgroup", name, "docker")
 	}
 	return nil
 }
