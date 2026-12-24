@@ -243,4 +243,10 @@ func ports() ([]Port, error) {
 	return uniqueListeners(inodes), nil
 }
 
+// When a process started, in the snapshot's form; 0 when it's gone
+func procStart(pid int) int64 {
+	p, _, _ := statProc(readFile(fmt.Sprintf("/proc/%d/stat", pid)), bootTime(), 0)
+	return p.Start
+}
+
 func machineDiskCounts() (diskCounts, error) { return readDiskStats("/proc/diskstats") }

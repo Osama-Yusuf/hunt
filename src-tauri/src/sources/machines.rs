@@ -66,6 +66,18 @@ fn action_label(a: &str) -> Option<&'static str> {
 fn bad(msg: impl Into<String>) -> ApiErr { ApiErr::bad(msg) }
 fn re(p: &str) -> regex_lite::Regex { regex_lite::Regex::new(p).unwrap() }
 
+/// A process action's target. The page sends `pid:start`, so a pid that went to another process
+/// since is refused. Agents from before `pidStart` only know the pid: for them this look is the check.
+fn process_target<'a>(target: &'a str, snap: &Value) -> ApiResult<&'a str> {
+    let Some((pid, start)) = target.split_once(':') else { return Ok(target) };
+    let start: i64 = start.parse().map_err(|_| bad("Invalid process"))?;
+    let now = ["processes", "ports"].iter().flat_map(|k| snap[*k].as_array().into_iter().flatten())
+        .find(|p| p["pid"].as_i64().is_some_and(|n| n.to_string() == pid)).and_then(|p| p["start"].as_i64()).filter(|s| *s > 0);
+    // the agent works it out from its clock, so two readings can be a second or two apart
+    if now.is_some_and(|s| (s - start).abs() > 2) { return Err(ApiErr::gone("That process has ended, and its PID now belongs to another one")); }
+    Ok(if snap["pidStart"] == true { target } else { pid })
+}
+
 pub fn key_code(fp: &str) -> String {
     let s: String = fp.chars().take(16).collect::<String>().to_uppercase();
     s.as_bytes().chunks(4).map(|c| String::from_utf8_lossy(c).into_owned()).collect::<Vec<_>>().join(" ")
@@ -128,6 +140,7 @@ pub fn clean(b: &Value) -> Option<Value> {
     let b = obj(b)?;
     let mut o = Map::new();
     o.insert("updater".into(), json!(b["updater"] == json!(true)));
+    o.insert("pidStart".into(), json!(b["pidStart"] == json!(true)));
     o.insert("huntAgent".into(), json!(b["binary"] == "hunt-agent"));
     o.insert("legacyInstall".into(), json!(b["legacyInstall"] == true || b["binary"] == crate::migration::OLD_AGENT || b["binary"].is_null()));
     o.insert("version".into(), bounded_text(&b["version"], 32));
@@ -930,6 +943,8 @@ impl Machines {
         let label = action_label(action).ok_or_else(|| bad("Unknown action"))?;
         if !has(&m, "agentFp") || m["scope"]["actions"] != json!(true) { return Err(ApiErr::new(403, format!("{} doesn't allow actions", m.str_of("name")))); }
         let target = match &p["target"] { Value::Null => String::new(), Value::String(s) => s.clone(), v => v.to_string() };
+        let snap = self.live.lock().unwrap().get(m.str_of("id")).and_then(|l| l.snap.clone()).unwrap_or(Value::Null);
+        let target = if action.starts_with("process") { process_target(&target, &snap)?.to_string() } else { target };
         let prune = action.starts_with("docker-prune-");
         if prune && (!target.is_empty() || m["scope"]["containers"] != json!(true)) { return Err(bad("Cleanup requires shared containers and an empty target")); }
         let nonce = random_hex(16);
@@ -937,10 +952,10 @@ impl Machines {
         let text = format!("{}\n{}\n{action}\n{target}\n{nonce}\n{expires}", crate::migration::ACTION_DOMAIN, m.str_of("agentFp"));
         // the Touch ID prompt describes what is actually signed: the caller's label never reaches it
         let what = {
-            let live = self.live.lock().unwrap();
-            let s = live.get(m.str_of("id")).and_then(|l| l.snap.clone()).unwrap_or(Value::Null);
+            let s = &snap;
             let empty = vec![];
             if prune || action == "agent-update" { String::new() } else if action.starts_with("process") {
+                let target = target.split(':').next().unwrap_or("");
                 let name = s["processes"].as_array().unwrap_or(&empty).iter().find(|x| x["pid"].as_i64().is_some_and(|pid| pid.to_string() == target)).map(|x| x.str_of("name").to_string()).filter(|x| !x.is_empty());
                 format!("{} (pid {target})", name.unwrap_or("process".into()))
             } else if action.starts_with("stack") { format!("stack {target}") } else {
@@ -1217,7 +1232,7 @@ fn attention(m: &Value, st: &mut Live, status: &str, now: i64) -> Vec<Value> {
     let arr = |k: &str| s[k].as_array().unwrap_or(&empty).clone();
     for p in arr("processes") {
         let l = st.procs.get(&format!("{}:{}", p["pid"], p.str_of("name"))).cloned().unwrap_or_default();
-        let subject = json!({ "pid": p["pid"], "name": p["name"], "user": p["user"] });
+        let subject = json!({ "pid": p["pid"], "name": p["name"], "user": p["user"], "start": p["start"] });
         let seen = unbroken(&l, |x| x.t);
         if let Some(r) = runaway(seen, now) {
             add("cpu", "critical", p["pid"].to_string(), json!({ "subject": subject, "since": r.since, "value": r.value, "spark": l.iter().map(|x| x.cpu.round() as i64).collect::<Vec<_>>() }));
@@ -1270,7 +1285,7 @@ fn coding(st: &mut Live, procs: &[Value], now: i64, add: &mut impl FnMut(&str, &
             a.idle_since.get_or_insert(now);
         }
         let a = *a;
-        let subject = json!({ "pid": p["pid"], "name": p["name"], "user": p["user"], "mem": p["mem"] });
+        let subject = json!({ "pid": p["pid"], "name": p["name"], "user": p["user"], "mem": p["mem"], "start": p["start"] });
         if let Some(f) = a.finished_at.filter(|f| now - f < 30 * MIN) { add("finished", "done", format!("{}:{f}", p["pid"]), json!({ "subject": subject, "since": f })); }
         if let Some(i) = a.idle_since.filter(|i| now - i >= 2 * 60 * MIN) { add("idle-agent", "tidy", p["pid"].to_string(), json!({ "subject": subject, "since": i })); }
     }
@@ -1285,6 +1300,16 @@ mod tests {
         assert_eq!(super::action_label("agent-update-extra"), None);
     }
     use super::*;
+
+    #[test]
+    fn process_actions_name_the_process_you_saw() {
+        let snap = |new: bool| clean(&json!({ "pidStart": new, "processes": [{ "pid": 7, "start": 1000 }, { "pid": 8 }], "ports": [{ "pid": 9, "start": 500 }] })).unwrap();
+        let sent = |target: &'static str, new| process_target(target, &snap(new)).ok();
+        assert_eq!([sent("7:1000", true), sent("7:1002", true), sent("9:500", true), sent("5:1", true)], [Some("7:1000"), Some("7:1002"), Some("9:500"), Some("5:1")]);
+        assert_eq!([sent("7:1000", false), sent("8:3", false), sent("5:1", false)], [Some("7"), Some("8"), Some("5")], "an older agent takes the pid alone");
+        assert_eq!([sent("7:900", true), sent("7:900", false), sent("9:900", false), sent("7:", true), sent("7:1:2", true)], [None; 5]);
+        assert_eq!(sent("8", true), Some("8"), "no start known");
+    }
 
     #[test]
     fn polls_share_one_refresh_and_return_the_cached_version() {

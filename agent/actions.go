@@ -19,6 +19,7 @@ import (
 	"net/http"
 	"regexp"
 	"strconv"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -137,6 +138,9 @@ func errOr(err error, s string) any {
 	return s
 }
 
+// Both systems work a start time out from the clock, so two readings can be a second or two apart
+func sameStart(a, b int64) bool { return a-b <= 2 && b-a <= 2 }
+
 func (a *Agent) do(action, target string) error {
 	switch action {
 	case "agent-update":
@@ -145,9 +149,19 @@ func (a *Agent) do(action, target string) error {
 		}
 		return requestUpdate(a.p.State, updaterInstalled(a.p))
 	case "process-stop", "process-kill", "process-hup":
-		pid, err := strconv.ParseInt(target, 10, 32)
+		id, started, hasStart := strings.Cut(target, ":") // an older Hunt sends the pid alone
+		pid, err := strconv.ParseInt(id, 10, 32)
 		if err != nil || pid <= 1 {
 			return fmt.Errorf("bad process id")
+		}
+		if hasStart {
+			start, err := strconv.ParseInt(started, 10, 64)
+			if err != nil || start <= 0 {
+				return fmt.Errorf("bad process start time")
+			}
+			if !sameStart(start, procStart(int(pid))) {
+				return fmt.Errorf("process %d isn't the one you picked: that one has ended", pid)
+			}
 		}
 		sig := syscall.SIGTERM
 		if action == "process-hup" {

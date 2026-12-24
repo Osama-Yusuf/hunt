@@ -183,6 +183,15 @@ func (c *Collector) processes(secs float64) ([]Proc, error) {
 	return c.psRows(data, time.Now().Unix(), bootTime(), secs), nil
 }
 
+// When a process started, in the snapshot's form; 0 when it's gone
+func procStart(pid int) int64 {
+	age, err := psSeconds(strings.TrimSpace(cmd("/bin/ps", "-o", "etime=", "-p", strconv.Itoa(pid))))
+	if err != nil {
+		return 0
+	}
+	return max(bootTime(), time.Now().Unix()-int64(age))
+}
+
 func bootTime() int64 {
 	raw, err := syscall.Sysctl("kern.boottime")
 	if err != nil || len(raw) < 8 {

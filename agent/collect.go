@@ -93,6 +93,7 @@ type Snapshot struct {
 	LegacyInstall bool `json:"legacyInstall,omitempty"`
 
 	Updater    bool        `json:"updater"`
+	PidStart   bool        `json:"pidStart"` // process actions take "pid:start"
 	Services   []Service   `json:"services,omitempty"`
 	DiskIO     *DiskIO     `json:"diskIO,omitempty"`
 	DockerDisk *DockerDisk `json:"dockerDisk,omitempty"`
@@ -158,7 +159,7 @@ func (c *Collector) read(s Scope) *Snapshot {
 	if c.prevAt.IsZero() || secs <= 0 {
 		secs = 0 // first call: no rates yet
 	}
-	snap := &Snapshot{Version: version, At: now.Unix(), Scope: s}
+	snap := &Snapshot{Version: version, PidStart: true, At: now.Unix(), Scope: s}
 	fail := func(what string, err error) {
 		if err != nil {
 			snap.Errors = append(snap.Errors, what+": "+err.Error())
