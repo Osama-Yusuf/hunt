@@ -62,7 +62,8 @@ async fn status(path: &str) -> Option<(usize, Vec<String>)> {
 /// The first .env file in an ignored build folder, nearest the top. Not where packages and frameworks keep
 /// their own copies. A folder that can't be read is named itself: nobody knows what is in it
 fn env_in(root: &Path, dir: &str) -> Option<String> {
-    const COPIES: [&str; 3] = ["node_modules", ".venv", ".next"];
+    const COPIES: [&str; 4] = ["node_modules", ".venv", "venv", ".next"];
+    if root.join(dir).symlink_metadata().is_ok_and(|m| m.is_symlink()) { return None; } // only the link would go
     // ponytail: 20,000 entries a folder, so a huge target/ can't stall the list; an .env past that is missed
     let (mut todo, mut left) = (std::collections::VecDeque::from([dir.to_string()]), 20_000);
     while let Some(d) = todo.pop_front() {
@@ -312,5 +313,18 @@ mod tests {
         crate::sources::storage::MOUNTED.lock().unwrap().retain(|m| !m.starts_with(&w));
         remove(&l[0], &[]).await.unwrap();
         assert!(!w.exists());
+    }
+
+    #[test]
+    fn a_linked_build_folder_and_a_venv_keep_nothing() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (out, w) = (tmp.path().join("elsewhere"), tmp.path().join("w"));
+        std::fs::create_dir_all(w.join("build/venv/lib")).unwrap();
+        std::fs::create_dir_all(&out).unwrap();
+        std::fs::write(out.join(".env"), "x").unwrap();
+        std::fs::write(w.join("build/venv/lib/.env"), "x").unwrap();
+        std::os::unix::fs::symlink(&out, w.join("target")).unwrap();
+        std::os::unix::fs::symlink("/nowhere", w.join("dist")).unwrap();
+        for d in ["target", "dist", "build"] { assert_eq!(env_in(&w, d), None, "{d}"); }
     }
 }

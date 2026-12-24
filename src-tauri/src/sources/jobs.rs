@@ -1140,7 +1140,9 @@ impl Jobs {
         if let (Some(path), Some(env)) = (p["managed"]["path"].as_str(), d.get_mut("EnvironmentVariables").and_then(Value::as_object_mut)) { env.insert("PATH".into(), json!(path)); }
         backup(data, &format!("launchd.{label}"), &cur)?;
         make_dir(mkdir)?;
-        let loaded = matches!(self.live(&label, &path)?, Live::On { .. });
+        let live = self.live(&label, &path)?;
+        // one that was just turned off and is still ending stays off
+        let loaded = matches!(live, Live::On { .. }) && !self.stopping.lock().unwrap().contains(&label);
         if loaded {
             self.stop(&label)?;
             self.stopped(&label).map_err(|e| ApiErr::new(500, format!("Nothing was saved, and the job is off now: {}. Enable it again in a moment", e.msg)))?;
@@ -1469,8 +1471,9 @@ fn find_cmd(dir: &Path, days: u64) -> String {
 /// The cache cleaners a clean job can run: (id, tool, arguments). js/views/jobs.js shows the same list
 const CLEANERS: [(&str, &str, &str); 7] = [("pnpm", "pnpm", "store prune"), ("npm", "npm", "cache clean --force"), ("yarn", "yarn", "cache clean"), ("brew", "brew", "cleanup -s"), ("go", "go", "clean -cache"), ("pip", "pip3", "cache purge"), ("docker", "docker", "builder prune -f")];
 /// Only that one folder's contents, and only when it is there (a missing folder isn't a failure). -x with
-/// find's own -delete, never rm: a disk mounted in there, at any depth, keeps its files
-const XCODE_CLEAN: &str = r#"d="$HOME/Library/Developer/Xcode/DerivedData"; [ ! -d "$d" ] || /usr/bin/find -x "$d" -mindepth 1 -delete"#;
+/// find's own -delete, never rm: a disk mounted in there, at any depth, keeps its files.
+/// find exits 0 even when something stayed, so what it says decides
+const XCODE_CLEAN: &str = r#"d="$HOME/Library/Developer/Xcode/DerivedData"; [ ! -d "$d" ] || { e=$(/usr/bin/find -x "$d" -mindepth 1 -delete 2>&1); [ -z "$e" ] || { echo "$e" >&2; false; }; }"#;
 
 /// Several cleaners in a row: each runs even when one before it failed, then a summary line,
 /// and the exit is non-zero when any failed. One cleaner runs as itself
@@ -1851,6 +1854,9 @@ mod tests {
         assert!(st.lock().unwrap().from.is_some());
         *st.lock().unwrap() = Launchd { from: Some(path), lingers: usize::MAX, ..Default::default() };
         assert!(toggle(false).unwrap_err().msg.contains("still hasn't"));
+        j.save(&data, &json!({ "id": id, "command": "other" })).unwrap();
+        assert!(std::fs::read_to_string(j.home.join("Library/LaunchAgents/com.t.a.plist")).unwrap().contains("other"));
+        assert!(st.lock().unwrap().dying, "saved, and not loaded again: it was turned off");
         std::fs::remove_dir_all(data.parent().unwrap()).unwrap();
     }
 
@@ -1872,6 +1878,24 @@ mod tests {
     #[test]
     fn the_xcode_clean_never_hands_a_mounted_disk_to_rm() {
         assert!(XCODE_CLEAN.contains("/usr/bin/find -x \"$d\" -mindepth 1 -delete") && !XCODE_CLEAN.contains("/bin/rm"), "{XCODE_CLEAN}");
+    }
+
+    #[test]
+    fn an_xcode_clean_that_left_something_says_so() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let locked = tmp.path().join("Library/Developer/Xcode/DerivedData/a");
+        std::fs::create_dir_all(&locked).unwrap();
+        std::fs::write(locked.join("f"), "x").unwrap();
+        let run = || std::process::Command::new("/bin/sh").args(["-c", XCODE_CLEAN]).env("HOME", tmp.path()).output().unwrap();
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o555)).unwrap();
+        let o = run();
+        assert!(!o.status.success() && !o.stderr.is_empty() && locked.join("f").exists());
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(run().status.success() && !locked.exists());
+        assert!(run().status.success(), "nothing to clean isn't a failure");
+        std::fs::remove_dir_all(tmp.path().join("Library")).unwrap();
+        assert!(run().status.success(), "nor is no Xcode");
     }
 
     #[test]
