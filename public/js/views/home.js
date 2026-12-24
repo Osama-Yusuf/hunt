@@ -55,7 +55,7 @@
     s.branch && `<span class="branch trunc">⎇ ${esc(s.branch)}</span>`,
   ].filter(Boolean).join('');
   const btn = (label, onclick, icon = '', cls = '') => `<button class="hbtn ${cls}" onclick="${onclick}">${icon}${label}</button>`;
-  const snoozeBtn = (it, ms = 3600000, label = 'Snooze 1h') => `<button class="hbtn ghost" title="Hide this for ${label === 'Dismiss' ? 'good' : 'an hour'}" onclick="HuntViews.home.snooze('${esc(it.id)}', ${ms})">${label === 'Dismiss' ? '' : ICON.snooze}${label}</button>`;
+  const snoozeBtn = (it, ms = 3600000, label = 'Snooze 1h') => `<button class="hbtn ghost" title="Hide this for ${label === 'Dismiss' ? 'good' : 'an hour'}" onclick="HuntViews.home.snooze(${js(it.id)}, ${ms})">${label === 'Dismiss' ? '' : ICON.snooze}${label}</button>`;
   const jumpBtn = s => HuntViews.coding?.canJump(s.pid) ? btn('Jump to it', `HuntViews.coding.jump('${s.pid}')`, ICON.jump, 'primary') : '';
   // an agent's way to its row: a quiet link under Jump, not a second button
   const agentLink = s => `${HuntViews.coding?.canOpenHere(s.pid) ? `<button class="link-btn hgo" onclick="HuntViews.coding.openHere('${s.pid}')">Open here</button>` : ''}${!tabShown('coding') ? '' : `<button class="link-btn hgo" data-key="g:${s.pid}" data-name="${esc(s.name || '')}" onclick="revealRow('coding', this.dataset.key, this.dataset.name)">Go to agents</button>`}`;
@@ -95,7 +95,7 @@
             ${kicker('Crash loop')}
             <div class="hcard-title"><b>${esc(s.name)}</b> keeps crashing and restarting</div>
             <div class="hcard-meta"><span class="trunc">${esc(s.pod ? `pod ${s.pod} · ${s.namespace}` : s.image)}</span><span class="trunc">${esc(s.status)}</span></div>
-            <div class="hcard-actions">${showBtn(s)}${s.pod ? '' : btn('Stop', `HuntViews.home.stopContainer('${s.id}', '${esc(s.name)}')`, ICON.stop, 'danger')}${snoozeBtn(it)}</div>
+            <div class="hcard-actions">${showBtn(s)}${s.pod ? '' : btn('Stop', `HuntViews.home.stopContainer(${js(s.id)}, ${js(s.name)})`, ICON.stop, 'danger')}${snoozeBtn(it)}</div>
           </div>
           <div class="hcard-viz"><div class="hval"><span></span><small> restarts</small></div>
             <div class="hdots"></div></div>
@@ -136,7 +136,7 @@
             <span class="hdone-quiet">
               ${HuntViews.coding?.canOpenHere(s.pid) ? ibtn('Open here', `HuntViews.coding.openHere('${s.pid}')`, ICON.term) : ''}
               ${!tabShown('coding') ? '' : ibtn('Go to agents', `revealRow('coding', this.dataset.key, this.dataset.name)`, ICON.list, `data-key="g:${s.pid}" data-name="${esc(s.name || '')}"`)}
-              ${ibtn('Dismiss', `HuntViews.home.snooze('${esc(it.id)}', ${7 * 86400000})`, ICON.x)}
+              ${ibtn('Dismiss', `HuntViews.home.snooze(${js(it.id)}, ${7 * 86400000})`, ICON.x)}
             </span>
             ${HuntViews.coding?.canJump(s.pid) ? `<button class="hjump" onclick="HuntViews.coding.jump('${s.pid}')">Jump to it${ICON.jump}</button>` : ''}
           </div>

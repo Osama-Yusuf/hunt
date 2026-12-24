@@ -1404,7 +1404,7 @@ test('crash cards distinguish restarts that share a snooze ID', () => {
   assert.ok(cards()[0] === second && cards()[1] === first);
   push(['first']);
   assert.equal(cards().length, 1);
-  run(first.querySelector('.ghost').getAttribute('onclick'));
+  run(first.querySelector('.ghost').getAttribute('onclick').replaceAll('&quot;', '"'));
   assert.equal(cards().length, 0);
   push(['second']);
   assert.equal(cards().length, 0);

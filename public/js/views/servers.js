@@ -214,7 +214,7 @@ const GROUP_MODES = ['none', 'project', 'session'];
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="16" rx="2"/><line x1="12" y1="4" x2="12" y2="20"/><line x1="12" y1="12" x2="21" y2="12"/></svg>
               Open tmux pane
             </button>` : ''}
-            <button onclick="${p.run ? `HuntRuns.log('${esc(p.run)}')` : `openLogs('${p.pid}', ${p.port})`}">
+            <button onclick="${p.run ? `HuntRuns.log(${js(p.run)})` : `openLogs('${p.pid}', ${p.port})`}">
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>
               View logs
             </button>
@@ -231,12 +231,12 @@ const GROUP_MODES = ['none', 'project', 'session'];
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
               Copy context for agent
             </button>
-            <button onclick="${p.run ? `HuntRuns.again('${esc(p.run)}','restart')` : `restartProcess('${p.pid}', ${p.startedAt ?? 'null'})`}">
+            <button onclick="${p.run ? `HuntRuns.again(${js(p.run)},'restart')` : `restartProcess('${p.pid}', ${p.startedAt ?? 'null'})`}">
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
               ${p.run ? 'Restart' : 'Restart (SIGHUP)'}
             </button>
             <div class="actions-divider"></div>
-            <button class="danger" onclick="${p.run ? `HuntRuns.stop('${esc(p.run)}')` : `killProcess('${p.pid}', ${p.startedAt ?? 'null'})`}">
+            <button class="danger" onclick="${p.run ? `HuntRuns.stop(${js(p.run)})` : `killProcess('${p.pid}', ${p.startedAt ?? 'null'})`}">
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="15" y1="9" x2="9" y2="15"/><line x1="9" y1="9" x2="15" y2="15"/></svg>
               ${p.run ? 'Stop server' : 'Kill process'}
             </button>

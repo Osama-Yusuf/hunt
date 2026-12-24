@@ -98,7 +98,7 @@
 
     const missing = d.muxes.filter(m => !m.available).map(m => m.label);
     const errors = d.muxes.filter(m => m.error).map(m => `${m.label}: ${m.error}`);
-    const seg = kinds.length > 1 ? `<div class="subtabs" role="tablist"><button role="tab" class="txt" aria-selected="${mux === 'all'}" title="All sessions  \u23251" onclick="HuntViews.sessions.setMux('all')">All</button>${kinds.map((k, i) => `<button role="tab" class="txt" aria-selected="${mux === k}" title="${esc(label(k))} sessions  \u2325${i + 2}" onclick="HuntViews.sessions.setMux('${esc(k)}')">${esc(label(k))}<span class="seg-n">${d.sessions.filter(s => s.mux === k).length}</span></button>`).join('')}</div>` : '';
+    const seg = kinds.length > 1 ? `<div class="subtabs" role="tablist"><button role="tab" class="txt" aria-selected="${mux === 'all'}" title="All sessions  \u23251" onclick="HuntViews.sessions.setMux('all')">All</button>${kinds.map((k, i) => `<button role="tab" class="txt" aria-selected="${mux === k}" title="${esc(label(k))} sessions  \u2325${i + 2}" onclick="HuntViews.sessions.setMux(${js(k)})">${esc(label(k))}<span class="seg-n">${d.sessions.filter(s => s.mux === k).length}</span></button>`).join('')}</div>` : '';
     const chips = seg || patterns.length ? `<div class="subbar">${seg}${patterns.length ? `<div class="patterns">${HuntPatterns.html('sessions', patterns)}</div>` : ''}</div>` : '';
     const regions = Live.regions();
     regions.render(view, chips + (list.length ? `
