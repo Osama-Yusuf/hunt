@@ -21,6 +21,8 @@ const NEEDS_YOU_AFTER: i64 = MIN; // a permission prompt answered at once never 
 const FINISHED_FOR: i64 = 15 * MIN;
 const FORGOTTEN_AFTER: i64 = 6 * 60 * MIN;
 const CRASH_RESTARTS: i64 = 3;
+const GAP: i64 = 15_000; // a reading older than this is from before the window closed or the Mac slept: a rate since then isn't now's
+const SLIVER: i64 = 900; // a rescan this soon after the last one keeps its rate, as the process table does
 const LIMIT_AT: f64 = 80.0; // % of a plan window used before Home warns (20% left)
 
 /// One reading of a process: when, CPU (% of a core), memory (MB)
@@ -82,18 +84,34 @@ fn truthy(v: &Value) -> bool {
 fn pid_str(v: &Value) -> String { v.as_str().map(String::from).unwrap_or_else(|| v.to_string()) }
 
 #[derive(Clone, Copy)]
-struct Total { t: i64, cpu: f64, mem: f64, mcpu: f64, mmem: f64 }
+struct Total { t: i64, cpu: f64, mem: f64, mcpu: Option<f64>, mmem: Option<f64> }
 #[derive(Clone, Copy)]
 struct Rate { t: i64, rx: f64, tx: f64 }
 
 #[derive(Default)]
-struct Net { iface: Option<String>, iface_at: i64, ts_ip: Option<String>, prev: Option<(i64, u64, u64)>, hist: Vec<Rate> }
+struct Net { iface: Option<String>, iface_at: i64, ts_ip: Option<String>, prev: Option<(String, i64, u64, u64)>, hist: Vec<Rate> }
+
+impl Net {
+    /// The speed since the last reading of the same interface; 0 until there are two to measure between
+    fn read(&mut self, iface: &str, now: i64, rx: u64, tx: u64) -> Rate {
+        self.hist.retain(|h| now - h.t <= KEEP);
+        let same = self.prev.as_ref().filter(|p| p.0 == iface && (0..=GAP).contains(&(now - p.1))).map(|p| (p.1, p.2, p.3));
+        if let Some((t, prx, ptx)) = same {
+            if now - t >= SLIVER && rx >= prx && tx >= ptx {
+                let secs = (now - t) as f64 / 1000.0;
+                self.hist.push(Rate { t: now, rx: (rx - prx) as f64 / secs, tx: (tx - ptx) as f64 / secs });
+            }
+        }
+        if same.is_none_or(|(t, ..)| now - t >= SLIVER) { self.prev = Some((iface.into(), now, rx, tx)); }
+        self.hist.last().copied().filter(|h| same.is_some_and(|(t, ..)| h.t >= t)).unwrap_or(Rate { t: 0, rx: 0.0, tx: 0.0 })
+    }
+}
 
 #[derive(Default)]
 struct State {
     samples: HashMap<String, Vec<Sample>>,
     totals: Vec<Total>,
-    cpu: Option<CpuTicks>,
+    cpu: Option<(i64, CpuTicks, Option<f64>)>, // the last reading: when, and the load up to it
     net: Net,
 }
 
@@ -104,6 +122,15 @@ pub struct Home { st: Mutex<State>, pub top: crate::top::Top }
 struct Found { items: Vec<Value>, servers: usize, sum_cpu: f64, sum_mem: f64 }
 
 impl State {
+    /// The Mac's CPU load since the last reading; None until there are two to measure between
+    fn load(&mut self, now: i64, ticks: Option<CpuTicks>) -> Option<f64> {
+        if let Some((t, _, last)) = self.cpu { if (0..SLIVER).contains(&(now - t)) { return last; } }
+        let prev = self.cpu.filter(|p| now - p.0 <= GAP);
+        let load = prev.zip(ticks).and_then(|(p, t)| sys::cpu_percent(p.1, t));
+        self.cpu = ticks.map(|t| (now, t, load));
+        load
+    }
+
     fn record(&mut self, key: &str, cpu: f64, mem: f64, now: i64) -> Vec<Sample> {
         let list = self.samples.entry(key.to_string()).or_default();
         list.push(Sample { t: now, cpu, mem });
@@ -329,15 +356,15 @@ impl Home {
         let mut st = self.st.lock().unwrap();
         let f = st.rules(now, &procs, &ports, &agents, docker.as_ref(), limits.as_ref());
         // the whole Mac, like Activity Monitor: CPU load %, Memory Used, and the startup disk
-        let ticks = sys::cpu_ticks();
-        let mc = match (st.cpu, ticks) { (Some(p), Some(t)) => sys::cpu_percent(p, t), _ => None };
-        st.cpu = ticks;
+        let mc = st.load(now, sys::cpu_ticks());
         let mm = sys::memory_used_mb();
         let md = sys::disk("/").map(|(total, free)| json!({ "total": total, "free": free }));
-        st.totals.push(Total { t: now, cpu: f.sum_cpu, mem: f.sum_mem, mcpu: mc.unwrap_or(0.0), mmem: mm.unwrap_or(0.0) });
+        st.totals.push(Total { t: now, cpu: f.sum_cpu, mem: f.sum_mem, mcpu: mc, mmem: mm });
         st.totals.retain(|x| now - x.t <= KEEP);
         let status = |s: &str| agents.iter().filter(|a| a["state"].str_of("status") == s).count();
         let t = &st.totals;
+        // a reading that failed is left out, not drawn as zero
+        let machine = |f: fn(&Total) -> Option<f64>| spark(&t.iter().filter_map(f).collect::<Vec<_>>(), |x| *x);
         Ok(json!({
             "items": f.items,
             "vitals": {
@@ -346,11 +373,14 @@ impl Home {
                 "unknown": agents.iter().filter(|a| !truthy(&a["state"])).count(), // only Claude Code reports its state
                 "cpu": f.sum_cpu, "mem": f.sum_mem, "cpuSpark": spark(t, |x| x.cpu), "memSpark": spark(t, |x| x.mem),
                 "cores": sys::cores(), "totalMem": sys::total_memory() as f64 / 1048576.0,
-                "machine": { "cpu": mc, "mem": mm, "disk": md, "cpuSpark": spark(t, |x| x.mcpu), "memSpark": spark(t, |x| x.mmem) },
+                "machine": { "cpu": mc, "mem": mm, "disk": md, "cpuSpark": machine(|x| x.mcpu), "memSpark": machine(|x| x.mmem) },
                 "net": net,
             },
         }))
     }
+
+    /// One reading and no rate yet: the window just opened, or the Mac just woke
+    pub(super) fn warming(&self) -> bool { self.st.lock().unwrap().cpu.is_some_and(|c| c.2.is_none()) }
 
     /// Network speed of the interface the default route uses, from its byte counters.
     /// ponytail: one interface; traffic on a VPN that isn't the default route isn't counted.
@@ -367,14 +397,8 @@ impl Home {
         let n = &mut st.net;
         let Some(iface) = n.iface.clone() else { return Value::Null };
         let Some((rx, tx)) = sys::iface_bytes(&iface) else { return Value::Null };
-        if let Some((t, prx, ptx)) = n.prev { if rx >= prx && tx >= ptx {
-            let secs = match (now - t) as f64 / 1000.0 { 0.0 => 1.0, s => s };
-            n.hist.push(Rate { t: now, rx: (rx - prx) as f64 / secs, tx: (tx - ptx) as f64 / secs });
-            n.hist.retain(|h| now - h.t <= KEEP);
-        } }
-        n.prev = Some((now, rx, tx));
+        let last = n.read(&iface, now, rx, tx);
         let addrs = sys::ipv4_addrs();
-        let last = n.hist.last().copied().unwrap_or(Rate { t: 0, rx: 0.0, tx: 0.0 });
         json!({
             "iface": iface, "rx": last.rx, "tx": last.tx, "rxSpark": spark(&n.hist, |h| h.rx), "txSpark": spark(&n.hist, |h| h.tx),
             "lan": addrs.iter().find(|(name, _)| *name == iface).map(|(_, ip)| ip),
@@ -496,6 +520,31 @@ mod tests {
         let agents = [json!({ "pid": 3, "pids": [3, 5], "agent": "Codex", "cpu": 3, "memMB": 500, "ports": [3000], "startedAt": now_ms() })];
         let f = State::default().rules(now_ms(), &procs, &ports, &agents, None, None);
         assert_eq!((f.sum_mem, f.sum_cpu), (500.0, 3.0));
+    }
+
+    #[test]
+    fn cpu_load_is_nows_not_the_average_since_the_window_closed() {
+        let mut st = State::default();
+        let t = |busy, all| Some(CpuTicks { busy, all });
+        assert_eq!(st.load(0, t(0, 1000)), None);
+        assert_eq!(st.load(5000, t(5000, 11_000)), Some(50.0));
+        assert_eq!(st.load(5200, t(5200, 11_200)), Some(50.0), "a rescan right after keeps the last whole window");
+        assert_eq!(st.load(10_000, t(6000, 21_000)), Some(10.0), "and the next one measures from it");
+        assert_eq!(st.load(3_600_000, t(900_000, 1_000_000)), None, "an hour closed");
+        assert_eq!(st.load(3_605_000, t(901_000, 1_010_000)), Some(10.0));
+    }
+
+    #[test]
+    fn network_speed_never_spans_a_gap_or_two_interfaces() {
+        let mut n = Net::default();
+        let mut read = |iface: &str, now, rx| n.read(iface, now, rx, 0).rx;
+        assert_eq!(read("en0", 0, 1_000_000), 0.0);
+        assert_eq!(read("en0", 5000, 6_000_000), 1_000_000.0);
+        assert_eq!(read("en0", 5100, 6_500_000), 1_000_000.0, "a rescan right after keeps the last whole window");
+        assert_eq!(read("en7", 10_000, 900_000_000_000), 0.0, "another interface counts from its own start");
+        assert_eq!(read("en7", 15_000, 900_000_500_000), 100_000.0);
+        assert_eq!(read("en7", 3_615_000, 990_000_000_000), 0.0, "asleep for an hour");
+        assert_eq!(read("en7", 3_620_000, 990_000_500_000), 100_000.0);
     }
 
     #[test]
