@@ -67,6 +67,18 @@ fn action_label(a: &str) -> Option<&'static str> {
 fn bad(msg: impl Into<String>) -> ApiErr { ApiErr::bad(msg) }
 fn re(p: &str) -> regex_lite::Regex { regex_lite::Regex::new(p).unwrap() }
 
+/// A process action's target. The page sends `pid:start`, so a pid that went to another process
+/// since is refused. Agents from before `pidStart` only know the pid: for them this look is the check.
+fn process_target<'a>(target: &'a str, snap: &Value) -> ApiResult<&'a str> {
+    let Some((pid, start)) = target.split_once(':') else { return Ok(target) };
+    let start: i64 = start.parse().map_err(|_| bad("Invalid process"))?;
+    let now = ["processes", "ports"].iter().flat_map(|k| snap[*k].as_array().into_iter().flatten())
+        .find(|p| p["pid"].as_i64().is_some_and(|n| n.to_string() == pid)).and_then(|p| p["start"].as_i64()).filter(|s| *s > 0);
+    // the agent works it out from its clock, so two readings can be a second or two apart
+    if now.is_some_and(|s| (s - start).abs() > 2) { return Err(ApiErr::gone("That process has ended, and its PID now belongs to another one")); }
+    Ok(if snap["pidStart"] == true { target } else { pid })
+}
+
 pub fn key_code(fp: &str) -> String {
     let s: String = fp.chars().take(16).collect::<String>().to_uppercase();
     s.as_bytes().chunks(4).map(|c| String::from_utf8_lossy(c).into_owned()).collect::<Vec<_>>().join(" ")
@@ -129,6 +141,7 @@ pub fn clean(b: &Value) -> Option<Value> {
     let b = obj(b)?;
     let mut o = Map::new();
     o.insert("updater".into(), json!(b["updater"] == json!(true)));
+    o.insert("pidStart".into(), json!(b["pidStart"] == json!(true)));
     o.insert("huntAgent".into(), json!(b["binary"] == "hunt-agent"));
     o.insert("legacyInstall".into(), json!(b["legacyInstall"] == true || b["binary"] == crate::migration::OLD_AGENT || b["binary"].is_null()));
     o.insert("version".into(), bounded_text(&b["version"], 32));
@@ -368,7 +381,10 @@ impl AgentReleaseCache {
 
 #[derive(Default)]
 pub struct Machines {
-    paired: Mutex<Option<Arc<[Value]>>>,
+    paired: Arc<Mutex<Option<Arc<[Value]>>>>,
+    /// machines waiting to pair, by id: the attempt under way, and what the last one said
+    pairing: Mutex<HashMap<String, tokio::task::JoinHandle<()>>>,
+    notes: Arc<Mutex<HashMap<String, String>>>,
     master: Mutex<Option<Arc<Master>>>,
     live: Mutex<HashMap<String, Live>>,
     agent_release: Arc<Mutex<AgentReleaseCache>>,
@@ -490,6 +506,9 @@ async fn call(client: &reqwest::Client, m: &Value, method: &str, path: &str, bod
     Ok(Resp { status, body: serde_json::from_slice(&raw).ok(), peer })
 }
 
+/// A certificate's name holds 64 characters; openssl refuses a longer one, and some networks give long hostnames
+fn subject(host: &str) -> String { format!("/CN={}", format!("hunt-master {host}").chars().take(64).collect::<String>()) }
+
 const SSH: &str = r"^[a-zA-Z0-9_][a-zA-Z0-9_.@:-]{0,127}$";
 const SESSION: &str = r"^[a-zA-Z0-9_][a-zA-Z0-9_.:-]{0,63}$";
 const HOST: &str = r"^[a-zA-Z0-9]([a-zA-Z0-9.-]{0,251}[a-zA-Z0-9])?$|^\[?[0-9a-fA-F:.]+\]?$";
@@ -513,7 +532,7 @@ impl Machines {
             let (k, ce) = (p.key.to_string_lossy().into_owned(), p.cert.to_string_lossy().into_owned());
             let r = run("/usr/bin/openssl", &["req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1",
                 "-pkeyopt", "ec_param_enc:named_curve", "-nodes", // LibreSSL's default spells the curve out, which Go rejects
-                "-keyout", &k, "-out", &ce, "-days", "7300", "-subj", &format!("/CN=hunt-master {}", hostname())], secs(10)).await;
+                "-keyout", &k, "-out", &ce, "-days", "7300", "-subj", &subject(&hostname())], secs(10)).await;
             if r.code != 0 { return Err(ApiErr::new(500, format!("Could not create Hunt's key: {}", r.stderr))); }
         }
         use std::os::unix::fs::PermissionsExt;
@@ -576,7 +595,7 @@ impl Machines {
 
     /// A pending machine: try to pair. Succeeds once the agent is installed and reachable.
     /// Ok(None) = paired; Ok(Some(note)) = not yet.
-    async fn try_pair(&self, master: &Master, m: &mut Value) -> ApiResult<Option<String>> {
+    async fn try_pair(master: &Master, m: &mut Value) -> ApiResult<Option<String>> {
         let token = m.str_of("token").to_string();
         let client = pin::client(master, None).map_err(|e| ApiErr::new(500, e))?;
         let hint: String = token.chars().take(8).collect();
@@ -622,37 +641,54 @@ impl Machines {
         version
     }
 
+    /// One attempt at a time for each machine that isn't paired yet, apart from the scan: a host that
+    /// doesn't answer holds up nothing, and an attempt saves its own result, as the token works once.
+    fn pair_pending(&self, c: &Ctx, master: &Arc<Master>, list: &[Value]) {
+        let waiting: Vec<&Value> = list.iter().filter(|m| !has(m, "agentFp")).collect();
+        let known = |id: &String| waiting.iter().any(|m| m.str_of("id") == id);
+        self.notes.lock().unwrap().retain(|id, _| known(id));
+        let mut tasks = self.pairing.lock().unwrap();
+        tasks.retain(|_, t| !t.is_finished());
+        for m in waiting {
+            let id = m.str_of("id").to_string();
+            if tasks.contains_key(&id) { continue; }
+            let (before, mut m) = (m.clone(), m.clone());
+            let (master, data, paired, notes) = (master.clone(), c.data.clone(), self.paired.clone(), self.notes.clone());
+            tasks.insert(id.clone(), tokio::spawn(async move {
+                let note = match Self::try_pair(&master, &mut m).await {
+                    Ok(None) => {
+                        let mut paired = paired.lock().unwrap();
+                        let mut list = load(&data);
+                        merge_pairings(&mut list, vec![(before, m)]);
+                        save_locked(&data, &list, &mut paired).err().map(|e| e.msg)
+                    }
+                    Ok(note) => note,
+                    Err(e) => Some(e.msg),
+                };
+                let mut notes = notes.lock().unwrap();
+                match note { Some(n) => { notes.insert(id, n); } None => { notes.remove(&id); } }
+            }));
+        }
+    }
+
     pub async fn scan(&self, c: &Ctx) -> ApiResult<Value> {
         if c.demo { let mut d = c.demo_data.get("machines"); d["demo"] = json!(true); return Ok(d); }
         let master = self.master(c).await?;
         let mut list = load(&c.data);
         let now = now_ms();
-        // pending machines pair first (rare, and pairing writes the list)
-        let mut pending: HashMap<String, String> = HashMap::new();
-        let mut results = Vec::new();
-        for m in list.iter_mut().filter(|m| !has(m, "agentFp")) {
-            let before = m.clone();
-            match self.try_pair(&master, m).await? {
-                Some(note) => { pending.insert(m.str_of("id").to_string(), note); }
-                None if *m != before => results.push((before, m.clone())),
-                None => {}
-            }
+        self.pair_pending(c, &master, &list);
+        let polls: Vec<_> = list.iter().filter(|m| has(m, "agentFp") && m["confirmed"] != json!(false)).map(|m| self.poll(&master, m, now)).collect();
+        if polls.is_empty() {
+            let tasks: Vec<_> = self.pairing.lock().unwrap().drain().map(|(_, t)| t).collect();
+            futures_util::future::join_all(tasks).await; // nobody else is waiting for this scan
         }
-        if !results.is_empty() {
-            let mut paired = self.paired.lock().unwrap();
-            list = load(&c.data);
-            merge_pairings(&mut list, results);
-            save_locked(&c.data, &list, &mut paired)?;
-        }
-        let polls = list.iter().filter(|m| has(m, "agentFp") && m["confirmed"] != json!(false)).map(|m| self.poll(&master, m, now));
         futures_util::future::join_all(polls).await;
-        if let Some(current) = self.paired.lock().unwrap().as_deref() {
-            for m in &mut list {
-                if let Some(saved) = current.iter().find(|v| v["id"] == m["id"]) {
-                    m["portPins"] = saved["portPins"].clone();
-                }
-            }
+        let saved = load(&c.data); // what paired, or was pinned, meanwhile
+        for m in &mut list {
+            let Some(s) = saved.iter().find(|s| s["id"] == m["id"]) else { continue };
+            if has(m, "agentFp") { m["portPins"] = s["portPins"].clone(); } else { *m = s.clone(); }
         }
+        let pending = self.notes.lock().unwrap().clone();
         let out: Vec<Value> = list.iter().map(|m| self.entry(c, &master, m, pending.get(m.str_of("id")), now)).collect();
         let latest = if out.iter().any(|m| m["snap"]["version"].is_string()) { self.latest_agent_version(c) } else { None };
         Ok(json!({ "masterFp": master.fp, "machines": out, "latestAgentVersion": latest }))
@@ -933,6 +969,8 @@ impl Machines {
         let label = action_label(action).ok_or_else(|| bad("Unknown action"))?;
         if !has(&m, "agentFp") || m["scope"]["actions"] != json!(true) { return Err(ApiErr::new(403, format!("{} doesn't allow actions", m.str_of("name")))); }
         let target = match &p["target"] { Value::Null => String::new(), Value::String(s) => s.clone(), v => v.to_string() };
+        let snap = self.live.lock().unwrap().get(m.str_of("id")).and_then(|l| l.snap.clone()).unwrap_or(Value::Null);
+        let target = if action.starts_with("process") { process_target(&target, &snap)?.to_string() } else { target };
         let prune = action.starts_with("docker-prune-");
         if prune && (!target.is_empty() || m["scope"]["containers"] != json!(true)) { return Err(bad("Cleanup requires shared containers and an empty target")); }
         let nonce = random_hex(16);
@@ -940,10 +978,10 @@ impl Machines {
         let text = format!("{}\n{}\n{action}\n{target}\n{nonce}\n{expires}", crate::migration::ACTION_DOMAIN, m.str_of("agentFp"));
         // the Touch ID prompt describes what is actually signed: the caller's label never reaches it
         let what = {
-            let live = self.live.lock().unwrap();
-            let s = live.get(m.str_of("id")).and_then(|l| l.snap.clone()).unwrap_or(Value::Null);
+            let s = &snap;
             let empty = vec![];
             if prune || action == "agent-update" { String::new() } else if action.starts_with("process") {
+                let target = target.split(':').next().unwrap_or("");
                 let name = s["processes"].as_array().unwrap_or(&empty).iter().find(|x| x["pid"].as_i64().is_some_and(|pid| pid.to_string() == target)).map(|x| x.str_of("name").to_string()).filter(|x| !x.is_empty());
                 format!("{} (pid {target})", name.unwrap_or("process".into()))
             } else if action.starts_with("stack") { format!("stack {target}") } else {
@@ -1227,7 +1265,7 @@ fn attention(m: &Value, st: &mut Live, status: &str, now: i64) -> Vec<Value> {
     let arr = |k: &str| s[k].as_array().unwrap_or(&empty).clone();
     for p in arr("processes") {
         let l = st.procs.get(&format!("{}:{}", p["pid"], p.str_of("name"))).cloned().unwrap_or_default();
-        let subject = json!({ "pid": p["pid"], "name": p["name"], "user": p["user"] });
+        let subject = json!({ "pid": p["pid"], "name": p["name"], "user": p["user"], "start": p["start"] });
         let seen = unbroken(&l, |x| x.t);
         if let Some(r) = runaway(seen, now) {
             add("cpu", "critical", p["pid"].to_string(), json!({ "subject": subject, "since": r.since, "value": r.value, "spark": l.iter().map(|x| x.cpu.round() as i64).collect::<Vec<_>>() }));
@@ -1279,7 +1317,7 @@ fn coding(st: &mut Live, procs: &[Value], now: i64, add: &mut impl FnMut(&str, &
             a.idle_since.get_or_insert(now);
         }
         let a = *a;
-        let subject = json!({ "pid": p["pid"], "name": p["name"], "user": p["user"], "mem": p["mem"] });
+        let subject = json!({ "pid": p["pid"], "name": p["name"], "user": p["user"], "mem": p["mem"], "start": p["start"] });
         if let Some(f) = a.finished_at.filter(|f| now - f < 30 * MIN) { add("finished", "done", format!("{}:{f}", p["pid"]), json!({ "subject": subject, "since": f })); }
         if let Some(i) = a.idle_since.filter(|i| now - i >= 2 * 60 * MIN) { add("idle-agent", "tidy", p["pid"].to_string(), json!({ "subject": subject, "since": i })); }
     }
@@ -1294,6 +1332,16 @@ mod tests {
         assert_eq!(super::action_label("agent-update-extra"), None);
     }
     use super::*;
+
+    #[test]
+    fn process_actions_name_the_process_you_saw() {
+        let snap = |new: bool| clean(&json!({ "pidStart": new, "processes": [{ "pid": 7, "start": 1000 }, { "pid": 8 }], "ports": [{ "pid": 9, "start": 500 }] })).unwrap();
+        let sent = |target: &'static str, new| process_target(target, &snap(new)).ok();
+        assert_eq!([sent("7:1000", true), sent("7:1002", true), sent("9:500", true), sent("5:1", true)], [Some("7:1000"), Some("7:1002"), Some("9:500"), Some("5:1")]);
+        assert_eq!([sent("7:1000", false), sent("8:3", false), sent("5:1", false)], [Some("7"), Some("8"), Some("5")], "an older agent takes the pid alone");
+        assert_eq!([sent("7:900", true), sent("7:900", false), sent("9:900", false), sent("7:", true), sent("7:1:2", true)], [None; 5]);
+        assert_eq!(sent("8", true), Some("8"), "no start known");
+    }
 
     #[test]
     fn polls_share_one_refresh_and_return_the_cached_version() {
@@ -1651,6 +1699,70 @@ mod tests {
         };
         assert_eq!(types(&[840, 837, 3, 0]), Vec::<String>::new(), "two short looks, 14 minutes apart");
         assert_eq!(types(&(0..=14).rev().map(|m| m * 60).collect::<Vec<_>>()), ["cpu", "pressure", "busy"], "read every minute with no page open");
+    }
+
+    #[test]
+    fn a_long_hostname_still_fits_a_certificate() {
+        assert_eq!(subject("mac.local"), "/CN=hunt-master mac.local");
+        assert_eq!(subject(&"h".repeat(200)).len(), "/CN=".len() + 64);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn machines_that_never_answer_hold_up_nothing() {
+        use rustls::pki_types::{pem::PemObject, CertificateDer, PrivateKeyDer};
+        use std::io::{Read, Write};
+        let dir = std::env::temp_dir().join(format!("pending-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let c = crate::state::test_ctx(&dir);
+        let src = &c.sources.machines;
+        let master = src.master(&c).await.map_err(|e| e.msg).unwrap();
+        let listen = || std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = |l: &std::net::TcpListener| l.local_addr().unwrap().port();
+        let (silent, agent) = ([listen(), listen()], listen());
+        let closed = port(&listen());
+        // an agent that holds the token
+        let (key, cert) = pin::tests::keypair(&dir, "agent", true);
+        let agent_fp = pin::pem_fingerprint(&cert).unwrap();
+        let config = Arc::new(rustls::ServerConfig::builder().with_no_client_auth().with_single_cert(vec![CertificateDer::from_pem_slice(cert.as_bytes()).unwrap()],
+            PrivateKeyDer::from_pem_slice(pin::normalize_key(&key).as_bytes()).unwrap()).unwrap());
+        let token = "ab".repeat(32);
+        let mut mac = Hmac::<Sha256>::new_from_slice(token.as_bytes()).unwrap();
+        mac.update(format!("{}{}|{}", crate::migration::PAIR_DOMAIN, agent_fp, master.fp).as_bytes());
+        let proof: String = mac.finalize().into_bytes().iter().map(|b| format!("{b:02x}")).collect();
+        let body = json!({ "agentFp": agent_fp, "proof": proof }).to_string();
+        let pending = |id: &str, port: u16| json!({ "id": id, "name": id, "host": "127.0.0.1", "port": port, "token": token, "scope": {}, "addedAt": 1 });
+        let list = json!([pending("silent1", port(&silent[0])), pending("silent2", port(&silent[1])), pending("ready", port(&agent)),
+            { "id": "paired", "name": "paired", "host": "127.0.0.1", "port": closed, "agentFp": "00", "scope": {}, "addedAt": 1 }]);
+        std::fs::write(paths(&dir).file, list.to_string()).unwrap();
+        std::thread::spawn(move || {
+            let mut tls = rustls::StreamOwned::new(rustls::ServerConnection::new(config).unwrap(), agent.accept().unwrap().0);
+            let (mut req, mut buf) = (vec![], [0u8; 1024]);
+            while !req.ends_with(b"}") { match tls.read(&mut buf) { Ok(n) if n > 0 => req.extend_from_slice(&buf[..n]), _ => break } }
+            let _ = tls.write_all(format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).as_bytes());
+            tls.conn.send_close_notify();
+            let _ = tls.flush();
+        });
+        let status = |v: &Value, id: &str| v["machines"].as_array().unwrap().iter().find(|m| m["id"] == id).unwrap().str_of("status").to_string();
+        let at = std::time::Instant::now();
+        let first = src.scan(&c).await.map_err(|e| e.msg).unwrap();
+        assert!(at.elapsed() < secs(2), "the paired machine waited {:?}", at.elapsed());
+        assert_eq!([status(&first, "silent1"), status(&first, "paired")], ["pending", "offline"]);
+        // the attempt saves its own result: the agent won't take the token twice
+        for _ in 0..100 {
+            if load(&dir).iter().any(|m| m["id"] == "ready" && has(m, "agentFp")) { break; }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        let next = src.scan(&c).await.map_err(|e| e.msg).unwrap();
+        assert_eq!([status(&next, "ready"), status(&next, "silent2")], ["confirm", "pending"]);
+        assert!(at.elapsed() < secs(8), "{:?}", at.elapsed());
+        // with nothing paired to keep waiting, both are asked at once and the answer is in this scan
+        std::fs::write(paths(&dir).file, json!([list[0], list[1]]).to_string()).unwrap();
+        let at = std::time::Instant::now();
+        let last = src.scan(&c).await.map_err(|e| e.msg).unwrap();
+        assert!(at.elapsed() < secs(7), "one after the other: {:?}", at.elapsed());
+        assert_ne!(last["machines"][0]["note"], "Waiting for the agent…");
+        drop(silent);
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
