@@ -52,11 +52,11 @@ try {
   const api = async (path, body) => { const r = await fetch(base + path, { headers, ...(body && { method: 'POST', body: JSON.stringify(body) }) }); if (!r.ok) throw new Error(`${path}: ${r.status} ${await r.text()}`); return r.json(); };
   const ping = JSON.stringify(await api('/api/ping'));
   check('answers', ping, '{"ok":true}', 'expected', ping === '{"ok":true}');
-  // nothing on the API or the socket answers without the key, or with a wrong one
+  // nothing on the API or the socket answers without the key, or with a wrong one (ping, which only says Hunt runs, is open)
   const wrong = cookie.replace(/=.*/, `=${'0'.repeat(64)}`);
   for (const [who, h] of [['no key', { origin: base }], ['a wrong key', { origin: base, cookie: wrong }]]) {
     const got = [];
-    for (const [method, path] of [['GET', '/api/ping'], ['GET', '/api/ports'], ['GET', '/api/settings'], ['PUT', '/api/settings'], ['POST', '/api/sources/home/top'], ['POST', `/api/kill/${pid}`]]) got.push((await fetch(base + path, { method, headers: h, ...(method !== 'GET' && { body: '{}' }) })).status);
+    for (const [method, path] of [['GET', '/api/ports'], ['GET', '/api/settings'], ['PUT', '/api/settings'], ['POST', '/api/sources/home/top'], ['POST', `/api/kill/${pid}`]]) got.push((await fetch(base + path, { method, headers: h, ...(method !== 'GET' && { body: '{}' }) })).status);
     check(`API with ${who}`, got.join(' '), '401 each', 'expected', got.every(s => s === 401));
     check(`WebSocket with ${who}`, await socket(h), 'refused', 'expected', await socket(h) === 'refused');
   }
