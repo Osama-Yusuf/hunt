@@ -339,3 +339,20 @@ test('a forbidden answer clears the context dot: the cluster is reachable', asyn
   v.pickContext();
   assert.doesNotMatch(ul.innerHTML, /k8s-dot/);
 });
+
+test('the Images total has a shared layer once, like docker system df', () => {
+  const regions = () => ({ render: (el, html) => { el.html = html; }, list: () => '' });
+  const image = (id, size, unique, containers) => ({ id, tags: [id], size, unique, containers });
+  const none = { count: 0, size: 0 };
+  const containers = { available: true, containers: [], stacks: [], volumes: [], imagesSize: 5.4e9, buildCache: { count: 0, size: 0 },
+    images: [image('a', 1.8e9, 100, 0), image('b', 1.8e9, 100, 0), image('c', 3.6e9, 3.6e9, 1)], reclaimable: { containers: none, images: none, dangling: none, volumes: none, build: none } };
+  const draw = hide => {
+    const t = load({ Hunt: { tab: 'containers', sourceData: { k8s: { kubectl: false }, containers } }, Live: { regions }, emptyHero: () => '',
+      HuntPatterns: { find: () => [], filter: (_, l) => l, on: () => null, html: () => '' } });
+    t.ctx.HuntRow.hidden.drop = (_, l) => l.filter(x => x.id !== hide);
+    t.v.render();
+    return t.view.html.match(/title="Images · ([^"]*?)  /)[1];
+  };
+  assert.equal(draw(), '3 · 5.4 GB');
+  assert.equal(draw('c'), '2 · 1.8 GB', 'hidden rows leave the total');
+});

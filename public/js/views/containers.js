@@ -63,6 +63,9 @@
     while (n >= 1000 && i < u.length - 1) { n /= 1000; i++; } // decimal units, like Docker
     return `${n < 10 && i ? n.toFixed(1) : Math.round(n)} ${u[i]}`;
   }
+  // Docker's own total has each layer once; the sizes added up have a shared layer once per image
+  const imagesSize = (raw, shown) => raw.imagesSize == null ? shown.reduce((n, i) => n + i.size, 0)
+    : raw.imagesSize - raw.images.filter(i => !shown.includes(i)).reduce((n, i) => n + i.unique, 0);
   const short = id => id.replace(/^sha256:/, '').slice(0, 12);
   const plural = (n, one, many = one + 's') => `${n} ${n === 1 ? one : many}`;
   const created = ts => ts ? `<span title="${new Date(ts).toLocaleString()}">${timeAgo(ts)}</span>` : '<span class="code">—</span>';
@@ -601,7 +604,7 @@
     const meta = {
       containers: `${d.containers.length} · ${bytes(d.containers.reduce((n, c) => n + c.size, 0))}`,
       stacks: `${(d.stacks || []).length} · ${(d.stacks || []).filter(s => s.running).length} running`,
-      images: `${d.images.length} · ${bytes(d.images.reduce((n, i) => n + i.size, 0))}`,
+      images: `${d.images.length} · ${bytes(imagesSize(raw, d.images))}`,
       volumes: `${d.volumes.length} · ${bytes(d.volumes.reduce((n, v) => n + Math.max(0, v.size), 0))}`,
       build: bytes(d.buildCache.size),
     };
