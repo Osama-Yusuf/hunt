@@ -2210,6 +2210,18 @@ test('names from a server never reach inline JS', async () => {
   assert.ok(menus >= 4, `${menus} menus`);
 });
 
+test('copied kubectl commands hold a hostile pod name as one word', async () => {
+  const { context } = dashboard();
+  const copied = [];
+  context.copyText = t => copied.push(t);
+  const c = { id: 'a', name: 'x', state: 'running', k8s: { pod: 'web; echo PWNED #', container: 'app$(id)', namespace: 'default' } };
+  context.Hunt.sourceData.containers = { available: true, k8sContext: 'orbstack', containers: [c] };
+  for (const b of context.HuntViews.containers.bulk([{ kind: 'container', raw: c }]).filter(b => b && b.label.startsWith('Copy'))) await b.run();
+  assert.equal(copied.length, 2);
+  for (const t of copied) assert.ok(t.includes(`'web; echo PWNED #'`), t);
+  assert.ok(copied[0].includes(`'app$(id)'`), copied[0]);
+});
+
 test('socket routes snapshots and updates, shows disconnect and reconnects after 2s', () => {
   const { context, document, timers } = dashboard();
   const sockets = connectDashboard(context), socket = sockets[0];
