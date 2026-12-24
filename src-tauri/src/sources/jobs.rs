@@ -103,11 +103,13 @@ pub struct Jobs { last: Mutex<Vec<Value>>, plists: Mutex<Cache>, names: Mutex<Ca
     pub bins: Option<PathBuf>,
     /// held across every crontab read-modify-write so two edits can't drop each other's line
     cron_lock: Mutex<()>,
+    /// labels told to stop that launchd hasn't let go of yet: they look loaded, but won't be
+    stopping: Mutex<HashSet<String>>,
     /// held across every change to the list of jobs recipes made
     recipe_lock: Mutex<()> }
 
 impl Default for Jobs {
-    fn default() -> Self { Jobs { last: Default::default(), plists: Default::default(), names: Default::default(), runner: Box::new(real_run), tryer: std::sync::Arc::new(real_try), #[cfg(test)] bins: None, home: home(), cron_lock: Default::default(), recipe_lock: Default::default() } }
+    fn default() -> Self { Jobs { last: Default::default(), plists: Default::default(), names: Default::default(), runner: Box::new(real_run), tryer: std::sync::Arc::new(real_try), #[cfg(test)] bins: None, home: home(), cron_lock: Default::default(), stopping: Default::default(), recipe_lock: Default::default() } }
 }
 
 fn real_run(file: &str, args: &[&str], stdin: Option<&str>) -> Out {
@@ -743,17 +745,23 @@ impl Jobs {
 
     fn call(&self, file: &str, args: &[&str], stdin: Option<&str>) -> ApiResult<Out> { checked(file, args, (self.runner)(file, args, stdin)) }
 
-    /// Is the job in launchd right now (not what the last scan saw), and is it running. launchd goes by
-    /// label alone: Err when it's another plist, a copy with the same label, that is loaded
-    fn live(&self, label: &str, path: &Path) -> ApiResult<(bool, bool)> {
+    /// What launchd has under this label, None when nothing. Anything but its plain "Could not find
+    /// service" (a timeout, output Hunt can't read) says nothing about the job, so it's an error
+    fn printed(&self, label: &str) -> ApiResult<Option<String>> {
         let o = (self.runner)(LAUNCHCTL, &["print", &format!("{}/{label}", domain())], None);
-        if o.code != 0 { return Ok((false, false)); }
+        if o.code == 0 { return Ok(Some(o.stdout)); }
+        if o.stderr.contains("Could not find service") { self.stopping.lock().unwrap().remove(label); return Ok(None); }
+        Err(ApiErr::new(500, format!("Hunt couldn't tell whether the job is loaded: {}", if o.stderr.trim().is_empty() { "launchctl print failed" } else { o.stderr.trim() })))
+    }
+
+    /// Is the job in launchd right now (not what the last scan saw). launchd goes by label alone, so a
+    /// copy with the same label can be the one that's loaded
+    fn live(&self, label: &str, path: &Path) -> ApiResult<Live> {
+        let Some(out) = self.printed(label)? else { return Ok(Live::Off) };
         // a plist that's gone (renamed since) can't be another job's
-        let from = o.stdout.lines().find_map(|l| l.trim().strip_prefix("path = ")).and_then(|p| Path::new(p).canonicalize().ok());
-        if let Some(from) = from.filter(|f| path.canonicalize().is_ok_and(|p| p != *f)) {
-            return Err(ApiErr::new(409, format!("{} uses the same label and is the one that's loaded. Give one of them its own label first", from.display())));
-        }
-        Ok((true, o.stdout.contains("state = running")))
+        let from = out.lines().find_map(|l| l.trim().strip_prefix("path = ")).and_then(|p| Path::new(p).canonicalize().ok());
+        if let Some(from) = from.filter(|f| path.canonicalize().is_ok_and(|p| p != *f)) { return Ok(Live::Other(from)); }
+        Ok(Live::On { running: out.contains("state = running") })
     }
 
     /// bootout, where a job that's already gone counts as done
@@ -764,16 +772,23 @@ impl Jobs {
         }
     }
 
-    /// Wait for launchd to let go of a job after `stop`: loading it again before that fails
-    fn stopped(&self, label: &str) -> bool {
+    /// Wait for launchd to let go of a job after `stop`: until then it still looks loaded, and loading it again fails
+    fn stopped(&self, label: &str) -> ApiResult<()> {
+        self.stopping.lock().unwrap().insert(label.into());
         let end = std::time::Instant::now() + STOPS;
         loop {
-            if (self.runner)(LAUNCHCTL, &["print", &format!("{}/{label}", domain())], None).code != 0 { return true; }
-            if std::time::Instant::now() >= end { return false; }
+            let now = self.printed(label);
+            if matches!(now, Ok(None)) { return Ok(()); }
+            if std::time::Instant::now() >= end { return Err(now.err().unwrap_or_else(|| ApiErr::new(500, "It was told to stop and still hasn't"))); }
             std::thread::sleep(Duration::from_millis(100));
         }
     }
 }
+
+/// A job in launchd: `Other` is the plist loaded under its label instead
+enum Live { Off, On { running: bool }, Other(PathBuf) }
+
+fn other(from: &Path) -> ApiErr { ApiErr::new(409, format!("{} uses the same label and is the one that's loaded. Give one of them its own label first", from.display())) }
 
 fn checked(file: &str, args: &[&str], o: Out) -> ApiResult<Out> {
     {
@@ -1066,6 +1081,7 @@ impl Jobs {
                 let target = format!("{}/{label}", domain());
                 // a plist launchd won't take is no use on disk
                 if let Err(e) = self.call(LAUNCHCTL, &["enable", &target], None).and_then(|_| self.load(&path)) { let _ = self.write("user", &path, None); undo(); return Err(e); }
+                self.stopping.lock().unwrap().remove(label);
                 Ok(json!({}))
             }
             Some("cron") => {
@@ -1124,10 +1140,10 @@ impl Jobs {
         if let (Some(path), Some(env)) = (p["managed"]["path"].as_str(), d.get_mut("EnvironmentVariables").and_then(Value::as_object_mut)) { env.insert("PATH".into(), json!(path)); }
         backup(data, &format!("launchd.{label}"), &cur)?;
         make_dir(mkdir)?;
-        let loaded = self.live(&label, &path).is_ok_and(|l| l.0);
+        let loaded = matches!(self.live(&label, &path)?, Live::On { .. });
         if loaded {
             self.stop(&label)?;
-            if !self.stopped(&label) { return Err(ApiErr::new(500, "Nothing was saved, and the job is off now: it was told to stop and still hasn't. Enable it again once it has")); }
+            self.stopped(&label).map_err(|e| ApiErr::new(500, format!("Nothing was saved, and the job is off now: {}. Enable it again in a moment", e.msg)))?;
         }
         self.write_plist(&path, &d).and_then(|_| if loaded { self.load(&path) } else { self.lint(&path) }).map_err(|e| {
             // the old plist may be half-written: put it back as it was, then load it again
@@ -1202,9 +1218,17 @@ impl Jobs {
         let (label, path) = self.user_job(data, &j)?;
         // enable/disable also flip launchd's override so the choice survives a login
         let target = format!("{}/{label}", domain());
-        let loaded = self.live(&label, &path)?.0;
-        if on { self.call(LAUNCHCTL, &["enable", &target], None)?; if !loaded { self.load(&path)?; } }
-        else { if loaded { self.stop(&label)?; } self.call(LAUNCHCTL, &["disable", &target], None)?; }
+        let mut loaded = match self.live(&label, &path)? { Live::Other(from) => return Err(other(&from)), l => !matches!(l, Live::Off) };
+        if on {
+            // one on its way out only looks loaded
+            if self.stopping.lock().unwrap().contains(&label) { self.stopped(&label)?; loaded = false; }
+            self.call(LAUNCHCTL, &["enable", &target], None)?;
+            if !loaded { self.load(&path)?; }
+        } else {
+            if loaded { self.stop(&label)?; }
+            self.call(LAUNCHCTL, &["disable", &target], None)?;
+            if loaded { self.stopped(&label)?; }
+        }
         Ok(json!({}))
     }
 
@@ -1219,18 +1243,22 @@ impl Jobs {
         let (label, path) = self.user_job(data, j)?;
         let path = self.guard("user", &path)?;
         backup(data, &format!("launchd.{label}"), &std::fs::read(&path).map_err(io)?)?;
-        let live = self.live(&label, &path);
-        if live.as_ref().is_ok_and(|l| l.0) { self.stop(&label)?; }
+        let live = self.live(&label, &path)?;
+        if matches!(live, Live::On { .. }) { self.stop(&label)?; }
         self.write("user", &path, None)?;
         // no disabled override left for a future job with this label, unless a copy with it is still here
         let twin = |o: &Value| o["label"] == j["label"] && o["id"] != j["id"] && o["path"].as_str().is_some_and(|p| Path::new(p).exists());
-        if live.is_ok() && !self.last.lock().unwrap().iter().any(twin) { let _ = self.call(LAUNCHCTL, &["enable", &format!("{}/{label}", domain())], None); }
+        if !matches!(live, Live::Other(_)) && !self.last.lock().unwrap().iter().any(twin) { let _ = self.call(LAUNCHCTL, &["enable", &format!("{}/{label}", domain())], None); }
         Ok(json!({}))
     }
 
     pub fn run_now(&self, data: &Path, p: &Value) -> ApiResult<Value> {
         let (label, path) = self.user_job(data, &self.job(p)?)?;
-        if self.live(&label, &path)?.1 { return Err(ApiErr::bad("Already running")); }
+        match self.live(&label, &path)? {
+            Live::Other(from) => return Err(other(&from)),
+            Live::On { running: true } => return Err(ApiErr::bad("Already running")),
+            _ => {}
+        }
         self.call(LAUNCHCTL, &["kickstart", &format!("{}/{label}", domain())], None).map(|_| json!({}))
     }
 }
@@ -1440,8 +1468,9 @@ fn find_cmd(dir: &Path, days: u64) -> String {
 
 /// The cache cleaners a clean job can run: (id, tool, arguments). js/views/jobs.js shows the same list
 const CLEANERS: [(&str, &str, &str); 7] = [("pnpm", "pnpm", "store prune"), ("npm", "npm", "cache clean --force"), ("yarn", "yarn", "cache clean"), ("brew", "brew", "cleanup -s"), ("go", "go", "clean -cache"), ("pip", "pip3", "cache purge"), ("docker", "docker", "builder prune -f")];
-/// Only that one folder's contents, and only when it is there (a missing folder isn't a failure)
-const XCODE_CLEAN: &str = r#"d="$HOME/Library/Developer/Xcode/DerivedData"; [ ! -d "$d" ] || /usr/bin/find "$d" -mindepth 1 -maxdepth 1 -exec /bin/rm -rfx {} +"#;
+/// Only that one folder's contents, and only when it is there (a missing folder isn't a failure). -x with
+/// find's own -delete, never rm: a disk mounted in there, at any depth, keeps its files
+const XCODE_CLEAN: &str = r#"d="$HOME/Library/Developer/Xcode/DerivedData"; [ ! -d "$d" ] || /usr/bin/find -x "$d" -mindepth 1 -delete"#;
 
 /// Several cleaners in a row: each runs even when one before it failed, then a summary line,
 /// and the exit is non-zero when any failed. One cleaner runs as itself
@@ -1658,7 +1687,7 @@ mod tests {
         let home = root.join("home").canonicalize().unwrap();
         let c = calls.clone();
         let tryer: Tryer = std::sync::Arc::new(move |s, t| { c.lock().unwrap().push(format!("/bin/sh -c {s} ({t}s)")); Out::default() });
-        (Jobs { last: Default::default(), plists: Default::default(), names: Default::default(), runner, tryer, bins: None, home, cron_lock: Default::default(), recipe_lock: Default::default() }, root.join("data"), calls, cron)
+        (Jobs { last: Default::default(), plists: Default::default(), names: Default::default(), runner, tryer, bins: None, home, cron_lock: Default::default(), stopping: Default::default(), recipe_lock: Default::default() }, root.join("data"), calls, cron)
     }
 
     mod recipe_tests {
@@ -1701,7 +1730,7 @@ mod tests {
         j.run_now(&data, &json!({ "id": id })).unwrap();
         j.delete(&data, &json!({ "id": id })).unwrap();
         let print = format!("{LAUNCHCTL} print {d}/com.t.a");
-        assert_eq!(*calls.lock().unwrap(), [print.clone(), format!("{LAUNCHCTL} bootout {d}/com.t.a"), format!("{LAUNCHCTL} disable {d}/com.t.a"),
+        assert_eq!(*calls.lock().unwrap(), [print.clone(), format!("{LAUNCHCTL} bootout {d}/com.t.a"), format!("{LAUNCHCTL} disable {d}/com.t.a"), print.clone(),
             print.clone(), format!("{LAUNCHCTL} enable {d}/com.t.a"), format!("{PLUTIL} -lint {ps}"), format!("{LAUNCHCTL} bootstrap {d} {ps}"),
             print.clone(), format!("{LAUNCHCTL} kickstart {d}/com.t.a"), print.clone(), format!("{LAUNCHCTL} bootout {d}/com.t.a"), format!("{LAUNCHCTL} enable {d}/com.t.a")]);
         assert!(!path.exists());
@@ -1712,7 +1741,7 @@ mod tests {
     /// One launchd for the tests below: which plist is loaded, how many more `print`s still see a job told to
     /// stop, and how many `bootstrap`s fail. `plutil` reads the JSON the fake writes
     #[derive(Default)]
-    struct Launchd { from: Option<PathBuf>, lingers: usize, refuses: usize }
+    struct Launchd { from: Option<PathBuf>, lingers: usize, refuses: usize, mute: bool, dying: bool }
 
     fn launchd(tag: &str) -> (Jobs, PathBuf, Calls, Arc<Mutex<Launchd>>) {
         let (mut j, data, calls, _) = fake(tag, "", "");
@@ -1725,11 +1754,12 @@ mod tests {
             match (file, args[0]) {
                 (PLUTIL, "-convert") if args[1] == "xml1" => { std::fs::write(args[3], stdin.unwrap()).unwrap(); ok(String::new()) }
                 (PLUTIL, "-convert") => ok(std::fs::read_to_string(args[4]).unwrap()),
-                (LAUNCHCTL, "bootout") => { if st.lingers == 0 { st.from = None; } ok(String::new()) }
+                (LAUNCHCTL, "print") if st.mute => Out { code: -1, stdout: String::new(), stderr: "timed out after 10s".into() },
+                (LAUNCHCTL, "bootout") => { st.dying = true; if st.lingers == 0 { st.from = None; } ok(String::new()) }
                 (LAUNCHCTL, "bootstrap") if st.refuses > 0 || st.from.is_some() => { st.refuses = st.refuses.saturating_sub(1); Out { code: 5, stdout: String::new(), stderr: "Bootstrap failed: 5: Input/output error".into() } }
-                (LAUNCHCTL, "bootstrap") => { st.from = Some(args[2].into()); ok(String::new()) }
+                (LAUNCHCTL, "bootstrap") => { st.from = Some(args[2].into()); st.dying = false; ok(String::new()) }
                 (LAUNCHCTL, "print") => match st.from.clone() {
-                    Some(p) => { if st.lingers > 0 { st.lingers -= 1; if st.lingers == 0 { st.from = None; } } ok(format!("x = {{\n\tpath = {}\n\tstate = running\n}}", p.display())) }
+                    Some(p) => { if st.dying && st.lingers > 0 { st.lingers -= 1; if st.lingers == 0 { st.from = None; } } ok(format!("x = {{\n\tpath = {}\n\tstate = running\n}}", p.display())) }
                     None => Out { code: 113, stdout: String::new(), stderr: "Could not find service".into() },
                 },
                 _ => ok(String::new()),
@@ -1784,7 +1814,7 @@ mod tests {
     fn a_save_waits_for_the_job_to_stop_and_says_when_it_is_left_off() {
         let (j, data, _, st) = launchd("slowstop");
         let (path, id) = agent(&j, "com.t.a.plist");
-        let up = |lingers, refuses| *st.lock().unwrap() = Launchd { from: Some(path.clone()), lingers, refuses };
+        let up = |lingers, refuses| *st.lock().unwrap() = Launchd { from: Some(path.clone()), lingers, refuses, ..Default::default() };
         let save = |cmd: &str| j.save(&data, &json!({ "id": id, "command": cmd }));
         up(4, 0);
         save("serve2").unwrap();
@@ -1800,7 +1830,48 @@ mod tests {
         up(usize::MAX, 0);
         assert!(save("serve3").unwrap_err().msg.contains("the job is off now"));
         assert!(std::fs::read_to_string(&path).unwrap().contains("serve2"), "nothing was saved by any of them");
+        // enabling it then: refused while it still hangs on, loaded for real once it lets go
+        let on = || j.toggle(&data, &json!({ "id": id, "enable": true }));
+        assert!(on().unwrap_err().msg.contains("still hasn't"));
+        st.lock().unwrap().lingers = 3;
+        on().unwrap();
+        assert!(st.lock().unwrap().from.is_some());
         std::fs::remove_dir_all(data.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn disabling_waits_for_a_slow_job_so_enabling_it_loads_it() {
+        let (j, data, _, st) = launchd("slowoff");
+        let (path, id) = agent(&j, "com.t.a.plist");
+        let toggle = |on: bool| j.toggle(&data, &json!({ "id": id, "enable": on }));
+        *st.lock().unwrap() = Launchd { from: Some(path.clone()), lingers: 4, ..Default::default() };
+        toggle(false).unwrap();
+        assert!(st.lock().unwrap().from.is_none(), "gone by the time it says so");
+        toggle(true).unwrap();
+        assert!(st.lock().unwrap().from.is_some());
+        *st.lock().unwrap() = Launchd { from: Some(path), lingers: usize::MAX, ..Default::default() };
+        assert!(toggle(false).unwrap_err().msg.contains("still hasn't"));
+        std::fs::remove_dir_all(data.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn no_answer_from_launchd_is_not_a_job_that_isnt_loaded() {
+        let (j, data, calls, st) = launchd("mute");
+        let (path, id) = agent(&j, "com.t.a.plist");
+        *st.lock().unwrap() = Launchd { from: Some(path.clone()), mute: true, ..Default::default() };
+        let before = std::fs::read(&path).unwrap();
+        for r in [j.delete(&data, &json!({ "id": id })), j.save(&data, &json!({ "id": id, "command": "other" })), j.toggle(&data, &json!({ "id": id, "enable": false })), j.run_now(&data, &json!({ "id": id }))] {
+            assert!(r.unwrap_err().msg.contains("couldn't tell whether the job is loaded: timed out"));
+        }
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+        assert!(!calls.lock().unwrap().iter().any(|c| ["bootout", "able ", "kickstart", "xml1"].iter().any(|w| c.contains(w))));
+        std::fs::remove_dir_all(data.parent().unwrap()).unwrap();
+    }
+
+    /// Checked by hand on two small disk images, one mounted in DerivedData itself and one deeper: rm -x spares only the deeper one
+    #[test]
+    fn the_xcode_clean_never_hands_a_mounted_disk_to_rm() {
+        assert!(XCODE_CLEAN.contains("/usr/bin/find -x \"$d\" -mindepth 1 -delete") && !XCODE_CLEAN.contains("/bin/rm"), "{XCODE_CLEAN}");
     }
 
     #[test]
