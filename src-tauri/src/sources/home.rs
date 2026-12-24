@@ -545,6 +545,18 @@ mod tests {
     }
 
     #[test]
+    fn home_reads_fast_only_until_its_first_rate() {
+        let home = Home::default();
+        assert!(!home.warming(), "nothing read yet");
+        home.st.lock().unwrap().load(0, Some(CpuTicks { busy: 0, all: 1000 }));
+        assert!(home.warming());
+        home.st.lock().unwrap().load(1000, Some(CpuTicks { busy: 10, all: 2000 }));
+        assert!(!home.warming());
+        home.st.lock().unwrap().load(2000, None);
+        assert!(!home.warming(), "no counters to read: not a reason to keep asking");
+    }
+
+    #[test]
     fn network_speed_never_spans_a_gap_or_two_interfaces() {
         let mut n = Net::default();
         let mut read = |iface: &str, now, rx| n.read(iface, now, rx, 0).rx;

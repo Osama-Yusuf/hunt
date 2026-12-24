@@ -133,10 +133,18 @@ fn strays(listed: &[Listed], tops: &[usize], t: &crate::table::Table) -> HashMap
         let mut cur = p.ppid;
         for _ in 0..40 {
             if let Some(a) = of.iter().find(|a| a.0 == cur) { return Some((p.pid, (a.1, true))); }
-            match t.get(&cur) { Some(x) if x.ppid > 1 => cur = x.ppid, _ => break }
+            if cur <= 1 { break; }
+            // started by something outside the bundle (Xcode's compiler in a tmux build): that one's work, not the app's
+            cur = t.get(&cur).filter(|x| of.iter().any(|a| x.comm.starts_with(&a.2)))?.ppid;
         }
         (of.len() == 1).then(|| (p.pid, (of[0].1, false)))
     }).collect()
+}
+
+/// Which of an app's processes are its own, so force quit ends them. Never one launchd runs, whatever
+/// its path says: it may be a VM. The app's main process always is
+fn owns(app: &Listed, pid: &str, comm: &str, launchd: bool) -> bool {
+    pid == app.pid || !launchd && app.path.as_deref().is_some_and(|p| comm.starts_with(p))
 }
 
 unsafe extern "C" { fn responsibility_get_pid_responsible_for_pid(pid: libc::pid_t) -> libc::pid_t; }
@@ -276,7 +284,7 @@ impl Apps {
             // run by launchd, not by the app: counted like a service, so force quit leaves it (it may be a VM)
             let launchd = |pid: &str| num(pid).and_then(|p| strays.get(&p)).is_some_and(|s| !s.1);
             let own: HashSet<&str> = pids.iter().map(String::as_str)
-                .filter(|pid| *pid == a.pid || !launchd(pid) && a.path.as_deref().is_some_and(|ap| proc(pid).comm.starts_with(ap))).collect();
+                .filter(|pid| owns(a, pid, &proc(pid).comm, launchd(pid))).collect();
             // the XPC services macOS runs in its coalition for it alone: a WebKit app's page, GPU and
             // network processes. Its memory, as Activity Monitor's "<app> Web Content" is; never quit with it
             let service: HashSet<&str> = pids.iter().map(String::as_str).filter(|pid| !own.contains(pid) && (launchd(pid) || xpc(&proc(pid).comm))).collect();
@@ -456,10 +464,14 @@ mod tests {
         let listed = [app("10", "Chrome", &["11"]), app("20", "Chrome", &[]), app("30", "OrbStack", &[])];
         let t: crate::table::Table = [(10, 1, "Chrome.app/Contents/MacOS/Chrome"), (11, 10, "Chrome.app/Contents/Helpers/render"), (20, 1, "Chrome.app/Contents/MacOS/Chrome"),
             (21, 20, "Chrome.app/Contents/Helpers/render"), (22, 21, "Chrome.app/Contents/Helpers/gpu"), (23, 1, "Chrome.app/Contents/Helpers/crashpad"),
-            (30, 1, "OrbStack.app/Contents/MacOS/OrbStack"), (31, 1, "OrbStack.app/Contents/Helpers/vm"), (32, 1, "OrbStack.app.old/vm"), (33, 30, "../bin/zsh")]
+            (30, 1, "OrbStack.app/Contents/MacOS/OrbStack"), (31, 1, "OrbStack.app/Contents/Helpers/vm"), (32, 1, "OrbStack.app.old/vm"), (33, 30, "../bin/zsh"),
+            (40, 1, "../usr/bin/tmux"), (41, 40, "OrbStack.app/Contents/MacOS/bin/docker"), (42, 41, "OrbStack.app/Contents/MacOS/bin/docker-compose"), (43, 31, "OrbStack.app/Contents/Helpers/vm")]
             .into_iter().map(|(pid, ppid, c)| (pid, crate::table::Proc { pid, ppid, comm: format!("/Applications/{c}"), ..Default::default() })).collect();
-        assert_eq!(strays(&listed, &[0, 1, 2], &t), HashMap::from([(21, (1, true)), (22, (1, true)), (31, (2, false))]),
-            "the second Chrome's own, OrbStack's by launchd; whose crash handler 23 is can't be told");
+        assert_eq!(strays(&listed, &[0, 1, 2], &t), HashMap::from([(21, (1, true)), (22, (1, true)), (31, (2, false)), (43, (2, false))]),
+            "the second Chrome's own, OrbStack's by launchd; whose crash handler 23 is can't be told, and 41 is a shell's");
+        let vm = "/Applications/OrbStack.app/Contents/Helpers/vm";
+        assert!(!owns(&listed[2], "31", vm, true), "force quit must never reach a VM launchd runs");
+        assert!(owns(&listed[2], "31", vm, false) && owns(&listed[2], "30", "", true) && !owns(&listed[2], "33", "/bin/zsh", false));
     }
 
     #[test]
