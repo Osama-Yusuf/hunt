@@ -149,7 +149,8 @@ mod tests {
         assert_eq!((p.ppid as i64, p.uid as i64, p.name.as_str()), (n(0), n(1), f[4]));
         assert_eq!(p.rss.unwrap() / 1024, n(2) as u64, "resident KB, idle process");
         let started = crate::util::now_ms() / 1000 - n(3);
-        assert!((p.started.unwrap() as i64 - started).abs() <= 1, "{} and {started}", p.started.unwrap());
+        // boot time, start and age are each cut to whole seconds
+        assert!((p.started.unwrap() as i64 - started).abs() <= 2, "{} and {started}", p.started.unwrap());
         assert_eq!(argv(pid).unwrap(), ["sleep", "60"]);
         assert_eq!(cwd(pid).unwrap(), std::env::current_dir().unwrap());
         assert_eq!(exe_path(pid).unwrap(), std::fs::canonicalize(sh("command -v sleep").trim()).unwrap().to_string_lossy());
