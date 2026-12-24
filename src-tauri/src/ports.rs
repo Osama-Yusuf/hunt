@@ -17,11 +17,13 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
 
 /// A process counts as active when it burned more than 2% CPU between two readings.
-/// ponytail: first sighting seeds from the lifetime average (cpu time / age), so a server that
-/// was busy yesterday but averaged under 2% looks idle since start. Upgrade: persist samples.
+/// ponytail: idle counts from when Hunt first saw it, so a restart starts the count again.
+/// Upgrade: persist samples.
 const ACTIVE_RATE: f64 = 0.02;
+/// Readings further apart than this had the Mac asleep between them: that time isn't idle time
+const UNSEEN: i64 = 60_000;
 
-struct Activity { cpu_sec: f64, at: i64, last_active: Option<i64> }
+struct Activity { cpu_sec: f64, at: i64, last_active: i64 }
 
 struct Tracked { streak: u32, missing: u32, entry: Value }
 
@@ -33,19 +35,36 @@ struct Tracking {
     scanned: bool,
 }
 
+/// tmux's panes by their shell's pid, as last read: when, and for which listeners
+#[derive(Default)]
+struct Panes { at: i64, of: Vec<i32>, by_pid: HashMap<i32, Value> }
+
+impl Panes {
+    /// A covered page's 1 s scans ask tmux again only for other listeners or after 5 s, as with the window closed
+    fn fresh(&self, of: &[i32], now: i64, watched: bool) -> bool { !watched && self.of == of && (0..5000).contains(&(now - self.at)) }
+}
+
 #[derive(Default)]
 pub struct Scanner {
     activity: Mutex<HashMap<i32, Activity>>,
+    hidden: Mutex<(Hidden, Hidden)>, // in the scan before, and in this one
     tracking: Mutex<Tracking>,
     versions: Mutex<HashMap<String, Option<String>>>, // exe path -> version; None while asking
     health: Mutex<HashMap<u16, String>>,
     probing: Mutex<HashSet<u16>>,
     users: Mutex<HashMap<u32, String>>,
+    panes: Mutex<Panes>,
     history: Mutex<(Vec<String>, i64)>, // the running ports' keys at the last write, and when
 }
 
-/// What the scan produced: every listener, and the confirmed ones the page shows
-pub struct Snapshot { pub timestamp: String, pub ports: Vec<Value> }
+/// Listening ports of the runtimes turned off in Settings
+pub type Hidden = HashSet<(u16, &'static str)>;
+
+/// What the scan produced: the confirmed listeners the page shows, and what Settings hides or just showed again
+pub struct Snapshot { pub timestamp: String, pub ports: Vec<Value>, pub hidden: Hidden }
+
+/// Hidden in Settings rather than started or stopped
+pub fn is_hidden(p: &Value, hidden: &Hidden) -> bool { hidden.iter().any(|(port, rt)| p["port"] == json!(port) && p["runtime"] == json!(rt)) }
 
 #[cfg(not(target_os = "macos"))]
 use crate::{other::libc, procs::left_behind, sys::user_name};
@@ -97,15 +116,13 @@ pub fn find_launcher(pid: i32, t: &Table) -> Option<(&'static str, String, i32)>
 }
 
 impl Scanner {
-    fn track_activity(&self, pid: i32, cpu_sec: f64, started_at: Option<i64>, now: i64) -> Option<i64> {
+    /// When it was last active, going only by the time Hunt watched it
+    fn track_activity(&self, pid: i32, cpu_sec: f64, now: i64) -> i64 {
         let mut map = self.activity.lock().unwrap();
-        let a = map.entry(pid).or_insert_with(|| {
-            let age = started_at.map(|s| (now - s) as f64 / 1000.0).unwrap_or(0.0);
-            let busy = age <= 0.0 || cpu_sec / age > ACTIVE_RATE;
-            Activity { cpu_sec, at: now, last_active: if busy { Some(now) } else { started_at } }
-        });
+        let a = map.entry(pid).or_insert(Activity { cpu_sec, at: now, last_active: now });
         if now - a.at >= 2000 { // ignore near-simultaneous polls
-            if (cpu_sec - a.cpu_sec) / ((now - a.at) as f64 / 1000.0) > ACTIVE_RATE { a.last_active = Some(now); }
+            if (cpu_sec - a.cpu_sec) / ((now - a.at) as f64 / 1000.0) > ACTIVE_RATE { a.last_active = now; }
+            else if now - a.at > UNSEEN { a.last_active += now - a.at; }
             a.cpu_sec = cpu_sec;
             a.at = now;
         }
@@ -132,7 +149,7 @@ impl Scanner {
     }
 
     /// Every listener with everything the page shows about it
-    async fn listeners(&self, t: &Table, settings: &Settings, runs: &[(i32, String)]) -> Vec<Value> {
+    async fn listeners(&self, t: &Table, settings: &Settings, runs: &[(i32, String)], watched: bool) -> Vec<Value> {
         let me = unsafe { libc::getuid() };
         let mut found: Vec<(i32, u16, bool, Option<std::net::IpAddr>)> = t.values()
             .filter(|p| p.uid == me && p.nfiles > 0)
@@ -147,19 +164,23 @@ impl Scanner {
         // the shell pid of each tmux pane -> where it lives
         let mut panes: HashMap<i32, Value> = HashMap::new();
         // a spawn per scan otherwise: only when a listener runs inside tmux
-        if found.iter().any(|(pid, _, _, _)| under_tmux(*pid, t)) {
+        let of: Vec<i32> = found.iter().map(|f| f.0).filter(|pid| under_tmux(*pid, t)).collect();
+        let kept = { let p = self.panes.lock().unwrap(); p.fresh(&of, now_ms(), watched).then(|| p.by_pid.clone()) };
+        if let Some(p) = kept { panes = p; } else if !of.is_empty() {
             if let Some(tmux) = find_bin("tmux") {
-                let o = run(&tmux, &["list-panes", "-a", "-F", "#{pane_pid}:#{window_index}:#{pane_index}:#{session_name}"], secs(3)).await;
+                let o = run(&tmux, &["-u", "list-panes", "-a", "-F", "#{pane_pid}:#{window_index}:#{pane_index}:#{session_name}"], secs(3)).await;
                 for l in o.stdout.lines() {
                     let mut it = l.splitn(4, ':');
                     let (Some(pid), Some(w), Some(p), Some(name)) = (it.next(), it.next(), it.next(), it.next()) else { continue };
                     if let Ok(pid) = pid.parse() { panes.insert(pid, json!({ "session": name, "target": format!("{name}:{w}.{p}") })); }
                 }
             }
+            *self.panes.lock().unwrap() = Panes { at: now_ms(), of, by_pid: panes.clone() };
         }
 
         let now = now_ms();
         let mut out = vec![];
+        let mut hidden = Hidden::new();
         let mut users = HashMap::new();
         for (pid, port, local, only) in found {
             let Some(proc_) = t.get(&pid) else { continue };
@@ -167,7 +188,7 @@ impl Scanner {
             let rt = identify_runtime(&command);
             // one started from here shows whatever it runs on
             let run = crate::sources::servers::owner(pid, t, runs);
-            if run.is_none() && (!settings.runtime_enabled(rt) || (rt == "other" && !show_other)) { continue; }
+            if run.is_none() && (!settings.runtime_enabled(rt) || (rt == "other" && !show_other)) { hidden.insert((port, rt)); continue; }
             let user = users.entry(proc_.uid).or_insert_with(|| self.users.lock().unwrap().entry(proc_.uid).or_insert_with(|| user_name(proc_.uid)).clone()).clone();
             let cwd = crate::procs::cwd(pid).map(|p| p.to_string_lossy().into_owned());
             let exe = crate::procs::exe_path(pid);
@@ -180,6 +201,7 @@ impl Scanner {
             if let Some(id) = run { e["run"] = json!(id); e["launcher"] = Value::Null; e["orphan"] = json!(false); }
             out.push(e);
         }
+        { let mut h = self.hidden.lock().unwrap(); *h = (std::mem::take(&mut h.1), hidden); }
         // forget pids that are gone
         self.activity.lock().unwrap().retain(|pid, _| t.contains_key(pid));
         out
@@ -202,7 +224,7 @@ impl Scanner {
             if let Some(x) = panes.get(&cur) { tmux = x.clone(); break; }
             match t.get(&cur) { Some(x) => cur = x.ppid, None => break }
         }
-        let last_active = p.cpu_sec.and_then(|c| self.track_activity(p.pid, c, p.started_at, now));
+        let last_active = p.cpu_sec.map(|c| self.track_activity(p.pid, c, now));
         let has_project = cwd.as_deref().is_some_and(|c| c != "/");
         let self_app = app_from_path(&p.comm).or_else(|| exe.as_deref().and_then(app_from_path)).map(String::from);
         let version = self.version(rt, exe.as_deref());
@@ -233,11 +255,12 @@ impl Scanner {
     }
 
     /// One scan: listeners, the 2-scan rule, health; returns the confirmed ports
-    pub async fn scan(&self, t: &Table, settings: &Settings, runs: &[(i32, String)]) -> Snapshot {
-        let results = self.listeners(t, settings, runs).await;
+    pub async fn scan(&self, t: &Table, settings: &Settings, runs: &[(i32, String)], watched: bool) -> Snapshot {
+        let results = self.listeners(t, settings, runs, watched).await;
         let now = now_ms();
         let pid_alive = |pid: i32| unsafe { libc::kill(pid, 0) == 0 || *libc::__error() == libc::EPERM };
         let health = self.health.lock().unwrap().clone();
+        let (before, shut) = self.hidden.lock().unwrap().clone();
         let mut g = self.tracking.lock().unwrap();
         let first = !g.scanned;
         let mut live = HashSet::new();
@@ -245,7 +268,7 @@ impl Scanner {
             let k = (p["pid"].as_str().and_then(|s| s.parse().ok()).unwrap_or(0), p["port"].as_u64().unwrap_or(0) as u16);
             live.insert(k);
             if !g.tracked.contains_key(&k) { g.order.push(k); }
-            let tr = g.tracked.entry(k).or_insert(Tracked { streak: if first { 1 } else { 0 }, missing: 0, entry: Value::Null }); // already up when Hunt started
+            let tr = g.tracked.entry(k).or_insert(Tracked { streak: if first || is_hidden(&p, &before) { 1 } else { 0 }, missing: 0, entry: Value::Null }); // already up when Hunt started, or shown again
             tr.streak += 1; tr.missing = 0; tr.entry = p;
         }
         let gone: Vec<_> = g.tracked.iter_mut().filter(|(k, _)| !live.contains(*k)).filter_map(|(k, tr)| {
@@ -271,7 +294,7 @@ impl Scanner {
         drop(g);
         for port in unprobed { self.probe(port); }
         self.record_history(&ports, settings, now);
-        Snapshot { timestamp: iso(now), ports }
+        Snapshot { timestamp: iso(now), ports, hidden: &before | &shut }
     }
 
     pub fn transient(&self, since: i64) -> Vec<Value> {
@@ -307,6 +330,9 @@ impl Scanner {
 
     /// History lives in the settings file; written when the set of running ports changes,
     /// and otherwise every 5 minutes to refresh lastSeen
+    /// After the page cleared some of it: the next scan writes what's running again
+    pub fn history_cleared(&self) { *self.history.lock().unwrap() = Default::default(); }
+
     fn record_history(&self, ports: &[Value], settings: &Settings, now: i64) {
         let key = |p: &Value| format!("{}:{}", p["port"], p["scriptPath"].as_str().map(String::from).unwrap_or_else(|| "null".into()));
         let mut keys: Vec<String> = ports.iter().map(key).collect();
@@ -379,6 +405,16 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_page_in_view_always_reads_tmux_again() {
+        let p = Panes { at: 10_000, of: vec![7], ..Default::default() };
+        assert!(p.fresh(&[7], 14_999, false));
+        assert!(!p.fresh(&[7], 14_999, true), "in view");
+        assert!(!p.fresh(&[7], 15_000, false), "old");
+        assert!(!p.fresh(&[7], 9_000, false), "the clock went back");
+        assert!(!p.fresh(&[7, 8], 11_000, false), "a new listener");
+    }
+
+    #[test]
     fn versions_from_banners() {
         assert_eq!(first_version("v22.11.0").as_deref(), Some("22.11.0"));
         assert_eq!(first_version("Python 3.12.4\n").as_deref(), Some("3.12.4"));
@@ -426,6 +462,63 @@ mod tests {
         s.reprobe(&[3000], false); // no probe: probing needs the app's state, which a test doesn't have
         assert_eq!(s.health().keys().collect::<Vec<_>>(), vec![&3000]);
         assert!(s.probing.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn idle_counts_only_what_hunt_watched() {
+        let s = Scanner::default();
+        const HOUR: i64 = 3_600_000;
+        assert_eq!(s.track_activity(1, 60.0, 0), 0, "up for days, but first seen now");
+        assert_eq!(s.track_activity(1, 60.0, 5000), 0);
+        assert_eq!(s.track_activity(1, 61.0, 10_000), 10_000);
+        assert_eq!(s.track_activity(1, 61.0, 15_000), 10_000);
+        assert_eq!(s.track_activity(1, 61.0, 15_000 + 30 * HOUR), 10_000 + 30 * HOUR, "asleep for 30 h, idle for 5 s");
+        assert_eq!(s.track_activity(1, 61.0, 20_000 + 30 * HOUR), 10_000 + 30 * HOUR);
+    }
+
+    #[cfg(target_os = "macos")] // nc's flags
+    #[tokio::test]
+    async fn turning_a_runtime_off_and_on_is_not_a_stop_and_a_start() {
+        let dir = tempfile::tempdir().unwrap();
+        let (settings, s) = (Settings::load(dir.path().join("settings.json")), Scanner::default());
+        let show = |on: bool| { settings.patch(&json!({ "showOtherProcesses": true, "runtimes": { "other": { "enabled": on } } })); };
+        let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        s.health.lock().unwrap().insert(port, "healthy".into()); // known, so no probe
+        // a process of its own: other tests listen in this one
+        let mut nc = std::process::Command::new("/usr/bin/nc").args(["-l", "127.0.0.1", &port.to_string()]).spawn().unwrap();
+        let pid = nc.id() as i32;
+        for _ in 0..100 { if !crate::fds::listening(pid, 64).is_empty() { break; } std::thread::sleep(std::time::Duration::from_millis(20)); }
+        let t = Table::from([(pid, Proc { pid, name: "nc".into(), uid: unsafe { libc::getuid() }, nfiles: 64, ..Default::default() })]);
+        let (mut seen, mut said) = (vec![], vec![]);
+        show(true);
+        let mut last = s.scan(&t, &settings, &[], true).await;
+        seen.push(last.ports.len());
+        for on in [false, true] {
+            show(on);
+            for _ in 0..3 {
+                let next = s.scan(&t, &settings, &[], true).await;
+                said.extend(crate::state::port_changes(&last.ports, &next.ports, &next.hidden));
+                last = next;
+            }
+            seen.push(last.ports.len());
+        }
+        let _ = nc.kill();
+        let _ = nc.wait();
+        assert_eq!(seen, [1, 0, 1]);
+        assert!(said.is_empty(), "{said:?}");
+    }
+
+    #[test]
+    fn a_running_port_returns_to_cleared_history() {
+        let dir = tempfile::tempdir().unwrap();
+        let (settings, s) = (Settings::load(dir.path().join("settings.json")), Scanner::default());
+        let p = json!({ "port": 3000, "scriptPath": "/a" });
+        s.record_history(&[p.clone()], &settings, 0);
+        settings.update(|s| s["history"] = json!([]));
+        s.history_cleared();
+        s.record_history(&[p], &settings, 1000);
+        s.record_history(&[], &settings, 2000);
+        assert_eq!(settings.get()["history"][0]["lastSeen"], json!(iso(2000)));
     }
 
     #[test]

@@ -67,7 +67,7 @@ pub fn ports(rows: Value) -> (Snapshot, HashMap<u16, String>) {
         p.as_object_mut().unwrap().remove("_health");
         p
     }).collect();
-    (Snapshot { timestamp: crate::ports::iso(now_ms()), ports }, health)
+    (Snapshot { timestamp: crate::ports::iso(now_ms()), ports, hidden: Default::default() }, health)
 }
 
 
