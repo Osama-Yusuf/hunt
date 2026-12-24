@@ -314,6 +314,9 @@ impl Scanner {
 
     /// History lives in the settings file; written when the set of running ports changes,
     /// and otherwise every 5 minutes to refresh lastSeen
+    /// After the page cleared some of it: the next scan writes what's running again
+    pub fn history_cleared(&self) { *self.history.lock().unwrap() = Default::default(); }
+
     fn record_history(&self, ports: &[Value], settings: &Settings, now: i64) {
         let key = |p: &Value| format!("{}:{}", p["port"], p["scriptPath"].as_str().map(String::from).unwrap_or_else(|| "null".into()));
         let mut keys: Vec<String> = ports.iter().map(key).collect();
@@ -477,6 +480,19 @@ mod tests {
         let _ = nc.wait();
         assert_eq!(seen, [1, 0, 1]);
         assert!(said.is_empty(), "{said:?}");
+    }
+
+    #[test]
+    fn a_running_port_returns_to_cleared_history() {
+        let dir = tempfile::tempdir().unwrap();
+        let (settings, s) = (Settings::load(dir.path().join("settings.json")), Scanner::default());
+        let p = json!({ "port": 3000, "scriptPath": "/a" });
+        s.record_history(&[p.clone()], &settings, 0);
+        settings.update(|s| s["history"] = json!([]));
+        s.history_cleared();
+        s.record_history(&[p], &settings, 1000);
+        s.record_history(&[], &settings, 2000);
+        assert_eq!(settings.get()["history"][0]["lastSeen"], json!(iso(2000)));
     }
 
     #[test]

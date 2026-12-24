@@ -567,6 +567,7 @@ async fn remove_favorite(Path(port): Path<String>) -> R {
 
 async fn clear_history() -> Json<Value> {
     ctx().settings.update(|s| s["history"] = json!([]));
+    ctx().scanner.history_cleared();
     ctx().broadcast_ports(true);
     Json(json!({ "success": true }))
 }
@@ -578,6 +579,7 @@ struct Folder { path: String }
 async fn forget_history(Path(port): Path<String>, axum::extract::Query(at): axum::extract::Query<Folder>) -> R {
     let port = port_param(&port)?;
     ctx().settings.update(|s| forget(s, port, &at.path));
+    ctx().scanner.history_cleared();
     ctx().broadcast_ports(true);
     Ok(Json(json!({ "success": true })))
 }
