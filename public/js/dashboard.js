@@ -213,21 +213,23 @@
     let notifyReady = false;        // skip until first load
     const lastInfo = {};
 
-    function checkNotifications() {
+    // hidden: listeners whose runtime Settings hides or just showed again; they didn't start or stop
+    function checkNotifications(hidden = []) {
       if (!notifyReady) return;
+      const filtered = p => hidden.some(h => h.port === p?.port && h.runtime === p.runtime);
       const currSet = new Set(allPorts.map(p => p.port));
       allPorts.forEach(p => { lastInfo[p.port] = p; });
       for (const port of currSet) {
         if (notifiedPorts.has(port)) continue;
         notifiedPorts.add(port);
         const p = lastInfo[port];
-        if (currentSettings.notifications) notify(`Port ${port} is up`, `${p.runtimeName} process started (${p.command})`);
+        if (currentSettings.notifications && !filtered(p)) notify(`Port ${port} is up`, `${p.runtimeName} process started (${p.command})`);
       }
       for (const port of [...notifiedPorts]) {
         if (currSet.has(port)) continue;
         notifiedPorts.delete(port);
         const prev = lastInfo[port];
-        if (currentSettings.notifications) notify(`Port ${port} is down`, prev ? `${prev.runtimeName} process stopped` : 'Process stopped');
+        if (currentSettings.notifications && !filtered(prev)) notify(`Port ${port} is down`, prev ? `${prev.runtimeName} process stopped` : 'Process stopped');
         delete lastInfo[port];
       }
     }

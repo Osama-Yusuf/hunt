@@ -187,7 +187,7 @@ async fn tmux_client<'a, F: Future<Output = bool>>(output: &'a str, id: &str, ac
 
 async fn tmux(c: &Ctx, id: &str, pane: Option<&str>, action: Action) -> ApiResult<bool> {
     let bin = Mux::Tmux.bin().ok_or_else(|| ApiErr::gone("tmux is unavailable"))?;
-    let list = run(&bin, &["list-clients", "-F", "#{client_pid}\t#{client_tty}\t#{session_name}"], secs(10)).await;
+    let list = run(&bin, &["-u", "list-clients", "-F", "#{client_pid}\t#{client_tty}\t#{session_name}"], secs(10)).await;
     let client = tmux_client(&list.stdout, id, action, |pid, session, tty| async move {
         show_client(c, pid, session, Some(tty)).await.unwrap_or(false)
     }).await;

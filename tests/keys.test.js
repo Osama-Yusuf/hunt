@@ -40,3 +40,15 @@ test('Docker: no groups shown, ⌃n stays on the pattern chips', () => {
   key({ code: 'Digit2', altKey: true });
   assert.deepEqual(clicked, ['Old', 'Images']);
 });
+
+test('⌥ with a digit in a text field types its character', () => {
+  const { key, clicked, els } = load({ [TYPES]: ['Containers', 'Images'], '.pattern': ['Dangling'] });
+  const target = { closest: () => ({}) };
+  let kept = true;
+  const press = e => key({ target, preventDefault() { kept = false; }, ...e });
+  press({ key: 'Alt', altKey: true });
+  press({ code: 'Digit2', key: '€', altKey: true });
+  assert.deepEqual([clicked, els[TYPES][0].badges, kept], [[], [], true]);
+  press({ code: 'Digit1', ctrlKey: true }); // ⌃ types nothing
+  assert.deepEqual(clicked, ['Dangling']);
+});

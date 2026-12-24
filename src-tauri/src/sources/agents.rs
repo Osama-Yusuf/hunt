@@ -174,7 +174,7 @@ impl Agents {
         let mut live = HashMap::new();
         let live_tmux = find_bin("tmux").is_some();
         if let Some(tmux) = find_bin("tmux") {
-            let r = run(&tmux, &["list-sessions", "-F", "#{session_name}"], secs(10)).await;
+            let r = run(&tmux, &["-u", "list-sessions", "-F", "#{session_name}"], secs(10)).await;
             for n in r.stdout.split('\n') { if let Some(id) = n.strip_prefix(PREFIX).or_else(|| n.strip_prefix(crate::migration::OLD_SESSION)) { live.insert(id.to_string(), n.to_string()); } }
         }
         let runs: Vec<Value> = run_ids().into_iter().filter_map(|id| {

@@ -427,7 +427,7 @@ const GROUP_MODES = ['none', 'project', 'session'];
     announceDuplicates();
 
     // Only check notifications on WebSocket updates (not initial HTTP load)
-    if (fromWS) checkNotifications();
+    if (fromWS) checkNotifications(data.hidden);
 
     if (Hunt.tab === 'servers') refreshPortsView();
   }

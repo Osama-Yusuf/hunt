@@ -113,14 +113,25 @@ fn merged(saved: Value) -> Value {
     out
 }
 
+/// Settings that can't be read are moved aside, never onto an earlier copy, before a write replaces them
+fn keep_unreadable(file: &std::path::Path) {
+    let to = (0..).map(|n| file.with_extension(if n == 0 { "json.bad".into() } else { format!("json.bad{n}") })).find(|p| !p.exists()).unwrap();
+    match std::fs::rename(file, &to) {
+        Ok(()) => eprintln!("Settings could not be read. They are kept in {}", to.display()),
+        Err(e) => eprintln!("Settings could not be read, or kept in {}: {e}", to.display()),
+    }
+}
+
 pub struct Settings { file: PathBuf, cur: Mutex<Value> }
 
 impl Settings {
     pub fn load(file: PathBuf) -> Self {
-        let saved = std::fs::read_to_string(&file).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or(Value::Null);
-        let mut cur = merged(saved);
+        let saved = std::fs::read_to_string(&file).ok().and_then(|t| serde_json::from_str(&t).ok()).filter(Value::is_object);
+        let existed = file.exists();
+        if saved.is_none() && existed { keep_unreadable(&file); }
+        let mut cur = merged(saved.unwrap_or_default());
         // first run shows onboarding; a settings file from before onboarding existed means an upgrade: skip it
-        if cur.get("onboarded").is_none() { cur["onboarded"] = json!(file.exists()); }
+        if cur.get("onboarded").is_none() { cur["onboarded"] = json!(existed); }
         Settings { file, cur: Mutex::new(cur) }
     }
 
@@ -200,6 +211,24 @@ mod tests {
         let fresh = Settings::load("/nonexistent/x.json".into()).get();
         assert_eq!(fresh["onboarded"], false);
         assert_eq!(fresh["idleAfterHours"], 24);
+    }
+
+    #[test]
+    fn unreadable_settings_are_kept_beside_the_new_ones() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("settings.json");
+        let broken = [r#"{"favorites":[3000],"#, "[1]", ""];
+        for text in broken {
+            std::fs::write(&file, text).unwrap();
+            let s = Settings::load(file.clone());
+            assert_eq!(s.get()["onboarded"], true, "not a first run");
+            s.patch(&json!({ "theme": "light" }));
+            assert_eq!(Settings::load(file.clone()).get()["theme"], "light");
+        }
+        for (name, text) in ["settings.json.bad", "settings.json.bad1", "settings.json.bad2"].iter().zip(broken) {
+            assert_eq!(std::fs::read_to_string(dir.path().join(name)).unwrap(), text, "{name}");
+        }
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 4, "readable settings are not copied");
     }
 
     #[test]
