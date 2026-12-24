@@ -400,13 +400,7 @@ pub(crate) fn mkdir(d: &Path) -> std::io::Result<()> {
     use std::os::unix::fs::DirBuilderExt;
     std::fs::DirBuilder::new().recursive(true).mode(0o700).create(d)
 }
-pub(crate) fn write_private(f: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    use std::io::Write;
-    use std::os::unix::fs::OpenOptionsExt;
-    let mut h = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(f)?;
-    h.write_all(bytes)?;
-    h.sync_all()
-}
+pub(crate) use crate::util::write_private;
 
 fn load(data: &Path) -> Vec<Value> { read_list(&paths(data).file).unwrap_or_default() }
 fn read_list(file: &Path) -> Option<Vec<Value>> { serde_json::from_str(&std::fs::read_to_string(file).ok()?).ok() }

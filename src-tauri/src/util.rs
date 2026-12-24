@@ -50,11 +50,23 @@ pub fn find_bin(name: &str) -> Option<String> {
     search_path().split(':').map(|d| Path::new(d).join(name)).find(|p| executable(p)).map(|p| p.to_string_lossy().into_owned())
 }
 
+/// Written for you only, and on the disk before it says so
+pub fn write_private(f: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    let mut o = std::fs::OpenOptions::new();
+    o.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
+    let mut h = o.open(f)?;
+    h.write_all(bytes)?;
+    h.sync_all()
+}
+
 /// Replaces a file whole or not at all, readable by you only
 pub fn save_whole(f: &Path, bytes: &[u8]) -> std::io::Result<()> {
     let mut tmp = f.as_os_str().to_owned();
     tmp.push(".tmp");
-    crate::sources::machines::write_private(Path::new(&tmp), bytes)?;
+    write_private(Path::new(&tmp), bytes)?;
     std::fs::rename(tmp, f)
 }
 
