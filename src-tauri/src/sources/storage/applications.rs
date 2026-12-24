@@ -70,7 +70,7 @@ impl Storage {
             let lib = uninstall::library();
             let sandbox = full_disk_access();
             let out: Vec<Value> = list.iter().map(|a| {
-                let mt = std::fs::metadata(&a.path).and_then(|m| m.modified()).ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_millis() as i64).unwrap_or(0);
+                let mt = uninstall::changed(Path::new(&a.path));
                 let size = match sizes.get(&a.path) { Some((m, s)) if *m == mt => *s, _ => { let s = uninstall::size(Path::new(&a.path)); sizes.insert(a.path.clone(), (mt, s)); s } };
                 let others: Vec<uninstall::App> = list.iter().filter(|o| o.path != a.path).cloned().collect();
                 let left: Vec<Value> = lib.as_ref().map(|lib| uninstall::leftovers(lib, a, &others, sandbox)).unwrap_or_default().iter().map(|l| uninstall::left_json(l, uninstall::size(&l.path))).collect();
