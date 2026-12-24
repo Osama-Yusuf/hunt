@@ -151,9 +151,13 @@
   const reduced = () => g.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
   const shown = el => el && el.offsetParent !== null;
 
+  // what open returns. A feature may keep it long after its gallery closed, so it must not keep the elements alive
+  const handle = held => ({ update: x => { if (held.s) update(held.s, x); }, close: () => { if (held.s) close(); } });
+
   function open(o) {
     close(true);
-    const s = { items: [], categories: [], featured: [], verb: 'Set up', ...o, view: DISCOVER, q: '', job: null, n: 0, back: document.activeElement };
+    const s = { items: [], categories: [], featured: [], verb: 'Set up', ...o, view: DISCOVER, q: '', job: null, n: 0, back: document.activeElement, held: {} };
+    s.held.s = s;
     const ov = s.ov = document.createElement('div');
     ov.className = 'modal-overlay gal-ov';
     ov.style.display = 'flex';
@@ -177,13 +181,13 @@
     $1('.gal-search input').focus({ preventScroll: true });
     const first = o.pick != null && s.items.find(i => i.id === o.pick);
     if (first) show(s, first);
-    return { update: x => { if (cur === s) update(s, x); }, close: () => { if (cur === s) close(); } };
+    return handle(s.held);
   }
 
   function close(now) {
     const s = cur;
     if (!s) return;
-    cur = null;
+    cur = s.held.s = null;
     s.n++;
     drop(s);
     s.job?.stop();

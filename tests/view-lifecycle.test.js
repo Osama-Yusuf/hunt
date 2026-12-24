@@ -382,6 +382,33 @@ test('repeated dashboard tab visits retain DOM, suspend work and release expired
   assert.ok(document.querySelector('#storageView .st-row[data-path]'), 'a released Storage reloads its tree');
 });
 
+test('a closed gallery is collectible while its feature still holds the handle', async () => {
+  const { context, document, run, timers } = dashboard();
+  run(read('js/gallery.js'));
+  // unlike a browser, this DOM holds every node that has a listener or had the focus
+  context.Element.prototype.addEventListener = context.Element.prototype.focus = () => {};
+  const item = id => ({ id, name: id, blurb: '', category: 'c' });
+  const [shop, el] = (() => {
+    const shop = context.HuntGallery.open({ title: 'T', items: [item('a')], categories: [{ id: 'c', name: 'C', blurb: '', icon: '' }] });
+    shop.update({ items: [item('b')] });
+    const ov = document.querySelector('.gal-ov');
+    assert.ok(ov.querySelector('[data-item="b"]'));
+    context.HuntGallery.close();
+    shop.update({ items: [] }); shop.close(); // both do nothing now
+    for (const { type, fn } of timers.values()) if (type === 'timeout') fn(); // the leaving animation ends
+    timers.clear();
+    assert.ok(!document.querySelector('.gal-ov') && ov.querySelector('[data-item="b"]'));
+    return [shop, new WeakRef(ov)];
+  })();
+  await settle();
+  const inspector = new Session();
+  inspector.connect();
+  try { await new Promise((resolve, reject) => inspector.post('HeapProfiler.collectGarbage', e => e ? reject(e) : resolve())); }
+  finally { inspector.disconnect(); }
+  assert.ok(!el.deref(), 'still held');
+  assert.ok(shop);
+});
+
 test('Storage releases Duplicates and Uninstall fully', () => {
   const { context } = dashboard();
   const calls = [];
