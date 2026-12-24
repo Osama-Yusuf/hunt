@@ -371,8 +371,16 @@ impl Servers {
         let id = match &keeps { Some(id) => id, None => owner(pid, &c.table(), &runs)? };
         // Hunt's own helpers can't be killed by hand, but ending a keeper is only a stop
         let known = if keeps.is_none() { crate::procs::check_selected(pid, started) } else if same() { Ok(()) } else { Err(ApiErr::gone("That process is gone")) };
-        Some(known.and_then(|()| tokio::task::block_in_place(|| tokio::runtime::Handle::current().block_on(self.stop(c, id))))
-            .and_then(|()| if same() { Err(ApiErr::new(500, "It didn't stop")) } else { Ok(()) }))
+        Some(known.and_then(|()| tokio::task::block_in_place(|| tokio::runtime::Handle::current().block_on(async {
+            self.stop(c, id).await?;
+            // a keeper lets go of its lock just before it's gone
+            let until = Instant::now() + secs(1);
+            while same() {
+                if Instant::now() > until { return Err(ApiErr::new(500, "It didn't stop")); }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            Ok(())
+        }))))
     }
 
     async fn stop(&self, c: &Ctx, id: &str) -> ApiResult<()> {
@@ -387,7 +395,7 @@ impl Servers {
         let look = || self.with(c, id, |r| { r.look(&dir); r.left });
         // its keeper was killed: the same end from here, on a process just checked
         if let Some(child) = look()? {
-            tokio::task::spawn_blocking(move || keeper::end_group(child)).await.map_err(bad)?;
+            tokio::task::spawn_blocking(move || keeper::end_group(child, vec![])).await.map_err(bad)?;
             if look()?.is_some() { return Err(ApiErr::new(504, "It didn't stop")); }
         }
         c.poke_ports();

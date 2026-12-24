@@ -31,6 +31,8 @@ const GRACE: Duration = if cfg!(test) { ms(700) } else { ms(5000) };
 const SETTLED: Duration = if cfg!(test) { ms(1500) } else { ms(60_000) };
 /// The first wait before a restart; it doubles up to 30 of them
 const WAIT: Duration = if cfg!(test) { ms(20) } else { ms(1000) };
+/// The first look for what left the group; the wait doubles up to 30 of them
+const LOOK: Duration = if cfg!(test) { ms(50) } else { ms(1000) };
 const SHELL_WAIT: Duration = if cfg!(test) { ms(2000) } else { ms(10_000) };
 /// Quick crashes in a row before it gives up
 pub const TRIES: u64 = 5;
@@ -163,7 +165,7 @@ fn shell_env(dir: &Path, token: &str, tx: &Sender<Event>, rx: &Receiver<Event>, 
     let csh = matches!(crate::util::basename(&shell), "csh" | "tcsh");
     let (mut got, limit) = (None, Instant::now() + SHELL_WAIT);
     // a .zshrc that hands over to another shell (`exec fish`) never gets to the command; the login files alone do
-    for args in if csh { [&["-ic"][..], &["-c"]] } else { [&["-i", "-l", "-c"][..], &["-l", "-c"]] } {
+    for (i, args) in (if csh { [&["-ic"][..], &["-c"]] } else { [&["-i", "-l", "-c"][..], &["-l", "-c"]] }).into_iter().enumerate() {
         if got.is_some() || Instant::now() >= limit { break; }
         let mut c = Command::new(&shell);
         c.args(args);
@@ -186,7 +188,10 @@ fn shell_env(dir: &Path, token: &str, tx: &Sender<Event>, rx: &Receiver<Event>, 
         while matches!(child.try_wait(), Ok(None)) && Instant::now() < until { std::thread::sleep(ms(10)); }
         if matches!(child.try_wait(), Ok(None)) { unsafe { libc::kill(-pid, libc::SIGKILL); } let _ = child.wait(); }
         match answer {
-            Ok(Event::Env(e)) if !e.is_empty() => got = Some(e),
+            Ok(Event::Env(e)) if !e.is_empty() => {
+                if i > 0 { log.lock().unwrap().note("[Hunt] Your shell's own file never got to the end (it may start another shell), so only its login files were read."); }
+                got = Some(e);
+            }
             Ok(Event::Stop) => return Err(()),
             _ => {}
         }
@@ -214,6 +219,12 @@ impl State {
 /// Anything alive in this group. A leader that ended and isn't reaped yet doesn't count
 fn group_alive(pgid: i32) -> bool { unsafe { libc::kill(-pgid, 0) == 0 } }
 
+/// Our child ended and waits to be reaped
+fn ended(pid: i32) -> bool {
+    let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
+    unsafe { libc::waitid(libc::P_PID, pid as libc::id_t, &mut info, libc::WEXITED | libc::WNOWAIT | libc::WNOHANG) == 0 && info.si_pid() == pid }
+}
+
 /// Started by this group and gone to a group of its own (Node's `detached: true`): pid and start time.
 /// Adds to what's known, and looks under those too
 fn strays(pgid: i32, known: &mut Vec<(i32, u64)>) {
@@ -230,13 +241,13 @@ fn strays(pgid: i32, known: &mut Vec<(i32, u64)>) {
 }
 
 /// End a whole group and what it started outside it: ask, wait, insist. The caller holds its leader
-/// unreaped, or has just checked it. ponytail: a daemon whose parent had already ended isn't found,
-/// nothing links it to the server any more; Ports shows it as a process of its own
-pub fn end_group(pgid: i32) {
-    if !group_alive(pgid) { return; }
-    let mut out = vec![];
-    strays(pgid, &mut out);
+/// unreaped, or has just checked it. `out` is what was seen outside it before: once the server has crashed,
+/// nothing links those to it. ponytail: one started after the last look isn't found then, so it can hold the
+/// port the restart needs; Ports shows it as a process of its own
+pub fn end_group(pgid: i32, mut out: Vec<(i32, u64)>) {
     let same = |k: &(i32, u64)| crate::procs::read(k.0).is_some_and(|p| p.started == Some(k.1));
+    if !group_alive(pgid) && !out.iter().any(same) { return; }
+    strays(pgid, &mut out);
     let send = |out: &[(i32, u64)], sig| unsafe {
         if group_alive(pgid) { libc::kill(-pgid, sig); }
         for k in out.iter().filter(|k| same(k)) { libc::kill(k.0, sig); }
@@ -289,20 +300,28 @@ fn run_once(spec: &Value, env: &[(String, String)], st: &mut State, tx: &Sender<
             && std::io::Error::last_os_error().raw_os_error() == Some(libc::EINTR) {}
         let _ = done.send(Event::Exit(pid));
     });
-    let mut asked = false;
+    let (mut asked, mut seen, mut looks) = (false, vec![], 0);
     loop {
-        match rx.recv() {
+        match rx.recv_timeout(LOOK * backoff(looks + 1)) {
             Ok(Event::Exit(p)) if p == pid => break,
             Ok(Event::Stop) => {
                 if !asked { let (c, s) = (st.v["child"].clone(), st.v["childStarted"].clone()); st.set("stopping", json!({ "child": c, "childStarted": s })); }
                 asked = true;
-                end_group(pid);
+                end_group(pid, seen.clone());
             }
             Ok(_) => {}
-            Err(_) => { asked = true; break; }
+            // from scratch: what has cut itself loose while the server runs (a daemon) is no longer its own.
+            // Not once the leader ended: its children have lost their link by then
+            Err(RecvTimeoutError::Timeout) => {
+                looks += 1;
+                let mut now = vec![];
+                strays(pid, &mut now);
+                if !ended(pid) { seen = now; }
+            }
+            Err(RecvTimeoutError::Disconnected) => { asked = true; break; }
         }
     }
-    end_group(pid); // what it left behind: the next start needs the ports, and nothing else tracks these
+    end_group(pid, seen); // what it left behind: the next start needs the ports, and nothing else tracks these
     let status = child.wait();
     let until = Instant::now() + ms(500);
     while !reader.is_finished() && Instant::now() < until { std::thread::sleep(ms(5)); }

@@ -268,7 +268,7 @@ async fn shell_files_that_hand_over_to_another_shell_keep_the_login_environment(
     write(dir.join(".profile"), "export MARK=login\ncase $- in *i*) exec /usr/bin/true;; esac\n").unwrap();
     let id = p.start(cmd, false).await;
     p.until(&id, |_| p.log(&id).contains("[login]")).await;
-    assert!(!p.log(&id).contains("didn't answer"));
+    assert!(!p.log(&id).contains("didn't answer") && p.log(&id).contains("only its login files were read"));
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -297,6 +297,16 @@ async fn a_crash_brings_it_back_and_its_leftovers_go() {
     p.until(&id, |r| r["status"] == "running" && p.log(&id).matches(STARTED).count() == 2).await;
     p.act("restart", json!({ "id": id })).await.unwrap();
     p.status(&id, "running").await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_crash_ends_what_had_left_the_group_too() {
+    let p = place();
+    let id = p.start(&format!("[ -e again ] && exec sleep 60; touch again; {DETACHED} & sleep 1; exit 1"), true).await;
+    let pid = p.read_pid("d").await;
+    assert_eq!(unsafe { libc::getpgid(pid) }, pid, "it has a group of its own");
+    gone(pid).await;
+    p.until(&id, |r| r["status"] == "running" && p.log(&id).matches(STARTED).count() == 2).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
