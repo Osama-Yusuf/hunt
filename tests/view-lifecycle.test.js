@@ -203,7 +203,7 @@ function dashboard(through) {
     };
   }
   loadDashboardBase(context);
-  for (const file of ['appearance', 'runtime-icons', 'live', 'tooltip', 'tabprefs', 'connection', 'terminal', 'view-helpers', 'view-registry', 'views/servers', 'settings', 'dashboard', 'selection', 'rowmenu', ...[
+  for (const file of ['appearance', 'runtime-icons', 'live', 'tooltip', 'menus', 'tabprefs', 'connection', 'terminal', 'view-helpers', 'view-registry', 'views/servers', 'settings', 'dashboard', 'selection', 'rowmenu', ...[
     'home','vitals','sessions','containers','apps','coding','machines','dupes','uninstall','bin','compress','large','storage','jobs',
   ].map(v => 'views/' + v), 'agents', 'shortcuts', 'keys']) {
     vm.runInContext(read('js/' + file + '.js'), context, { filename: file + '.js' });
@@ -332,7 +332,7 @@ test('repeated dashboard tab visits retain DOM, suspend work and release expired
       }
       if (tab === 'storage') {
         assert.equal(root.querySelectorAll('.st-row').length, 2);
-        assert.equal(counts().observers, 4, 'only the canvas is observed, besides the three nav observers');
+        assert.equal(counts().observers, 5, 'only the canvas is observed, besides the three nav observers and the one for dialogs');
         assert.ok(counts().intervals > baseline.intervals);
         checkRetained(1, root.querySelector('.bin'));
         checkRetained(2, root.querySelector('#stCanvas'));
@@ -1292,6 +1292,18 @@ test('Ports keeps a loading skeleton on return before the first payload', () => 
   assert.ok(document.getElementById('emptyState').firstChild);
 });
 
+test('a port group counts a process once however many ports it has', () => {
+  const { context, document, run } = dashboard();
+  run("runtimeFilter.value = 'all'; setTab('servers')");
+  context.setGroupBy('project');
+  const port = (port, pid, cpu, memMB) => ({ port, pid, cpu, memMB, command: 'node', runtime: 'node', runtimeName: 'Node.js', scriptPath: '/r/shop' });
+  const ports = [port(3000, '7', 40, 300), port(3001, '7', 40, 300), port(3002, '8', 5, 100)];
+  context.handlePortsData({ ports });
+  const body = document.getElementById('tableBody');
+  assert.equal(body.querySelector('.group-usage').textContent, '45.0% CPU · 400 MB');
+  assert.equal(body.querySelector('.group-count').textContent, '3');
+});
+
 for (const [tab, sample] of Object.entries({
   machines: flip => ({ machines: (flip ? ['b', 'a'] : ['a', 'b']).map(id => ({
     id, name: id, host: id, status: 'online',
@@ -1555,6 +1567,40 @@ test('Duplicates keeps its results and picks across a visit, even if the return 
   await settle(); await settle();
   assert.ok(host.querySelector('.dp-g'));
   context.fetch = fetch;
+});
+
+test('Duplicates counts what the extra copies hold on disk, never a shared one', async () => {
+  const { context, document, replies } = dashboard();
+  const host = document.createElement('div');
+  document.body.append(host);
+  replies.set('/api/sources/storage/dupes', { at: 1, groups: [
+    { id: 'clip', size: 12e6, files: [{ path: '/a/clone', mtime: 1, shared: true, size: 12e6 }, { path: '/a/clip', mtime: 2, shared: true, size: 12e6 }, { path: '/a/copy', mtime: 3, size: 12e6 }] },
+    { id: 'raw', size: 500e6, files: [{ path: '/b/x.raw', mtime: 1, size: 3e6 }, { path: '/b/y.raw', mtime: 2, size: 3e6 }] },
+  ] });
+  const shown = [], { fmtBytes } = context;
+  context.fmtBytes = n => { shown.push(n); return fmtBytes(n); };
+  context.HuntDupes.show(host);
+  await settle(); await settle();
+  assert.equal(shown[0], 15e6, 'in extra copies');
+  assert.deepEqual(shown.slice(-4), [12e6, 12e6, 3e6, 3e6], 'each group: its copies, then the extra');
+  context.HuntDupes.unmount();
+});
+
+test('the bin believes a 0: a file whose space another name keeps frees nothing', async () => {
+  const { context, document, replies } = dashboard();
+  storageWithTreeCount(context, replies);
+  context.setTab('storage');
+  await settle(); await settle();
+  replies.set('/api/sources/storage/trashCheck', { size: 0 });
+  context.HuntBin.add({ path: 'linked', size: 5e6 });
+  await settle();
+  const shown = [], { fmtBytes } = context;
+  context.fmtBytes = n => { shown.push(n); return fmtBytes(n); };
+  document.querySelector('.bin-review').onclick();
+  assert.deepEqual([...new Set(shown)], [0]);
+  replies.set('/api/sources/storage/trash', { size: 0 });
+  await document.querySelector('#binGo').onclick();
+  assert.equal(document.querySelector('#binTotal').textContent, fmtBytes(0));
 });
 
 test('holding ⌘ across a tab switch keeps the shortcut badges up', () => {
@@ -2351,4 +2397,33 @@ test('Uninstall brings back a minimized clean instead of doing nothing', async (
   document.body.appendChild(pill);
   host.dispatchEvent({ type: 'click', target: host.querySelector('.un-go[data-un="review"]') });
   assert.equal(restored, 1);
+});
+
+test('a failed worktree listing is asked for once, not on every render', async () => {
+  const { context, document } = dashboard();
+  let asked = 0;
+  context.sourceAction = async (_, action) => { if (action === 'worktrees') asked++; return null; };
+  context.setTab('coding');
+  context.HuntViews.coding.setFilter('worktrees');
+  for (let i = 0; i < 5; i++) { await settle(); context.HuntViews.coding.render(); }
+  assert.equal(asked, 1);
+  assert.ok(document.querySelectorAll('.link-btn').some(b => /wtRefresh/.test(b.getAttribute('onclick') || '')), 'offers another try');
+  context.HuntViews.coding.wtRefresh();
+  await settle();
+  assert.equal(asked, 2);
+});
+
+test('a worktree listing dropped by leaving mid-read is asked for again on return', async () => {
+  const { context } = dashboard();
+  let asked = 0;
+  const list = { worktrees: Array.from({ length: 300 }, (_, i) => ({ path: `/r/w${i}`, repo: '/r', state: 'active', base: 'main', ahead: 1, keep: [] })) };
+  context.sourceAction = async (_, action) => { if (action === 'worktrees') asked++; return list; };
+  context.setTab('coding');
+  context.HuntViews.coding.setFilter('worktrees');
+  await settle();
+  assert.equal(asked, 1);
+  context.setTab('servers'); // too long a list to keep
+  context.setTab('coding');
+  await settle();
+  assert.equal(asked, 2);
 });

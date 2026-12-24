@@ -413,7 +413,7 @@ async fn app_icon(Path(pid): Path<String>) -> Response {
 async fn phone(Path((pid, port)): Path<(String, u16)>) -> Response {
     // one process on 127.0.0.1:3000 and another on *:3000 can both be listed: the row's own
     match ctx().ports().into_iter().find(|p| p["port"] == port && p["pid"] == pid.as_str()) {
-        Some(p) => Json(crate::phone::info(&p)).into_response(),
+        Some(p) => Json(crate::phone::info(&p, || if ctx().demo { Some("192.168.1.20".into()) } else { crate::phone::lan_ip() })).into_response(),
         None => StatusCode::NOT_FOUND.into_response(),
     }
 }

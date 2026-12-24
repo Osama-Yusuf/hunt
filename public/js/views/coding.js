@@ -107,7 +107,8 @@
 
   // ── Worktrees: what agents (and you) left in git worktrees, and what removing each would lose ──
   const MAX_CACHED_ITEMS = 256; // worktrees plus their listed ignored paths
-  let wt = null, wtAt = 0, wtBusy = false, wtGeneration = 0;
+  let wt = null, wtAt = 0, wtBusy = false, wtFailed = false, wtGeneration = 0;
+  const dropWt = () => { wt = null; wtAt = 0; }; // together, or nothing asks for a new list
   async function loadWt(fresh) {
     if (wtBusy || Hunt.tab !== 'coding') return;
     const current = wtGeneration;
@@ -115,7 +116,9 @@
     const r = await sourceAction('coding', 'worktrees', { fresh: !!fresh });
     if (wtGeneration !== current) return;
     wtBusy = false;
-    if (r) { wt = r.worktrees; wtAt = Date.now(); }
+    wtAt = Date.now(); // a failed read waits its turn too, or render would ask again at once
+    wtFailed = !r;
+    if (r) wt = r.worktrees;
     if (filter === 'worktrees') render();
   }
   const wtName = w => w.path.slice(w.path.lastIndexOf('/') + 1);
@@ -135,7 +138,7 @@
       : w.loose ? "Its commits aren't on any branch: make one in it first, or they'd be lost" : '';
   }
   function worktreesHTML(q, regions) {
-    if (!wt) return '<div class="empty-view">Looking for worktrees…</div>';
+    if (!wt) return wtFailed && !wtBusy ? '<div class="empty-view">Couldn\'t list worktrees. <button class="link-btn" onclick="HuntViews.coding.wtRefresh()">Try again</button></div>' : '<div class="empty-view">Looking for worktrees…</div>';
     const list = wt.filter(w => !q || `${w.path} ${w.branch || ''}`.toLowerCase().includes(q));
     if (!wt.length) return emptyHero({ title: 'No worktrees', text: 'When an agent works in a git worktree, it shows up here with what removing it would lose.', hints: [['Claude Code', 'claude --worktree'], ['git', 'git worktree add']] });
     if (!list.length) return emptyMatch('worktrees');
@@ -187,7 +190,7 @@
       $('.st-review-btns').innerHTML = `${failed ? `<span class="st-fail">${failed} stayed</span>` : ''}<button class="st-go" id="wtDone">Done</button>`;
       $('#wtDone').onclick = close; $('#wtDone').focus();
       wtGeneration++;
-      wt = null;
+      dropWt();
       wtBusy = false;
       loadWt(true);
     };
@@ -204,7 +207,7 @@
       ${count('working') ? `<div class="stat"><span class="status-dot working"></span><span class="stat-value">${count('working')}</span><span class="stat-label">working</span></div>` : ''}
       ${count('needs-you') ? `<div class="stat"><span class="status-dot warn"></span><span class="stat-value">${count('needs-you')}</span><span class="stat-label">need you</span></div>` : ''}`;
     const f = FILTERS.some(([k]) => k === filter) ? filter : 'all';
-    if (f === 'worktrees' && !wtBusy && (!wt || Date.now() - wtAt > 30_000)) loadWt();
+    if (f === 'worktrees' && !wtBusy && Date.now() - wtAt > 30_000) loadWt();
     const base = d.agents.filter(a => f === 'all' || a.state?.status === f);
     const patterns = HuntPatterns.find('coding', base, a => `g:${a.pid}`, PATTERNS);
     const list = HuntPatterns.filter('coding', base.filter(a => hit(q, a)), a => `g:${a.pid}`).sort(sorter());
@@ -252,7 +255,7 @@
     render, jump, openHere,
     leave() {
       wtGeneration++;
-      if (wtBusy || (wt && wt.reduce((n, w) => n + 1 + (w.keep?.length || 0), 0) > MAX_CACHED_ITEMS)) wt = null;
+      if (wtBusy || (wt && wt.reduce((n, w) => n + 1 + (w.keep?.length || 0), 0) > MAX_CACHED_ITEMS)) dropWt();
       wtBusy = false;
     },
     canOpenHere: pid => canOpenHere(byPid(String(pid))),

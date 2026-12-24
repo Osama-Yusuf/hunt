@@ -78,7 +78,8 @@
       <b>${Math.round(v)}<small>%</small></b><span>${label}</span></div>`;
   }
   const rootDisk = s => (s?.disks || []).find(d => d.mount === '/') || s?.disks?.[0];
-  const netTotal = s => (s?.net || []).reduce((n, i) => ({ rx: n.rx + i.rx, tx: n.tx + i.tx }), { rx: 0, tx: 0 });
+  // a tunnel's or bridge's traffic is already in the card that carries it
+  const netTotal = s => (s?.net || []).filter(i => !i.virtual).reduce((n, i) => ({ rx: n.rx + i.rx, tx: n.tx + i.tx }), { rx: 0, tx: 0 });
   const statusPill = m => ({
     online: '<span class="mstatus on"><i></i>Online</span>',
     offline: `<span class="mstatus off" title="${esc(m.error || '')}"><i></i>Offline${m.lastSeen ? ` · ${timeAgo(m.lastSeen)}` : ''}</span>`,
@@ -186,7 +187,7 @@
     // keep what the user typed across live re-renders
     const focus = el.contains(document.activeElement) && document.activeElement.name;
     const keep = fresh ? [] : [...el.querySelectorAll('input[name]')].map(i => [i.name, i.type === 'checkbox' || i.type === 'radio' ? i.checked : i.value, i.value]);
-    el.innerHTML = `<div class="modal msheet">${body}</div>`;
+    el.innerHTML = `<div class="modal msheet" role="dialog" aria-modal="true">${body}</div>`;
     for (const [name, v, val] of keep) {
       const i = el.querySelector(`input[name="${name}"]${typeof v === 'boolean' ? `[value="${val}"]` : ''}`);
       if (i) typeof v === 'boolean' ? (i.checked = v) : (i.value = v);
@@ -565,7 +566,9 @@
   const expanded = new Set();
   let agentFilter = 'all';
   const reloadable = /^(?:nginx|apache2|httpd|haproxy|gunicorn|uwsgi|php-fpm.*|sshd|caddy|postgres|rsyslogd|unicorn|puma)$/;
-  const age = start => start ? dur(Math.max(0, Date.now() / 1000 - start)).replace(/([mhd])$/, ' $1') : '—';
+  // a time the machine reported, in this Mac's clock (ms)
+  const here = (m, s) => (s - (m.clockAhead || 0)) * 1000;
+  const age = (m, start) => start ? dur(Math.max(0, (Date.now() - here(m, start)) / 1000)).replace(/([mhd])$/, ' $1') : '—';
   function processRows(list) {
     const nodes = new Map(list.map(p => [p.pid, { ...p, children: [] }]));
     const roots = [];
@@ -751,7 +754,7 @@
       const max = Math.max(100, ...list.map(p => p.cpu));
       const rows = list.map(p => ['p:' + p.pid, `<tr class="${expanded.has(p.pid) ? 'is-open' : ''}" data-key="p:${p.pid}"><td style="padding-left:${8 + p.depth * 12}px">${p.children.length ? `<button class="app-twisty" aria-label="Toggle child processes" aria-expanded="${expanded.has(p.pid)}" onclick="HuntViews.machines.toggleProcess(${p.pid})">›</button>` : ''}<b>${esc(p.name)}</b> ${[...(ports.get(p.pid) || [])].map(port => `<span class="chip">:${port}</span>`).join(' ')}</td><td>${esc(p.user)}</td><td class="num dim">${p.pid}</td>
         <td class="num"><span class="mcpu"><span class="mcpubar"><i style="width:${(p.cpu / max * 100).toFixed(1)}%"></i></span>${p.cpu.toFixed(1)}%</span></td>
-        <td class="mspark">${sparkline(m.procSpark?.[p.pid], { color: 'var(--accent)', w: 80, h: 20 })}</td><td class="num code ${p.mem >= 1073741824 ? 'hot' : ''}">${bytes(p.mem)}</td>${started ? `<td class="num">${age(p.start)}</td>` : ''}${rowMenu(`mp-${p.pid}`, [copyItem(p.pid, 'PID'), reloadable.test(p.name) && names.get(p.ppid) !== p.name && signed(m, 'process-hup', p.pid, p.name, ICON.redo, 'Send reload signal (SIGHUP)'), signed(m, 'process-stop', p.pid, p.name, ICON.stop, 'Stop'), signed(m, 'process-kill', p.pid, p.name, ICON.close, 'Force quit', 'danger')])}</tr>`, p.ppid]);
+        <td class="mspark">${sparkline(m.procSpark?.[p.pid], { color: 'var(--accent)', w: 80, h: 20 })}</td><td class="num code ${p.mem >= 1073741824 ? 'hot' : ''}">${bytes(p.mem)}</td>${started ? `<td class="num">${age(m, p.start)}</td>` : ''}${rowMenu(`mp-${p.pid}`, [copyItem(p.pid, 'PID'), reloadable.test(p.name) && names.get(p.ppid) !== p.name && signed(m, 'process-hup', p.pid, p.name, ICON.redo, 'Send reload signal (SIGHUP)'), signed(m, 'process-stop', p.pid, p.name, ICON.stop, 'Stop'), signed(m, 'process-kill', p.pid, p.name, ICON.close, 'Force quit', 'danger')])}</tr>`, p.ppid]);
       return ch.html + table(regions, [['Process', '', 'name'], ['User', '', 'user'], ['PID', 'num', 'pid'], ['CPU', 'num', 'cpu'], ['Last 15 min'], ['Memory', 'num', 'mem'], ...(started ? [['Started', 'num', 'start']] : []), ['']], rows, 'No processes match') + '<p class="hcap mnote">Top CPU and memory users plus coding agents, refreshed every 3 seconds.</p>';
     }
     if (mtab === 'services') {
@@ -765,7 +768,7 @@
       const started = list.some(a => a.start);
       const rows = list.map(a => ['g:' + a.pid, `<tr data-key="g:${a.pid}">
         <td class="col-name"><span class="path-cell">${logo(a.name)}<b>${esc(a.name)}</b></span></td><td>${agentStateHTML(a.state)}</td><td>${esc(a.user)}</td><td class="code dim">${a.pid}</td>
-        <td><div class="ustat"><span class="code">${pctText(a.cpu)}</span>${sparkline(m.procSpark?.[a.pid], { color: 'var(--accent)', w: 54, h: 18 })}</div></td><td class="code">${bytes(a.mem)}</td>${started ? `<td class="num">${age(a.start)}</td>` : ''}
+        <td><div class="ustat"><span class="code">${pctText(a.cpu)}</span>${sparkline(m.procSpark?.[a.pid], { color: 'var(--accent)', w: 54, h: 18 })}</div></td><td class="code">${bytes(a.mem)}</td>${started ? `<td class="num">${age(m, a.start)}</td>` : ''}
         ${rowMenu(`mg-${a.pid}`, [`<button onclick="closeAllMenus();HuntViews.machines.tab('sessions')">${ICON.term}Find its session</button>`, copyItem(a.pid, 'PID'),
           signed(m, 'process-stop', a.pid, a.name, ICON.stop, 'Stop'), signed(m, 'process-kill', a.pid, a.name, ICON.close, 'Force quit', 'danger')])}</tr>`]);
       return filters + table(regions, [['Agent', '', 'name'], ['State'], ['User', '', 'user'], ['PID', '', 'pid'], ['CPU', '', 'cpu'], ['Memory', '', 'mem'], ...(started ? [['Running for', 'num', 'start']] : []), ['']], rows,
@@ -814,7 +817,7 @@
           return [MKEY.ports(p), `<tr data-key="${esc(MKEY.ports(p))}"><td><button class="fav-btn ${p.pinned ? 'is-fav' : ''}" data-key="${esc(p.key)}" aria-label="${p.pinned ? 'Unpin' : 'Pin'} port ${p.port}" onclick="HuntViews.machines.pinPort(this.dataset.key)">${p.pinned ? '★' : '☆'}</button></td>
             <td>${tcp ? `<span class="health-dot ${up ? 'healthy' : 'unknown'}" title="${title}" ${probe ? `data-machine-port="${p.port}"` : ''}></span>${reachable ? `<a class="code port-link" href="${url}" target="_blank">${p.port}</a>` : `<span class="code">${p.port}</span>`}` : `<span class="code">${p.port} UDP</span>`}</td>
             <td>${p.owners.map(x => `<span class="pid-copy" onclick="copyText('${x.pid}', 'PID')">${x.pid}</span>`).join(', ') || '—'}</td>
-            <td class="started">${p.owners.map(x => x.start ? `<span title="${new Date(x.start * 1000).toLocaleString()}">${timeAgo(x.start * 1000)}</span>` : '—').join(', ') || '—'}</td>
+            <td class="started">${p.owners.map(x => x.start ? `<span title="${new Date(here(m, x.start)).toLocaleString()}">${timeAgo(here(m, x.start))}</span>` : '—').join(', ') || '—'}</td>
             <td><span class="proc">${runtimeIconHTML(key, rt?.color || '#6b7280', rt?.icon || p.name[0])}<span class="proc-name">${esc(label)}</span></span></td>
             <td>${p.addrs.filter(a => a && a !== '::' && a !== '0.0.0.0').map(a => `<span class="chip">${esc(a)}</span>`).join(' ')}</td><td>${esc(p.user)}</td>
             <td class="usage-cell ${cpuClass(p.cpu || 0)}">${p.pid ? pctText(p.cpu || 0) : '—'}</td><td class="usage-cell">${p.pid ? `<span class="usage-bar ${p.mem > 2147483648 ? 'hot' : ''}" style="width:${usageBarWidth(p.mem / 1048576)}"></span>${bytes(p.mem || 0)}` : '—'}</td>

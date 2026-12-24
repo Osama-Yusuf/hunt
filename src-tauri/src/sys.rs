@@ -20,7 +20,10 @@ pub fn cpu_ticks() -> Option<CpuTicks> {
 
 /// Busy share of all cores between two readings, in percent (one decimal)
 pub fn cpu_percent(prev: CpuTicks, cur: CpuTicks) -> Option<f64> {
-    (cur.all > prev.all).then(|| ((cur.busy - prev.busy) as f64 / (cur.all - prev.all) as f64 * 1000.0).round() / 10.0)
+    // the kernel's counters are 32-bit (idle wraps after a month or so on 18 cores), so is the difference
+    let since = |a: u64, b: u64| b.wrapping_sub(a) as u32 as f64;
+    let all = since(prev.all, cur.all);
+    (all > 0.0).then(|| (since(prev.busy, cur.busy) / all * 1000.0).round() / 10.0)
 }
 
 fn sysctl_u64(name: &str) -> Option<u64> {
@@ -141,6 +144,15 @@ mod tests {
         assert!(p > 0.0 && p <= 100.0, "{p}");
         // one core of N spinning is at least 1/N of the machine, minus scheduling noise
         assert!(p >= 100.0 / cores() as f64 * 0.5, "{p}% with {} cores", cores());
+    }
+
+    #[test]
+    fn cpu_survives_a_counter_that_wraps() {
+        const WRAP: u64 = 1 << 32;
+        let t = |busy, idle| CpuTicks { busy, all: busy + idle };
+        assert_eq!(cpu_percent(t(1000, WRAP - 100), t(1100, 200)), Some(25.0), "idle wrapped: 100 busy, 300 idle");
+        assert_eq!(cpu_percent(t(WRAP - 50, 1000), t(50, 1300)), Some(25.0), "busy wrapped");
+        assert_eq!(cpu_percent(t(5, 5), t(5, 5)), None);
     }
 
     #[test]

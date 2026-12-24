@@ -343,7 +343,8 @@ const GROUP_MODES = ['none', 'project', 'session'];
       if (!groups.has(group)) groups.set(group, []);
       groups.get(group).push(p);
     }
-    const total = (ports, col) => ports.reduce((sum, p) => sum + (p[col] || 0), 0);
+    // a process listening on two ports has two rows but uses its CPU and memory once
+    const total = (ports, col) => [...new Map(ports.map(p => [p.pid, p[col] || 0])).values()].reduce((sum, v) => sum + v, 0);
     const grouped = [...groups].map(([name, ports]) => ({
       name, ports, cpu: total(ports, 'cpu'), memMB: total(ports, 'memMB'),
     }));

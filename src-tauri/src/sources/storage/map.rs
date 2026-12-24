@@ -130,6 +130,7 @@ impl Storage {
         loop {
             let n = &mut t.nodes[up as usize];
             n.size += size;
+            n.files += 1;
             if up == 0 { break; }
             up = n.parent;
         }
@@ -159,12 +160,14 @@ impl Storage {
         if let Some(i) = gone {
             let mut up = t.nodes[i as usize].parent;
             held = t.nodes[i as usize].shared;
+            let count = t.nodes[i as usize].files;
             let p = up;
             t.nodes[p as usize].kids.retain(|k| *k != i);
             loop {
                 let n = &mut t.nodes[up as usize];
                 n.size = n.size.saturating_sub(size);
                 n.shared = n.shared.saturating_sub(held);
+                n.files = n.files.saturating_sub(count);
                 if up == 0 { break; }
                 up = n.parent;
             }
@@ -174,6 +177,8 @@ impl Storage {
                 // counted in a folder above (not in `big`): held here, its other names elsewhere
                 let above = !n.big.iter().any(|(l, _)| &**l == file);
                 held = n.linked.iter().find(|(l, _)| &**l == file && above).map(|l| l.1).unwrap_or(0);
+                // a file the map has no size for wasn't in it; a hard link's other name is still that file
+                let count = u64::from(size > 0 && !n.linked.iter().any(|(l, _)| &**l == file));
                 n.big.retain(|(n, _)| &**n != file);
                 n.linked.retain(|(n, _)| &**n != file);
                 let mut up = i;
@@ -181,10 +186,15 @@ impl Storage {
                     let n = &mut t.nodes[up as usize];
                     n.size = n.size.saturating_sub(size);
                     n.shared = n.shared.saturating_sub(held);
+                    n.files = n.files.saturating_sub(count);
                     if up == 0 { break; }
                     up = n.parent;
                 }
             }
+        }
+        // a listed folder it was in holds that much less
+        for i in st.items.iter_mut().filter(|i| i.path.as_deref().is_some_and(|p| Path::new(path).starts_with(p))) {
+            i.size = i.size.saturating_sub(size); // `shared` stays: it's what makes it ask for a rescan below
         }
         // Its partners elsewhere may now be the only names left, so what any shared item frees may
         // have grown, and which ones is only known from a scan: until then they say so
@@ -306,6 +316,9 @@ fn kids(t: &Tree, n: &Node, depth: usize, whole: u64) -> Value {
     for (s, v) in all {
         if s > tiny && out.len() < 60 { out.push(v); } else { rest.0 += s; rest.1 += 1; }
     }
+    // files too small to keep by name count too. Not where hard links below are pooled here: `files`
+    // has those in it, and the map doesn't know how many
+    if n.pooled == 0 { rest.1 += n.files.saturating_sub(n.kids.iter().map(|k| t.nodes[*k as usize].files).sum::<u64>() + n.big.len() as u64); }
     if rest.0 > 0 { out.push(json!({ "n": "Smaller items", "s": rest.0, "rest": rest.1 })); }
     json!(out)
 }

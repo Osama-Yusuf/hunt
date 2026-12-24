@@ -170,7 +170,8 @@ impl Sources {
         Duration::from_millis(match id {
             "sessions" | "coding" => 2000,
             "apps" | "machines" => 3000,
-            "containers" | "home" => 5000,
+            "home" => if self.home.warming() { 1000 } else { 5000 },
+            "containers" => 5000,
             "agents" => if self.agents.any_running() { 1000 } else { 5000 },
             "limits" => 5 * 60_000,
             "jobs" => 60_000, // the server can't tell which tab a page shows

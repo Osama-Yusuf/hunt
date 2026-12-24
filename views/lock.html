@@ -12,6 +12,7 @@
   body { background: var(--bg); color: var(--text); font: 13px/1.4 -apple-system, BlinkMacSystemFont, sans-serif; display: grid; place-items: center;
     -webkit-user-select: none; user-select: none; }
   main { display: flex; flex-direction: column; align-items: center; gap: 6px; text-align: center; animation: in .4s ease both; }
+  @media (prefers-reduced-motion: reduce) { main { animation: none; } }
   img { width: 88px; height: 88px; margin-bottom: 14px; filter: drop-shadow(0 8px 24px rgba(0,0,0,.35)); }
   h1 { font-size: 20px; font-weight: 600; margin: 0; letter-spacing: -.01em; }
   p { margin: 0 0 18px; color: var(--muted); }

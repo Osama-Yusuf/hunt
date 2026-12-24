@@ -149,6 +149,15 @@
     else if (p.kind === 'monthly') ok = d => d.getDate() === (+p.day || 1);
     else if (p.kind !== 'daily') return [];
     const out = [];
+    // several runs a day: walk the real minutes, so the hour a clock change skips has none and the one it repeats has two
+    if (times.length > 1) {
+      const due = new Set(times.map(([H, M]) => H * 60 + M));
+      for (let t = Math.floor(from / 60000) * 60000 + 60000, end = t + (count + 1) * 86400000; t < end && out.length < count; t += 60000) {
+        const d = new Date(t);
+        if (due.has(d.getHours() * 60 + d.getMinutes())) out.push(d);
+      }
+      return out;
+    }
     for (let i = 0; i < 800 && out.length < count; i++) {
       const d = new Date(from.getFullYear(), from.getMonth(), from.getDate() + i);
       if (!ok(d)) continue;

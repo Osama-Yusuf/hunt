@@ -62,6 +62,8 @@ type Iface struct {
 	RX    float64  `json:"rx"` // bytes/s
 	TX    float64  `json:"tx"`
 	Addrs []string `json:"addrs"`
+
+	Virtual bool `json:"virtual,omitempty"` // its traffic is already counted on another interface here
 }
 
 type Proc struct {
@@ -115,7 +117,8 @@ type Collector struct {
 	prevService map[string]uint64
 	mu          sync.Mutex
 	prevAt      time.Time
-	prevCPU     [2]uint64 // busy, total ticks (linux)
+	prevCPU     [2]uint64 // busy, total ticks
+	prevTicks   [4]uint32 // macOS's raw counters
 	prevNet     map[string][2]uint64
 	prevProc    map[int]uint64 // pid -> cpu ticks
 	host        *Host
@@ -126,9 +129,26 @@ func NewCollector() *Collector {
 	return &Collector{prevNet: map[string][2]uint64{}, prevProc: map[int]uint64{}, docker: NewDocker()}
 }
 
+// Rates need an earlier reading. After a start or a long silence the first answer would say 0,
+// or call the average of all that time "now", so take that reading here.
+const (
+	staleAfter = 2 * time.Minute
+	rateGap    = 500 * time.Millisecond
+)
+
 func (c *Collector) Snapshot(s Scope) *Snapshot {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if time.Since(c.prevAt) > staleAfter {
+		first := s
+		first.Ports = false
+		c.read(first)
+		time.Sleep(rateGap)
+	}
+	return c.read(s)
+}
+
+func (c *Collector) read(s Scope) *Snapshot {
 	now := time.Now()
 	secs := now.Sub(c.prevAt).Seconds()
 	if c.prevAt.IsZero() || secs <= 0 {
@@ -144,8 +164,10 @@ func (c *Collector) Snapshot(s Scope) *Snapshot {
 		if c.host == nil {
 			c.host = hostInfo()
 		}
-		snap.Host = c.host
-		snap.Uptime = now.Unix() - c.host.BootTime
+		host := *c.host // the last answer may still be on its way out
+		host.BootTime = bootTime()
+		snap.Host = &host
+		snap.Uptime = now.Unix() - host.BootTime
 		var err error
 		snap.CPU, err = c.cpu(secs)
 		fail("cpu", err)

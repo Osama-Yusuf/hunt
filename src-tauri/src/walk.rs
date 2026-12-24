@@ -493,7 +493,7 @@ fn place_shared(nodes: &mut [Node], mut s: Names, partial: bool, top_files: &mut
         let mine = &folders[start[g] as usize..start[g + 1] as usize];
         if mine.is_empty() { continue; } // a hard link counted with its clone's group
         // counted here, but not as a file of this folder: a slice of its own on the map
-        if mine.iter().any(|f| *f != top) { nodes[top as usize].pooled += alloc; }
+        if mine.iter().all(|f| *f != top) { nodes[top as usize].pooled += alloc; }
         if outside[g] { nodes[0].shared += alloc; }
         for &f in mine {
             let mut x = f;

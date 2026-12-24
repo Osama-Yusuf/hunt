@@ -131,11 +131,21 @@ pub fn areas(q: &str, before: &str, d: &Data) -> Vec<&'static str> {
 fn num(v: &Value) -> f64 { v.as_f64().unwrap_or(0.0) }
 fn pid(v: &Value) -> String { v.as_str().map(String::from).unwrap_or_else(|| v.to_string()) }
 fn mb(x: f64) -> String { if x < 1024.0 { format!("{} MB", x.round()) } else { format!("{:.1} GB", x / 1024.0) } }
-fn gb(b: f64) -> String { if b > 0.0 && b < 1e9 { format!("{:.0} MB", (b / 1e6).max(1.0)) } else if b >= 1e12 { format!("{:.2} TB", b / 1e12) } else { format!("{:.0} GB", b / 1e9) } }
+/// To the same digits as the page (fmtBytes): 2.4 GB there is never "2 GB" here
+fn gb(b: f64) -> String {
+    if b >= 1e12 { return format!("{:.2} TB", b / 1e12); }
+    let (n, unit) = if b >= 1e9 || b <= 0.0 { (b / 1e9, "GB") } else if b >= 1e6 { (b / 1e6, "MB") } else { ((b / 1e3).round().max(1.0), "KB") };
+    if n >= 100.0 { format!("{n:.0} {unit}") } else { format!("{} {unit}", (n * 10.0).round() / 10.0) }
+}
 fn rate(b: f64) -> String { if b >= 1e6 { format!("{:.1} MB/s", b / 1e6) } else { format!("{:.0} KB/s", b / 1e3) } }
 fn dur(ms: i64) -> String {
     let m = ms.max(0) / 60_000;
     if m < 1 { "under a minute".into() } else if m < 60 { format!("{m} min") } else if m < 1440 { format!("{} h", m / 60) } else { format!("{} d", m / 1440) }
+}
+/// A repeat, exactly: 90 minutes is not "every 1 h"
+fn every(s: i64) -> String {
+    let (n, unit) = [(86_400, "d"), (3600, "h"), (60, "min")].into_iter().find(|(n, _)| s % n == 0).unwrap_or((1, "seconds"));
+    format!("every {} {unit}", s / n)
 }
 fn since(v: &Value, now: i64) -> String { v.as_i64().map(|t| dur(now - t)).unwrap_or_else(|| "a while".into()) }
 /// The last two parts of a folder: enough to know it by, without the whole path
@@ -297,7 +307,7 @@ pub fn gather(q: &str, areas: &[&'static str], d: &Data, now: i64) -> Vec<Fact> 
             let failed = !running && exit.is_some_and(|x| x > 0); // below zero is a signal: stopped, not failed
             // a cron job has no name but its command, and a command line can hold anything
             let name = if cron { format!("cron job: {}", programs(j.str_of("program"))) } else { or(j.str_of("name"), j.str_of("label")) };
-            let every = j["schedule"].as_object().map(|s| s.iter().map(|(k, v)| match k.as_str() { "interval" => format!("every {}", dur(num(v) as i64 * 1000)), "runAtLoad" => "at login".into(), "keepAlive" => "kept running".into(), _ => format!("{k} {}", v.to_string().replace(['{', '}', '"'], "")) }).collect::<Vec<_>>().join(" and ")).unwrap_or_default();
+            let every = j["schedule"].as_object().map(|s| s.iter().map(|(k, v)| match k.as_str() { "interval" => every(num(v) as i64), "runAtLoad" => "at login".into(), "keepAlive" => "kept running".into(), _ => format!("{k} {}", v.to_string().replace(['{', '}', '"'], "")) }).collect::<Vec<_>>().join(" and ")).unwrap_or_default();
             let state = if running { "running now" } else { match j["loaded"].as_bool() { Some(true) => "on", Some(false) => "off", None => "state unknown" } };
             let last = match exit { None => String::new(), Some(0) => "last run succeeded".into(), Some(x) if x < 0 => "last run was stopped by a signal".into(), Some(x) => format!("last run failed with exit code {x}") };
             let hit = named(&w, &name) || (!cron && named(&w, j.str_of("label")));
@@ -311,7 +321,7 @@ pub fn gather(q: &str, areas: &[&'static str], d: &Data, now: i64) -> Vec<Fact> 
         if num(&s["scan"]["at"]) <= 0.0 { o.add(2, "storage", "scan", "Storage scan", "Hunt hasn't scanned this disk yet, so it can't say what fills it".into(), "", to("storage", ""), vec![]); }
         else { o.add(2, "storage", "clean-up", "Safe to clean", format!("{} by Hunt's own pick, {} found in all, scanned {} ago", gb(num(&s["clean"])), gb(num(&s["found"])), since(&s["scan"]["at"], now)), "", to("storage", ""), vec![]); }
         for i in d.clean["items"].as_array().or(d.clean.as_array()).into_iter().flatten().take(10) {
-            o.add(4, "storage", "clean-up", i.str_of("title"), join(vec![gb(num(&i["size"])), i.str_of("after").into(), if i["blocked"].is_null() { String::new() } else { "in use right now".into() }]), "", to("storage", ""), vec![]);
+            o.add(4, "storage", "clean-up", i.str_of("title"), join(vec![gb(num(&i["size"])), i.str_of("after").into(), i.str_of("blocked").into()]), "", to("storage", ""), vec![]);
         }
     }
 
@@ -321,7 +331,7 @@ pub fn gather(q: &str, areas: &[&'static str], d: &Data, now: i64) -> Vec<Fact> 
         for g in d.top["groups"].as_array().into_iter().flatten().filter(|g| !seen.contains(&pid(&g["pid"]))).take(10) {
             let p = pid(&g["pid"]);
             let (area, kind, show) = match g.str_of("kind") { "server" => ("ports", "server", to("servers", format!("{p}:"))), "agent" => ("agents", "agent", to("coding", format!("g:{p}"))), "app" => ("mac", "app", to("apps", format!("a:{p}"))), "system" | "rest" => ("mac", "system process", to("home", by)), _ => ("mac", "process", to("home", by)) };
-            o.add(7, area, kind, basename(g.str_of("name")), join(vec![format!("CPU {:.0}% of one core", num(&g["cpu"])), mb(num(&g["mem"])), if num(&g["rx"]) + num(&g["tx"]) > 0.0 { format!("network {} down, {} up", rate(num(&g["rx"])), rate(num(&g["tx"]))) } else { String::new() },
+            o.add(7, area, kind, basename(g.str_of("name")), join(vec![format!("CPU {:.0}% of one core", num(&g["cpu"])), if g["kind"] == "rest" { String::new() } else { mb(num(&g["mem"])) }, if num(&g["rx"]) + num(&g["tx"]) > 0.0 { format!("network {} down, {} up", rate(num(&g["rx"])), rate(num(&g["tx"]))) } else { String::new() },
                 if num(&g["count"]) > 1.0 { format!("{} processes", num(&g["count"])) } else { String::new() }]), "", show, vec![]);
         }
     }
@@ -354,7 +364,7 @@ fn machine(o: &mut Out, m: &Value, i: usize, asked: bool, now: i64) {
             "cpu" => (format!("runaway CPU: {:.0}% for {}", num(&it["value"]), since(&it["since"], now)), "processes", p),
             "mem" => (format!("memory leak: {}, up from {}, growing {} a minute", mb(num(&it["value"])), mb(num(&it["from"])), mb(num(&it["rate"]))), "processes", p),
             "crash" => ("crash loop: keeps restarting".to_string(), "containers", format!("c:{}", sub.str_of("id"))),
-            "disk" => (format!("disk {:.0}% full, {} left", num(&it["value"]), gb(num(&it["free"]))), "overview", String::new()),
+            "disk" => (format!("disk {:.0}% full, {} left", num(&it["value"]), mb(num(&it["free"]) / 1048576.0)), "overview", String::new()),
             "pressure" => ("memory over 90% for 5 minutes".into(), "processes", String::new()),
             "busy" => ("all cores over 90% busy for 5 minutes".into(), "processes", String::new()),
             _ => continue,
@@ -413,6 +423,12 @@ mod tests {
     }
 
     #[test]
+    fn a_machines_free_space_reads_as_on_its_page() {
+        let d = Data { machines: json!({ "machines": [{ "id": "m", "name": "NAS", "status": "online", "snap": {}, "items": [{ "type": "disk", "severity": "warning", "value": 90.0, "free": 107_374_182_400_i64, "subject": { "mount": "/" } }] }] }), ..Default::default() };
+        assert!(gather("nas disk", &["machines"], &d, NOW).iter().any(|f| f.text == "disk 90% full, 100.0 GB left"));
+    }
+
+    #[test]
     fn a_machine_by_name_or_number_comes_first_and_in_detail() {
         let mut d = demo();
         d.machines["machines"][2]["name"] = json!("Steve");
@@ -468,6 +484,7 @@ mod tests {
         assert!(f.iter().all(|x| x.text.contains("yet")) && f.len() == 4, "{f:?}");
         let d = Data { jobs: json!({ "jobs": [{ "name": "a", "lastExit": -15, "loaded": null }, { "name": "b", "lastExit": 2, "loaded": true }] }), ..Default::default() };
         let f = gather("jobs", &["jobs"], &d, NOW);
+        assert_eq!([45, 900, 5400, 7200, 129_600, 86_400].map(every), ["every 45 seconds", "every 15 min", "every 90 min", "every 2 h", "every 36 h", "every 1 d"]);
         assert_eq!(f.iter().map(|x| (x.name.as_str(), x.sev)).collect::<Vec<_>>(), [("b", "warning"), ("a", "")]);
         assert!(f[1].text.contains("state unknown") && f[1].text.contains("signal"));
     }
@@ -476,13 +493,16 @@ mod tests {
     fn what_hunt_does_not_know_is_not_passed_off_as_current() {
         let d = Data { limits: json!({ "tools": [{ "tool": "Codex", "stale": true, "limits": [{ "label": "weekly", "used": 40 }] }] }),
             machines: json!({ "machines": [{ "id": "m", "name": "box", "status": "online", "snap": { "uptime": 0 } }] }),
-            top: json!({ "by": "mem", "groups": [{ "pid": 1, "kind": "agent", "name": "claude", "cpu": 1, "mem": 9 }, { "pid": 2, "kind": "rest", "name": "x", "cpu": 1, "mem": 9 }] }), ..Default::default() };
+            top: json!({ "by": "mem", "groups": [{ "pid": 1, "kind": "agent", "name": "claude", "cpu": 1, "mem": 9 }, { "pid": 2, "kind": "rest", "name": "x", "cpu": 1, "mem": 0, "rx": 2e6, "tx": 2e6 }] }), ..Default::default() };
         let f = gather("agents and machines", &["mac", "agents", "machines"], &d, NOW);
         let one = |k: &str| f.iter().find(|x| x.kind == k).unwrap_or_else(|| panic!("no {k}: {f:?}"));
         assert!(one("plan limit").text.contains("not live"));
         assert!(!one("remote machine").text.contains("up "));
+        let kernel = &one("system process").text;
+        assert!(kernel.contains("network") && !kernel.contains(", 0 MB"), "macOS doesn't tell its memory: {kernel}");
         assert_eq!((one("agent").area, one("system process").area, one("system process").show["key"].as_str()), ("agents", "mac", Some("mem")));
         assert_eq!((gb(4e8), gb(3e9), gb(0.0)), ("400 MB".into(), "3 GB".into(), "0 GB".into()));
+        assert_eq!([2.441e9, 2.45e10, 2.061e11, 1.2e4, 1.44e6].map(gb), ["2.4 GB", "24.5 GB", "206 GB", "12 KB", "1.4 MB"], "as Storage shows them");
     }
 
     #[test]

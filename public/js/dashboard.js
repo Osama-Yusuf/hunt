@@ -148,6 +148,7 @@
         const d = await fetch(`/api/logs/${pid}`).then(r => r.json()).catch(() => null);
         pending = false;
         if (token !== logsToken || !d) return;
+        if (!d.logs) { clearInterval(logsTimer); body.textContent = d.error || "Couldn't read its logs."; return; }
         if (!d.logs.length) {
           clearInterval(logsTimer);
           $('logsMeta').textContent = '';
@@ -171,8 +172,10 @@
     }
     function closeLogs() { ++logsToken; clearInterval(logsTimer); $('logsModal').style.display = 'none'; }
     $('logsClose').addEventListener('click', closeLogs);
-    $('helpClose').addEventListener('click', () => { $('helpModal').style.display = 'none'; });
-    $('helpModal').addEventListener('click', (e) => { if (e.target === $('helpModal')) $('helpModal').style.display = 'none'; });
+    let helpFrom = null;
+    const closeHelp = () => { if ($('helpModal').style.display === 'none') return; $('helpModal').style.display = 'none'; helpFrom?.focus?.(); };
+    $('helpClose').addEventListener('click', closeHelp);
+    $('helpModal').addEventListener('click', (e) => { if (e.target === $('helpModal')) closeHelp(); });
     $('logsModal').addEventListener('click', (e) => { if (e.target === $('logsModal')) closeLogs(); });
     document.addEventListener('keydown', (e) => {
       if (e.key === 'Escape' && $('logsModal').style.display !== 'none') { e.stopImmediatePropagation(); closeLogs(); }
@@ -318,21 +321,10 @@
       floatingMenu.innerHTML = sourceMenu.innerHTML;
       triggerEl.classList.add('open');
 
-      const rect = triggerEl.getBoundingClientRect();
-      const spaceBelow = window.innerHeight - rect.bottom;
-
-      if (spaceBelow < 120) {
-        floatingMenu.style.bottom = (window.innerHeight - rect.top + 4) + 'px';
-        floatingMenu.style.top = 'auto';
-      } else {
-        floatingMenu.style.top = (rect.bottom + 4) + 'px';
-        floatingMenu.style.bottom = 'auto';
-      }
-      floatingMenu.style.right = (window.innerWidth - rect.right) + 'px';
-      floatingMenu.style.left = 'auto';
       floatingMenu.classList.add('open');
       menuBackdrop.classList.add('open');
       activeMenuId = id;
+      placeMenu(floatingMenu, triggerEl);
     }
 
     function isAnyMenuOpen() {
@@ -340,6 +332,7 @@
     }
 
     menuBackdrop.addEventListener('click', closeAllMenus);
+    document.addEventListener('keydown', e => menuKey(e, floatingMenu, closeAllMenus), true);
     floatingMenu.addEventListener('click', (e) => {
       if (e.target.closest('button')) {
         clearTimeout(menuCloseTimer);
@@ -402,7 +395,7 @@
       }
       switch (e.key) {
         case '?': if (!e.metaKey && !e.ctrlKey) window.huntCommand('help'); break; // like GitHub, Gmail
-        case 'Escape': closeSettings(); $('helpModal').style.display = 'none'; $('exportMenu').classList.remove('open'); break;
+        case 'Escape': closeSettings(); closeHelp(); $('exportMenu').classList.remove('open'); break;
       }
     });
 
@@ -421,7 +414,7 @@
         case 'history': window.location.href = '/history'; break;
         case 'export': if ($('exportBtn').offsetParent) $('exportBtn').click(); else showToast('Turn on the export button in Settings', 'info'); break;
         case 'theme': $('themeToggle').click(); break;
-        case 'help': $('helpModal').style.display = 'flex'; break;
+        case 'help': if ($('helpModal').style.display !== 'flex') { helpFrom = document.activeElement; $('helpModal').style.display = 'flex'; $('helpClose').focus(); } break;
         case 'update': openSettings().then(() => { showPane('general'); $('updateCheck').click(); }); break;
       }
     };

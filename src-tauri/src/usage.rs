@@ -17,6 +17,7 @@ use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, Write};
 use std::path::Path;
 use std::sync::Mutex;
+use std::time::Instant;
 
 const FILE: &str = "usage.jsonl";
 const KEYS: &str = "usage-keys.json";
@@ -27,29 +28,35 @@ const SPARK: usize = 30;
 #[derive(Default)]
 pub struct Usage { prev: Mutex<Option<Snap>>, keys: Mutex<Option<Map<String, Value>>>, pruned: Mutex<(i64, u64)>, pub(crate) generation: Mutex<u64> }
 
-struct Snap { at: i64, ps: Ps, ticks: Option<CpuTicks>, disk: HashMap<i32, (Option<i64>, (u64, u64))>, iface: Option<(u64, u64)> }
+struct Snap { at: i64, up: Instant, ps: Ps, ticks: Option<CpuTicks>, disk: HashMap<i32, (Option<i64>, (u64, u64))>, iface: Option<(u64, u64)> }
 
 /// Who a group is, the same across restarts: servers and agents by their folder, not their pid
 fn hkey(g: &Value) -> String {
     match g.str_of("kind") {
         "server" => format!("srv:{}", Some(g.str_of("cwd")).filter(|c| !c.is_empty()).unwrap_or(g.str_of("name"))),
         "agent" => format!("agent:{}:{}", g.str_of("agent"), Some(g.str_of("cwd")).filter(|c| !c.is_empty()).unwrap_or(g.str_of("key"))),
+        "app" => format!("a:{}{}", g.str_of("bundleId"), g.str_of("path")),
         _ => g.str_of("key").to_string(),
     }
 }
 
 /// One minute between two readings: a line for the file, and who each group is
 fn minute(p: &Snap, cur: &Snap, t: &Table, me: u32, net: &HashMap<i32, (String, (u64, u64))>, net_secs: f64, ports: &[Value], agents: &[Value], apps: &[Value]) -> Option<(Value, Vec<(String, Value)>)> {
-    let secs = (cur.at - p.at) as f64 / 1000.0;
-    if !(20.0..=300.0).contains(&secs) { return None; } // asleep, or stalled: not a minute
+    if !(20_000..=300_000).contains(&(cur.at - p.at)) { return None; } // asleep, or stalled: not a minute
+    // awake time (Instant stops while the Mac sleeps), as the CPU ticks behind the total count it
+    let secs = cur.up.duration_since(p.up).as_millis() as f64 / 1000.0;
+    if secs < 20.0 { return None; }
     // a process new since the last reading (or a reused pid) used all its CPU time in this minute
     let cpu: HashMap<i32, f64> = cur.ps.iter().map(|(pid, c)| {
-        let used = match p.ps.get(pid) { Some(q) if c.1 >= q.1 && q.3 == c.3 => c.1 - q.1, _ => c.1 };
+        // the same one under another name (postgres retitles itself all the time) isn't new: its start says so
+        let same = |q: &str| q == c.3 || t.get(pid).and_then(|x| x.started_at).is_some_and(|s| s < p.at - 1000);
+        let used = match p.ps.get(pid) { Some(q) if c.1 >= q.1 && same(&q.3) => c.1 - q.1, _ => c.1 };
         (*pid, round1(used / secs * 100.0))
     }).collect();
     let mut rows: Vec<Row> = top::mine(t, me, &cpu).into_iter().filter(|r| cur.ps.contains_key(&r.pid)).collect();
     let known: HashSet<i32> = rows.iter().map(|r| r.pid).collect();
-    rows.extend(top::others(&cur.ps, &cpu, me));
+    let theirs = top::others(&cur.ps, &cpu, me, &rows);
+    rows.extend(theirs);
     // ours the table hasn't seen yet (it reads every few seconds)
     rows.extend(cur.ps.iter().filter(|(pid, c)| c.0 == me && !known.contains(pid)).map(|(&pid, c)| Row {
         pid, mine: true, name: basename(&c.3).to_string(), path: c.3.clone(), mem: c.2, cpu: cpu[&pid], ..Default::default()
@@ -135,7 +142,7 @@ impl Usage {
         let iface = match crate::sources::home::default_iface().await { Some(i) => sys::iface_bytes(&i), None => None };
         let t = c.table();
         let cur = Snap {
-            at: now_ms(), ps, ticks: sys::cpu_ticks(), iface,
+            at: now_ms(), up: Instant::now(), ps, ticks: sys::cpu_ticks(), iface,
             disk: t.values().filter_map(|p| Some((p.pid, (p.started_at, p.disk_total?)))).collect(),
         };
         // with no page open the app and agent lists aren't kept up: refresh them for the grouping
@@ -264,15 +271,17 @@ impl Usage {
             let w = if net { ns } else { s };
             let b = (((t - from) as f64 / (now - from) as f64 * SPARK as f64) as usize).min(SPARK - 1);
             bucket_secs[b] += w;
+            let mut minute: HashMap<&str, f64> = HashMap::new(); // two sessions in one folder share a key: their minute is the sum
             for e in l["g"].as_array().into_iter().flatten() {
                 let Some(k) = e[0].as_str() else { continue };
                 let v: Vec<f64> = (1..7).map(|i| e[i].as_f64().unwrap_or(0.0)).collect();
                 let a = agg.entry(k.to_string()).or_insert(([0.0; 6], 0.0, [0.0; SPARK]));
                 for i in 0..6 { a.0[i] += v[i] * if i >= 4 { ns } else { s }; }
                 let m = match by { "mem" => v[1], "disk" => v[2] + v[3], "net" => v[4] + v[5], _ => v[0] };
-                if !net || ns >= 30.0 { a.1 = a.1.max(m); } // a busiest "minute" of a few watched seconds isn't one
                 a.2[b] += m * w;
+                *minute.entry(k).or_default() += m;
             }
+            if !net || ns >= 30.0 { for (k, m) in minute { if let Some(a) = agg.get_mut(k) { a.1 = a.1.max(m); } } } // a busiest "minute" of a few watched seconds isn't one
         }
         let avg = |sum: f64, secs: f64| if secs > 0.0 { round1(sum / secs) } else { 0.0 };
         let mut groups: Vec<(f64, Value)> = agg.into_iter().map(|(key, (sum, peak, spark))| {
@@ -331,7 +340,8 @@ mod tests {
     use super::*;
 
     fn ps(rows: &[(i32, u32, f64, &str)]) -> Ps { rows.iter().map(|&(p, u, t, c)| (p, (u, t, 10.0, c.to_string()))).collect() }
-    fn snap(at: i64, p: Ps) -> Snap { Snap { at, ps: p, ticks: None, disk: HashMap::new(), iface: None } }
+    static UP: std::sync::LazyLock<Instant> = std::sync::LazyLock::new(Instant::now);
+    fn snap(at: i64, p: Ps) -> Snap { Snap { at, up: *UP + std::time::Duration::from_millis(at as u64), ps: p, ticks: None, disk: HashMap::new(), iface: None } }
 
     #[test]
     fn a_minute_is_exact_averages_and_new_processes_count_whole() {
@@ -347,6 +357,27 @@ mod tests {
         assert_eq!(line["s"], json!(60.0));
         assert!(who.iter().all(|(_, m)| m.get("pids").is_none() && m.get("cpu").is_none()), "who it is, not what it used");
         assert!(minute(&a, &snap(3_600_000, b.ps.clone()), &Table::new(), 501, &HashMap::new(), 0.0, &[], &[], &[]).is_none(), "an hour asleep isn't a minute");
+    }
+
+    #[test]
+    fn a_new_title_is_not_a_new_process_and_sleep_is_not_running_time() {
+        let a = snap(100_000, ps(&[(10, 501, 3600.0, "postgres: app idle"), (11, 501, 3.0, "/bin/old")]));
+        let mut b = snap(160_000, ps(&[(10, 501, 3606.0, "postgres: app SELECT"), (11, 501, 30.0, "/bin/reused")]));
+        let started = |pid, started_at| (pid, crate::table::Proc { pid, uid: 501, comm: if pid == 10 { "postgres: app SELECT" } else { "/bin/reused" }.into(), started_at, ..Default::default() });
+        let t = Table::from([started(10, Some(5000)), started(11, Some(120_000))]);
+        let cpu = |b: &Snap| { let l = minute(&a, b, &t, 501, &HashMap::new(), 0.0, &[], &[], &[]).unwrap().0;
+            l["g"].as_array().unwrap().iter().map(|e| (e[0].as_str().unwrap().to_string(), e[1].as_f64().unwrap())).collect::<HashMap<_, _>>() };
+        assert_eq!(cpu(&b), HashMap::from([("p:postgres: app SELECT".into(), 10.0), ("p:reused".into(), 50.0)]), "6 s in this minute, not its hour; the reused pid whole");
+        b.at += 120_000; // the clock went on for two minutes the Mac slept through
+        assert_eq!(cpu(&b)["p:postgres: app SELECT"], 10.0, "over the minute it ran");
+    }
+
+    #[test]
+    fn the_busiest_minute_adds_up_what_shares_a_key() {
+        let now = 1_000_000_000;
+        let l = |ago: i64, a: f64, b: f64| json!({ "t": now - ago * 60_000, "s": 60, "ns": 0, "cpu": 100, "g": [["agent:x:/r", a, 1, 0, 0, 0, 0], ["agent:x:/r", b, 1, 0, 0, 0, 0]] });
+        let q = Usage::rank([l(2, 40.0, 50.0), l(1, 10.0, 10.0)].into_iter(), &Map::new(), "cpu", 60, now);
+        assert_eq!((q["groups"][0]["cpu"].as_f64(), q["groups"][0]["peak"].as_f64()), (Some(55.0), Some(90.0)));
     }
 
     #[test]
@@ -446,6 +477,6 @@ mod tests {
     fn servers_and_agents_keep_their_key_across_restarts() {
         assert_eq!(hkey(&json!({ "key": "s:123", "kind": "server", "cwd": "/r/shop", "name": "shop" })), "srv:/r/shop");
         assert_eq!(hkey(&json!({ "key": "g:9", "kind": "agent", "agent": "Claude Code", "cwd": "/r/x" })), "agent:Claude Code:/r/x");
-        assert_eq!(hkey(&json!({ "key": "a:com.x/Applications/X.app", "kind": "app" })), "a:com.x/Applications/X.app");
+        assert_eq!(hkey(&json!({ "key": "a:77", "kind": "app", "bundleId": "com.x", "path": "/Applications/X.app" })), "a:com.x/Applications/X.app");
     }
 }

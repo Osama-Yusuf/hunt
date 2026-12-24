@@ -79,8 +79,16 @@ impl Storage {
 
 pub(super) fn docker_freed(mut d: Vec<Item>) -> u64 { settle(&mut d); d.iter().map(|i| i.size).sum() }
 
-/// Listed by what an item holds, so shared ones stay; picked only if cleaning it frees enough
+/// Listed by what an item holds, so shared ones stay; picked only if cleaning it frees enough.
+/// One inside another goes with it, so its bytes count once. Not an interrupted clean's leftover:
+/// that's to be looked into first, so it keeps its row and what holds it isn't picked
 pub(super) fn settle(items: &mut Vec<Item>) {
+    let paths: std::collections::HashSet<String> = items.iter().filter_map(|i| i.path.clone()).collect();
+    items.retain(|i| i.group == "leftovers" || !i.path.iter().flat_map(|p| Path::new(p).ancestors().skip(1)).any(|up| up.to_str().is_some_and(|up| paths.contains(up))));
+    let leftovers: Vec<String> = items.iter().filter(|i| i.group == "leftovers").filter_map(|i| i.path.clone()).collect();
+    for i in items.iter_mut().filter(|i| i.group != "leftovers") {
+        if i.path.as_ref().is_some_and(|p| leftovers.iter().any(|l| Path::new(l).starts_with(p))) { i.pick = false; }
+    }
     items.retain(|i| i.group == "leftovers" || i.size + i.shared >= MIN_ITEM || matches!(i.how, How::Command(_)) && i.size + i.shared > 0);
     for i in items.iter_mut() {
         if i.size < MIN_ITEM && (i.shared > 0 || !matches!(i.how, How::Command(_))) { i.pick = false; }
