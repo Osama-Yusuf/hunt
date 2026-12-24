@@ -18,7 +18,8 @@ html[data-theme="light"] #storageView, html[data-theme="light"] .st-review-ov { 
 .lf-main { display: grid; grid-template-columns: minmax(0, 1fr) clamp(260px, 27vw, 340px); gap: 16px; align-items: start; }
 .lf-head { align-items: center; min-height: 48px; padding-top: 0; padding-bottom: 0; }
 .lf-head.on { justify-content: flex-start; gap: 8px; background: color-mix(in srgb, var(--accent) 7%, transparent); }
-.lf-head.on > span { margin-right: auto; }
+.lf-head.on > span { margin-right: auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lf-head.on > button { flex: none; width: auto; white-space: nowrap; }
 #lfRows { outline: none; }
 #lfRows:focus-visible .lf-row.on { box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--brand) 70%, transparent); }
 .lf-row { display: grid; grid-template-columns: 18px 44px minmax(0, 1fr) auto 104px 72px; gap: 12px; align-items: center; padding: 8px 16px; border-bottom: 1px solid var(--border-row); cursor: default; content-visibility: auto; contain-intrinsic-size: auto 61px; user-select: none; -webkit-user-select: none; }

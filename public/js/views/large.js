@@ -31,7 +31,7 @@
   const held = () => new Set((window.HuntBin?.held() || []).map(i => i.path));
   const rows = () => { const out = held(); return (data?.files || []).filter(r => !out.has(r.path)); };
   const row = p => rows().find(r => r.path === p);
-  const age = t => { const d = (Date.now() - t) / 864e5; return d < 1 ? 'today' : d < 2 ? 'yesterday' : d < 45 ? `${Math.round(d)} days ago` : d < 365 ? `${Math.round(d / 30.4)} months ago` : `${(d / 365).toFixed(1).replace('.0', '')} year${d < 380 ? '' : 's'} ago`; };
+  const age = t => { const d = (Date.now() - t) / 864e5; return d < 1 ? 'today' : d < 2 ? 'yesterday' : d < 46 ? `${Math.round(d)} days ago` : d < 365 ? `${Math.round(d / 30.4)} months ago` : `${(d / 365).toFixed(1).replace('.0', '')} year${d < 380 ? '' : 's'} ago`; };
   const filtered = () => f.kind || f.age || f.min || f.folder || query();
   // which previews loaded and which can't: a repaint keeps the one and doesn't ask for the other again
   const seen = new Map();
