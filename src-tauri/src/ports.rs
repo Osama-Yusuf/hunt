@@ -17,11 +17,13 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
 
 /// A process counts as active when it burned more than 2% CPU between two readings.
-/// ponytail: first sighting seeds from the lifetime average (cpu time / age), so a server that
-/// was busy yesterday but averaged under 2% looks idle since start. Upgrade: persist samples.
+/// ponytail: idle counts from when Hunt first saw it, so a restart starts the count again.
+/// Upgrade: persist samples.
 const ACTIVE_RATE: f64 = 0.02;
+/// Readings further apart than this had the Mac asleep between them: that time isn't idle time
+const UNSEEN: i64 = 60_000;
 
-struct Activity { cpu_sec: f64, at: i64, last_active: Option<i64> }
+struct Activity { cpu_sec: f64, at: i64, last_active: i64 }
 
 struct Tracked { streak: u32, missing: u32, entry: Value }
 
@@ -97,15 +99,13 @@ pub fn find_launcher(pid: i32, t: &Table) -> Option<(&'static str, String, i32)>
 }
 
 impl Scanner {
-    fn track_activity(&self, pid: i32, cpu_sec: f64, started_at: Option<i64>, now: i64) -> Option<i64> {
+    /// When it was last active, going only by the time Hunt watched it
+    fn track_activity(&self, pid: i32, cpu_sec: f64, now: i64) -> i64 {
         let mut map = self.activity.lock().unwrap();
-        let a = map.entry(pid).or_insert_with(|| {
-            let age = started_at.map(|s| (now - s) as f64 / 1000.0).unwrap_or(0.0);
-            let busy = age <= 0.0 || cpu_sec / age > ACTIVE_RATE;
-            Activity { cpu_sec, at: now, last_active: if busy { Some(now) } else { started_at } }
-        });
+        let a = map.entry(pid).or_insert(Activity { cpu_sec, at: now, last_active: now });
         if now - a.at >= 2000 { // ignore near-simultaneous polls
-            if (cpu_sec - a.cpu_sec) / ((now - a.at) as f64 / 1000.0) > ACTIVE_RATE { a.last_active = Some(now); }
+            if (cpu_sec - a.cpu_sec) / ((now - a.at) as f64 / 1000.0) > ACTIVE_RATE { a.last_active = now; }
+            else if now - a.at > UNSEEN { a.last_active += now - a.at; }
             a.cpu_sec = cpu_sec;
             a.at = now;
         }
@@ -199,7 +199,7 @@ impl Scanner {
             if let Some(x) = panes.get(&cur) { tmux = x.clone(); break; }
             match t.get(&cur) { Some(x) => cur = x.ppid, None => break }
         }
-        let last_active = p.cpu_sec.and_then(|c| self.track_activity(p.pid, c, p.started_at, now));
+        let last_active = p.cpu_sec.map(|c| self.track_activity(p.pid, c, now));
         let has_project = cwd.as_deref().is_some_and(|c| c != "/");
         let self_app = app_from_path(&p.comm).or_else(|| exe.as_deref().and_then(app_from_path)).map(String::from);
         let version = self.version(rt, exe.as_deref());
@@ -423,6 +423,18 @@ mod tests {
         s.reprobe(&[3000], false); // no probe: probing needs the app's state, which a test doesn't have
         assert_eq!(s.health().keys().collect::<Vec<_>>(), vec![&3000]);
         assert!(s.probing.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn idle_counts_only_what_hunt_watched() {
+        let s = Scanner::default();
+        const HOUR: i64 = 3_600_000;
+        assert_eq!(s.track_activity(1, 60.0, 0), 0, "up for days, but first seen now");
+        assert_eq!(s.track_activity(1, 60.0, 5000), 0);
+        assert_eq!(s.track_activity(1, 61.0, 10_000), 10_000);
+        assert_eq!(s.track_activity(1, 61.0, 15_000), 10_000);
+        assert_eq!(s.track_activity(1, 61.0, 15_000 + 30 * HOUR), 10_000 + 30 * HOUR, "asleep for 30 h, idle for 5 s");
+        assert_eq!(s.track_activity(1, 61.0, 20_000 + 30 * HOUR), 10_000 + 30 * HOUR);
     }
 
     #[test]
