@@ -995,7 +995,7 @@ impl Machines {
         if !has(p, "mux") { return Ok(Some(ssh(base))); }
         let session = p.str_of("session");
         if !re(SESSION).is_match(session) { return Ok(None); }
-        let cmd = match p.str_of("mux") { "tmux" => format!("tmux attach -t '={session}'"), "zellij" => format!("zellij attach '{session}'"), _ => return Ok(None) };
+        let cmd = match p.str_of("mux") { "tmux" => format!("tmux -u attach -t '={session}'"), "zellij" => format!("zellij attach '{session}'"), _ => return Ok(None) };
         base.push(cmd);
         Ok(Some(ssh(base)))
     }
@@ -1030,7 +1030,7 @@ async fn remote_sessions(c: &Ctx, p: &Value) -> ApiResult<Value> {
     let mut list = load(&c.data);
     let m = find(&mut list, p.str_of("id"))?;
     let r = run("/usr/bin/ssh", &["-o", "BatchMode=yes", "-o", "ConnectTimeout=5", "--", &ssh_target(m, ssh_config),
-        "tmux ls -F \"tmux #{session_name} #{session_windows} #{session_attached}\" 2>/dev/null; zellij ls -n -s 2>/dev/null | sed \"s/^/zellij /\""], secs(12)).await;
+        "tmux -u ls -F \"tmux #{session_name} #{session_windows} #{session_attached}\" 2>/dev/null; zellij ls -n -s 2>/dev/null | sed \"s/^/zellij /\""], secs(12)).await;
     if r.code == 255 {
         let e = &r.stderr;
         let msg = if re("(?i)Host key|known_hosts").is_match(e) { "Open a shell once to trust its SSH key".to_string() }
