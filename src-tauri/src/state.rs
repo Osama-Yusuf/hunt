@@ -17,17 +17,89 @@ use tokio::sync::{broadcast, Notify};
 pub struct Hub {
     tx: broadcast::Sender<Arc<str>>,
     clients: AtomicUsize,
-    /// a page connected while nobody was: refresh everything now
+    /// the ones in view: not covered, minimised or on another space
+    seen: AtomicUsize,
+    /// a page connected while there was none: refresh everything now
     pub joined: Notify,
+    /// a page is in view again: refresh what was slowed down meanwhile
+    pub shown: Notify,
 }
 
 impl Hub {
-    fn new() -> Self { Hub { tx: broadcast::channel(256).0, clients: AtomicUsize::new(0), joined: Notify::new() } }
+    fn new() -> Self { Hub { tx: broadcast::channel(256).0, clients: AtomicUsize::new(0), seen: AtomicUsize::new(0), joined: Notify::new(), shown: Notify::new() } }
     pub fn send(&self, msg: impl Into<Arc<str>>) { let _ = self.tx.send(msg.into()); }
     pub fn subscribe(&self) -> broadcast::Receiver<Arc<str>> { self.tx.subscribe() }
     pub fn clients(&self) -> usize { self.clients.load(Ordering::SeqCst) }
-    pub fn connect(&self) { if self.clients.fetch_add(1, Ordering::SeqCst) == 0 { self.joined.notify_waiters(); } }
-    pub fn disconnect(&self) { self.clients.fetch_sub(1, Ordering::SeqCst); }
+    /// Someone can see a page: what only fills the screen is worth reading
+    pub fn watched(&self) -> bool { self.seen.load(Ordering::SeqCst) > 0 }
+    pub fn connect(&self) -> Page<'_> {
+        let watched = self.seen.fetch_add(1, Ordering::SeqCst) > 0;
+        if self.clients.fetch_add(1, Ordering::SeqCst) == 0 { self.joined.notify_waiters(); }
+        if !watched { self.shown.notify_waiters(); }
+        Page { hub: self, hidden: false }
+    }
+}
+
+/// One connected page, until it's dropped
+pub struct Page<'a> { hub: &'a Hub, hidden: bool }
+
+impl Page<'_> {
+    /// The page's word that its window was covered or came back; the same word twice counts once
+    pub fn hidden(&mut self, hidden: Option<bool>) {
+        let Some(hidden) = hidden.filter(|h| *h != self.hidden) else { return };
+        self.hidden = hidden;
+        if hidden { self.hub.seen.fetch_sub(1, Ordering::SeqCst); return; }
+        self.hub.seen.fetch_add(1, Ordering::SeqCst);
+        self.hub.shown.notify_waiters();
+    }
+}
+
+impl Drop for Page<'_> {
+    fn drop(&mut self) {
+        if !self.hidden { self.hub.seen.fetch_sub(1, Ordering::SeqCst); }
+        self.hub.clients.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn a_covered_page_is_connected_but_not_watched() {
+    use futures_util::FutureExt;
+    let h = Hub::new();
+    // (everything was asked for, what was slowed was asked for) while `act` ran
+    macro_rules! woken { ($act:expr) => {{
+        let (mut j, mut s) = (Box::pin(h.joined.notified()), Box::pin(h.shown.notified()));
+        j.as_mut().enable(); s.as_mut().enable();
+        let r = $act;
+        (r, (j.now_or_never().is_some(), s.now_or_never().is_some()))
+    }} }
+    let (mut a, w) = woken!(h.connect());
+    assert_eq!((w, h.watched()), ((true, true), true));
+    let ((), w) = woken!({ a.hidden(Some(true)); a.hidden(Some(true)); a.hidden(None) });
+    assert_eq!((w, h.clients(), h.watched()), ((false, false), 1, false));
+    let (b, w) = woken!(h.connect());
+    assert_eq!((w, h.watched()), ((false, true), true), "a second page, in view");
+    drop(b);
+    assert!(!h.watched());
+    let ((), w) = woken!(a.hidden(Some(false)));
+    assert_eq!((w, h.watched()), ((false, true), true), "back in view: plan limits aren't asked for again");
+    a.hidden(Some(true));
+    drop(a); // closed while covered: the next page starts clean
+    assert_eq!((h.clients(), h.seen.load(Ordering::SeqCst)), (0, 0));
+    let _c = h.connect();
+    assert!(h.watched());
+}
+
+#[cfg(test)]
+#[test]
+fn a_page_in_view_stays_watched_while_a_covered_one_closes() {
+    let h = Hub::new();
+    let _view = h.connect();
+    let done = std::sync::atomic::AtomicBool::new(false);
+    std::thread::scope(|t| {
+        t.spawn(|| { for _ in 0..200_000 { h.connect().hidden(Some(true)); } done.store(true, Ordering::SeqCst); });
+        while !done.load(Ordering::SeqCst) { assert!(h.watched()); }
+    });
 }
 
 pub struct Ctx {
@@ -74,13 +146,14 @@ pub(crate) fn can_notify() -> bool { NOTIFY.get().is_some() }
 
 /// Ports that came up or went down since the last scan, as notifications. The scan only lists a
 /// port after it survived 2 scans and drops it after 2 misses, so these are real changes.
-pub fn port_changes(before: &[Value], after: &[Value]) -> Vec<(String, String)> {
+pub fn port_changes(before: &[Value], after: &[Value], hidden: &crate::ports::Hidden) -> Vec<(String, String)> {
     let port = |p: &Value| p["port"].as_u64();
+    let real = |p: &&Value| !crate::ports::is_hidden(p, hidden);
     let mut out = vec![];
-    for p in after.iter().filter(|p| !before.iter().any(|b| port(b) == port(p))) {
+    for p in after.iter().filter(real).filter(|p| !before.iter().any(|b| port(b) == port(p))) {
         out.push((format!("Port {} is up", p["port"]), format!("{} process started ({})", p.str_of("runtimeName"), p.str_of("command"))));
     }
-    for p in before.iter().filter(|b| !after.iter().any(|p| port(p) == port(b))) {
+    for p in before.iter().filter(real).filter(|b| !after.iter().any(|p| port(p) == port(b))) {
         out.push((format!("Port {} is down", p["port"]), format!("{} process stopped", p.str_of("runtimeName"))));
     }
     out
@@ -147,11 +220,11 @@ impl Ctx {
             let (snap, health) = crate::demo::ports(self.demo_data.get("ports"));
             self.scanner.seed(health, crate::demo::get("transient").as_array().cloned().unwrap_or_default());
             snap
-        } else { self.scanner.scan(&table, &self.settings).await };
+        } else { self.scanner.scan(&table, &self.settings, self.hub.watched()).await };
         let before = self.snapshot.read().unwrap().as_ref().map(|s| s.ports.clone());
         if let Some(before) = before {
             if !self.demo && self.settings.get()["notifications"] == json!(true) {
-                for (title, body) in port_changes(&before, &snap.ports) { notify(&title, &body); }
+                for (title, body) in port_changes(&before, &snap.ports, &snap.hidden) { notify(&title, &body); }
             }
         }
         *self.snapshot.write().unwrap() = Some(Arc::new(snap));
@@ -162,12 +235,13 @@ impl Ctx {
         let s = self.settings.get();
         let snap = self.snapshot.read().unwrap().clone();
         let ports = snap.as_ref().map(|s| s.ports.clone()).unwrap_or_default();
+        let hidden = snap.as_ref().map(|s| s.hidden.clone()).unwrap_or_default();
         let favorites = s["favorites"].as_array().cloned().unwrap_or_default();
         let key = |port: &Value, path: &Value| format!("{port}:{path}");
         let running: std::collections::HashSet<String> = ports.iter().map(|p| key(&p["port"], &p["scriptPath"])).collect();
         let history: Vec<Value> = if s["showHistory"] != json!(false) {
             s["history"].as_array().cloned().unwrap_or_default().into_iter()
-                .filter(|h| !running.contains(&key(&h["port"], &h["scriptPath"])))
+                .filter(|h| !running.contains(&key(&h["port"], &h["scriptPath"])) && !crate::ports::is_hidden(h, &hidden))
                 .map(|mut h| {
                     h["stopped"] = json!(true);
                     h["pathExists"] = json!(h["scriptPath"].as_str().is_some_and(|p| std::path::Path::new(p).exists()));
@@ -180,6 +254,7 @@ impl Ctx {
             "count": ports.len(),
             "ports": ports,
             "history": history,
+            "hidden": hidden.iter().map(|(port, rt)| json!({ "port": port, "runtime": rt })).collect::<Vec<_>>(),
             "transient": self.scanner.transient(now_ms() - 10 * 60 * 1000),
         })
     }
@@ -256,8 +331,8 @@ mod tests {
     #[test]
     fn announces_ports_that_came_and_went() {
         let p = |port: u64| json!({ "port": port, "runtimeName": "Node.js", "command": "node" });
-        let c = port_changes(&[p(3000), p(4000)], &[p(4000), p(5173)]);
+        let c = port_changes(&[p(3000), p(4000)], &[p(4000), p(5173)], &Default::default());
         assert_eq!(c, [("Port 5173 is up".into(), "Node.js process started (node)".into()), ("Port 3000 is down".into(), "Node.js process stopped".into())]);
-        assert!(port_changes(&[p(1)], &[p(1)]).is_empty());
+        assert!(port_changes(&[p(1)], &[p(1)], &Default::default()).is_empty());
     }
 }

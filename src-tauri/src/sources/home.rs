@@ -135,6 +135,7 @@ impl State {
 
     fn record(&mut self, key: &str, cpu: f64, mem: f64, now: i64) -> Vec<Sample> {
         let list = self.samples.entry(key.to_string()).or_default();
+        if list.last().is_some_and(|s| now - s.t > GAP) { list.clear(); } // nobody looked in between: the rules need minutes seen
         list.push(Sample { t: now, cpu, mem });
         list.retain(|s| now - s.t <= KEEP);
         list.clone()
@@ -507,6 +508,20 @@ mod tests {
             now += 5000;
         }
         out.iter().map(|i| i.str_of("type").to_string()).collect()
+    }
+
+    #[test]
+    fn minutes_nobody_measured_are_not_a_runaway_or_a_leak() {
+        let mut st = State::default();
+        let mut scan = |t: i64, cpu: f64, mem: f64| {
+            let server = json!({ "pid": "10", "port": 3000, "scriptPath": "/code/app", "procName": "node", "cpu": cpu, "memMB": mem });
+            st.rules(t, &Table::new(), &[server], &[], None, None).items.len()
+        };
+        assert_eq!(scan(0, 5.0, 1000.0), 0);
+        assert_eq!(scan(5 * MIN, 300.0, 2000.0), 0, "one hot reading after the window was closed");
+        assert_eq!(scan(11 * MIN, 300.0, 3000.0), 0);
+        for i in 1..36 { assert_eq!(scan(11 * MIN + i * 5000, 300.0, 3000.0), 0); }
+        assert_eq!(scan(14 * MIN, 300.0, 3000.0), 1, "three minutes seen");
     }
 
     #[test]
