@@ -74,7 +74,8 @@
     const folders = [['', 'Every folder'], ...data.folders.map(x => [x.path, `${tilde(x.path)} · ${fmtBytes(x.bytes, true)}`])];
     if (f.folder && !folders.some(x => x[0] === f.folder)) folders.splice(1, 0, [f.folder, tilde(f.folder)]);
     const typing = document.activeElement?.id === 'lfRows';
-    el.html = `      <div class="lf-mix" aria-hidden="true">${Object.keys(KINDS).map(x => k[x].bytes ? `<i class="${!f.kind || f.kind === x ? 'on' : ''}" style="flex:${k[x].bytes};--k:var(--lf-${x})"></i>` : '').join('') || '<i style="flex:1"></i>'}</div>
+    el.html = `${window.HuntCompress?.queue() || ''}
+      <div class="lf-mix" aria-hidden="true">${Object.keys(KINDS).map(x => k[x].bytes ? `<i class="${!f.kind || f.kind === x ? 'on' : ''}" style="flex:${k[x].bytes};--k:var(--lf-${x})"></i>` : '').join('') || '<i style="flex:1"></i>'}</div>
       <div class="lf-chips" role="group" aria-label="Kind of file">${chip('', 'All', all)}${Object.entries(KINDS).map(([id, n]) => chip(id, n, k[id])).join('')}</div>
       <div class="lf-filters">${select('folder', 'Folder', folders)}${select('age', 'Age', AGES)}${select('min', 'Size', SIZES)}${filtered() ? '<button class="hbtn ghost" data-lf-act="reset">Clear filters</button>' : ''}<span class="lf-gap"></span>${select('sort', 'Sort', SORTS)}</div>
       ${error ? `<div class="un-note"><span>${esc(error)}</span><button class="hbtn" data-lf-act="retry">Try again</button></div>` : ''}
@@ -89,7 +90,7 @@
     const n = picked.size, bytes = [...picked.values()].reduce((a, r) => a + r.size, 0);
     if (!n) return `<div class="st-list-head lf-head"><span>${data.count.toLocaleString()} file${data.count === 1 ? '' : 's'}</span><b>${fmtBytes(data.bytes)}</b></div>`;
     const off = opts.state().demo ? 'disabled title="Disabled in demo"' : '';
-    return `<div class="st-list-head lf-head on"><span><b>${n} picked</b> · ${fmtBytes(bytes)}</span><button class="hbtn ghost" data-lf-act="none">Clear</button><button class="hbtn" data-lf-act="binAll" ${off || ([...picked.values()].every(r => r.lock) ? 'disabled title="None of these can be moved"' : '')}>${viewIcon(TRASH, 14)}Add to the bin</button></div>`;
+    return `<div class="st-list-head lf-head on"><span><b>${n} picked</b> · ${fmtBytes(bytes)}</span><button class="hbtn ghost" data-lf-act="none">Clear</button>${window.HuntCompress?.bulk([...picked.values()], off) || ''}<button class="hbtn" data-lf-act="binAll" ${off || ([...picked.values()].every(r => r.lock) ? 'disabled title="None of these can be moved"' : '')}>${viewIcon(TRASH, 14)}Add to the bin</button></div>`;
   }
   function line(r, i) {
     const on = r.path === current;
@@ -97,7 +98,7 @@
       <input type="checkbox" class="lf-check" tabindex="-1" data-lf-pick="${esc(r.path)}" ${picked.has(r.path) ? 'checked' : ''} aria-label="Pick ${esc(r.name)}">
       <span class="lf-th${shown(r)}">${icon(r.kind, 18)}${thumb(r)}</span>
       <span class="lf-name"><b title="${esc(r.name)}">${esc(r.name)}</b><span title="${esc(r.path)}">${esc(dir(r.path))}</span></span>
-      <span class="lf-tags">${r.shared ? '<em title="Another copy or name shares its space on disk, so removing this one frees nothing">Shared</em>' : ''}${r.lock ? `<em class="lk" title="${esc(r.lock)}">${viewIcon(LOCK, 11)}</em>` : ''}</span>
+      <span class="lf-tags">${window.HuntCompress?.tag(r) || ''}${r.shared ? '<em title="Another copy or name shares its space on disk, so removing this one frees nothing">Shared</em>' : ''}${r.lock ? `<em class="lk" title="${esc(r.lock)}">${viewIcon(LOCK, 11)}</em>` : ''}</span>
       <span class="lf-age">${age(r.mtime)}</span><b class="lf-size">${fmtBytes(r.size)}</b></div>`;
   }
   function info(r) {
@@ -106,8 +107,10 @@
     return `<div class="lf-hero${shown(r, '&big=1')}" style="--k:var(--lf-${r.kind})" data-key="${esc(r.path)}">${icon(r.kind, 40)}${thumb(r, '&big=1')}</div>
       <div class="lf-facts"><h3 title="${esc(r.name)}">${esc(r.name)}</h3>
         <div class="lf-big">${fmtBytes(r.size)}</div>
+        ${window.HuntCompress?.action(r, off) || ''}
         <dl><dt>Kind</dt><dd>${ONE[r.kind]}${r.name.includes('.') ? ` · ${esc(r.name.split('.').pop().toUpperCase().slice(0, 8))}` : ''}</dd>
           <dt>Changed</dt><dd>${new Date(r.mtime).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' })}</dd>
+          ${window.HuntCompress?.facts(r) || ''}
           <dt>Where</dt><dd><button class="link-btn" data-lf-act="folder" title="Show only files in ${esc(dir(r.path))}">${esc(dir(r.path))}</button></dd></dl>
         ${r.shared ? '<p class="lf-why">Another copy or name shares its space, so removing only this one frees nothing.</p>' : ''}
         ${r.lock ? `<p class="lf-why">${esc(r.lock)}.</p>` : ''}
@@ -139,6 +142,7 @@
   }
   function onClick(e) {
     const t = e.target, a = t.closest('[data-lf-act]'), k = t.closest('[data-lf-kind]'), r = t.closest('[data-lf-row]');
+    if (window.HuntCompress?.click(e, row(current), [...picked.values()])) return;
     if (t.matches('[data-lf-pick]')) return pick(row(t.dataset.lfPick) || picked.get(t.dataset.lfPick));
     if (a) act(a.dataset.lfAct);
     else if (k) set({ kind: f.kind === k.dataset.lfKind ? '' : k.dataset.lfKind });

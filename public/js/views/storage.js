@@ -524,7 +524,7 @@
       </div>
       <div class="st-bar">
         <div class="tp-periods" role="tablist" id="stPanes">
-          <button data-act="pane" data-v="map">Map</button><button data-act="pane" data-v="large">Large files</button><button data-act="pane" data-v="clean">Clean <span class="st-count" id="stCleanN"></span></button><button data-act="pane" data-v="apps"${demoOff()}>Apps</button><button data-act="pane" data-v="dupes"${demoOff()}>Duplicates</button>
+          <button data-act="pane" data-v="map">Map</button><button data-act="pane" data-v="large">Large files <span class="st-count" id="stLargeN"></span></button><button data-act="pane" data-v="clean">Clean <span class="st-count" id="stCleanN"></span></button><button data-act="pane" data-v="apps"${demoOff()}>Apps</button><button data-act="pane" data-v="dupes"${demoOff()}>Duplicates</button>
         </div>
         <div class="st-crumbs" id="stCrumbs"></div>
         <div class="tp-periods st-modes" id="stModes">
@@ -726,6 +726,7 @@
     view.querySelectorAll('.st-pane').forEach(p => { p.hidden = p.dataset.pane !== ui.pane; });
     view.querySelector('#stModes').hidden = view.querySelector('#stCrumbs').hidden = ui.pane !== 'map';
     view.querySelector('#stFoot').hidden = ui.pane !== 'clean' || !picked.size || !!S().scan?.running;
+    view.querySelector('#stLargeN').textContent = window.HuntCompress?.badge() || '';
     // the whole Clean list (onboarding's number), and what's picked here, as the footer counts it
     const found = S().found ?? 0, sel = items ? pickedBytes() : S().clean || 0;
     view.querySelector('#stCleanN').textContent = found ? `${fmtBytes(found, true)}${sel ? ` · ${fmtBytes(sel, true)} picked` : ''}` : sel ? fmtBytes(sel, true) : '';
