@@ -203,7 +203,7 @@ function dashboard(through) {
     };
   }
   loadDashboardBase(context);
-  for (const file of ['appearance', 'runtime-icons', 'live', 'tooltip', 'tabprefs', 'connection', 'terminal', 'view-helpers', 'view-registry', 'views/servers', 'settings', 'dashboard', 'selection', 'rowmenu', ...[
+  for (const file of ['appearance', 'runtime-icons', 'live', 'tooltip', 'menus', 'tabprefs', 'connection', 'terminal', 'view-helpers', 'view-registry', 'views/servers', 'settings', 'dashboard', 'selection', 'rowmenu', ...[
     'home','vitals','sessions','containers','apps','coding','machines','dupes','uninstall','bin','compress','large','storage','jobs',
   ].map(v => 'views/' + v), 'agents', 'shortcuts', 'keys']) {
     vm.runInContext(read('js/' + file + '.js'), context, { filename: file + '.js' });
@@ -332,7 +332,7 @@ test('repeated dashboard tab visits retain DOM, suspend work and release expired
       }
       if (tab === 'storage') {
         assert.equal(root.querySelectorAll('.st-row').length, 2);
-        assert.equal(counts().observers, 4, 'only the canvas is observed, besides the three nav observers');
+        assert.equal(counts().observers, 5, 'only the canvas is observed, besides the three nav observers and the one for dialogs');
         assert.ok(counts().intervals > baseline.intervals);
         checkRetained(1, root.querySelector('.bin'));
         checkRetained(2, root.querySelector('#stCanvas'));
@@ -2397,4 +2397,33 @@ test('Uninstall brings back a minimized clean instead of doing nothing', async (
   document.body.appendChild(pill);
   host.dispatchEvent({ type: 'click', target: host.querySelector('.un-go[data-un="review"]') });
   assert.equal(restored, 1);
+});
+
+test('a failed worktree listing is asked for once, not on every render', async () => {
+  const { context, document } = dashboard();
+  let asked = 0;
+  context.sourceAction = async (_, action) => { if (action === 'worktrees') asked++; return null; };
+  context.setTab('coding');
+  context.HuntViews.coding.setFilter('worktrees');
+  for (let i = 0; i < 5; i++) { await settle(); context.HuntViews.coding.render(); }
+  assert.equal(asked, 1);
+  assert.ok(document.querySelectorAll('.link-btn').some(b => /wtRefresh/.test(b.getAttribute('onclick') || '')), 'offers another try');
+  context.HuntViews.coding.wtRefresh();
+  await settle();
+  assert.equal(asked, 2);
+});
+
+test('a worktree listing dropped by leaving mid-read is asked for again on return', async () => {
+  const { context } = dashboard();
+  let asked = 0;
+  const list = { worktrees: Array.from({ length: 300 }, (_, i) => ({ path: `/r/w${i}`, repo: '/r', state: 'active', base: 'main', ahead: 1, keep: [] })) };
+  context.sourceAction = async (_, action) => { if (action === 'worktrees') asked++; return list; };
+  context.setTab('coding');
+  context.HuntViews.coding.setFilter('worktrees');
+  await settle();
+  assert.equal(asked, 1);
+  context.setTab('servers'); // too long a list to keep
+  context.setTab('coding');
+  await settle();
+  assert.equal(asked, 2);
 });

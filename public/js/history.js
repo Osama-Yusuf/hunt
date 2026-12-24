@@ -90,6 +90,7 @@ function closeMenus() {
   floatingMenu.classList.remove('open');
   floatingMenu.innerHTML = '';
   menuBackdrop.classList.remove('open');
+  document.querySelectorAll('.actions-trigger.open').forEach(b => b.classList.remove('open'));
 }
 
 function toggleMenu(id, triggerEl) {
@@ -99,21 +100,14 @@ function toggleMenu(id, triggerEl) {
   closeMenus();
   if (wasOpen) return;
   floatingMenu.innerHTML = source.innerHTML;
-  const rect = triggerEl.getBoundingClientRect();
-  if (window.innerHeight - rect.bottom < 150) {
-    floatingMenu.style.bottom = (window.innerHeight - rect.top + 4) + 'px';
-    floatingMenu.style.top = 'auto';
-  } else {
-    floatingMenu.style.top = (rect.bottom + 4) + 'px';
-    floatingMenu.style.bottom = 'auto';
-  }
-  floatingMenu.style.right = (window.innerWidth - rect.right) + 'px';
-  floatingMenu.style.left = 'auto';
+  triggerEl.classList.add('open');
   floatingMenu.classList.add('open');
   menuBackdrop.classList.add('open');
+  placeMenu(floatingMenu, triggerEl);
 }
 
 menuBackdrop.addEventListener('click', closeMenus);
+document.addEventListener('keydown', e => menuKey(e, floatingMenu, closeMenus), true);
 floatingMenu.addEventListener('click', (e) => { if (e.target.closest('button')) setTimeout(closeMenus, 50); });
 
 // ── Render ───────────────────────────────────────────────────────
@@ -145,8 +139,8 @@ function rowHTML(e) {
     ? `<span class="app-name trunc" title="No project directory, owned by ${esc(e.appName)}">${esc(e.appName)}</span>`
     : e.scriptPath
     ? (gone
-      ? `<span class="path-link trunc path-gone" title="${esc(e.scriptPath)}\nThis folder no longer exists">${esc(tildify(e.scriptPath))}</span>`
-      : `<span class="path-link trunc" data-path="${esc(e.scriptPath)}" onclick="copyText(this.dataset.path, 'Path')" oncontextmenu="event.preventDefault();openTerminal(this.dataset.path)" title="${esc(e.scriptPath)}\nClick to copy · Right-click to open terminal">${esc(tildify(e.scriptPath))}</span>`)
+      ? `<span class="path-link trunc path-gone" title="${esc(e.scriptPath)}\nThis folder no longer exists"><bdi dir="ltr">${esc(tildify(e.scriptPath))}</bdi></span>`
+      : `<span class="path-link trunc" data-path="${esc(e.scriptPath)}" onclick="copyText(this.dataset.path, 'Path')" oncontextmenu="event.preventDefault();openTerminal(this.dataset.path)" title="${esc(e.scriptPath)}\nClick to copy · Right-click to open terminal"><bdi dir="ltr">${esc(tildify(e.scriptPath))}</bdi></span>`)
     : '<span class="code">—</span>';
   const canStart = e.stopped && e.scriptPath && !gone;
   return `

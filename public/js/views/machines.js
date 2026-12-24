@@ -187,7 +187,7 @@
     // keep what the user typed across live re-renders
     const focus = el.contains(document.activeElement) && document.activeElement.name;
     const keep = fresh ? [] : [...el.querySelectorAll('input[name]')].map(i => [i.name, i.type === 'checkbox' || i.type === 'radio' ? i.checked : i.value, i.value]);
-    el.innerHTML = `<div class="modal msheet">${body}</div>`;
+    el.innerHTML = `<div class="modal msheet" role="dialog" aria-modal="true">${body}</div>`;
     for (const [name, v, val] of keep) {
       const i = el.querySelector(`input[name="${name}"]${typeof v === 'boolean' ? `[value="${val}"]` : ''}`);
       if (i) typeof v === 'boolean' ? (i.checked = v) : (i.value = v);

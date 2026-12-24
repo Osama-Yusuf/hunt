@@ -132,7 +132,7 @@
   async function killMany(list, what) {
     if (!list.length) return;
     const busy = list.filter(s => s.attached || s.agents.length || s.ports.length).length;
-    const detail = list.map(s => s.name).join(', ') + (busy ? `\n${busy} of them are attached or running an agent or server.` : '');
+    const detail = list.map(s => s.name).join(', ') + (busy ? `\n${busy === 1 ? '1 of them is' : `${busy} of them are`} attached or running an agent or server.` : '');
     if (!await confirmDialog(`Close ${list.length} ${what} session${list.length > 1 ? 's' : ''}?`, detail, 'Close')) return false;
     let closed = 0;
     for (const s of list) if (await sourceAction('sessions', 'kill', { mux: s.mux, id: s.id })) closed++;
