@@ -113,6 +113,34 @@ func TestTrafficIsCountedOnce(t *testing.T) {
 	check("eth0", "eth0", "br0", "wg0")
 	check("eth1", "eth1", "vf0")
 	check("lone", "lone") // a container's own link
+
+	busy := func(name string, virtual bool, rx float64) Iface {
+		return Iface{Name: name, Virtual: virtual, RX: rx}
+	}
+	for want, list := range map[string][]Iface{
+		"eth0 ppp0":      {busy("eth0", false, 0), busy("ppp0", true, 50), busy("wg0", true, 40)}, // serial modem, cable out
+		"ppp0":           {busy("ppp0", true, 50), busy("wg0", true, 40)},                         // and no card at all
+		"eth0":           {busy("eth0", false, 60), busy("ppp0", true, 50)},                       // PPPoE, or a VPN
+		"eth0 ppp0 wg0 ": {busy("eth0", true, 60), busy("ppp0", true, 50), busy("wg0", true, 1)},  // a container: as before
+	} {
+		got := ""
+		for _, i := range markVirtual(list) {
+			if !i.Virtual {
+				got += i.Name + " "
+			}
+		}
+		if strings.TrimSpace(got) != strings.TrimSpace(want) {
+			t.Errorf("counted %s, want %s", got, want)
+		}
+	}
+}
+
+func TestLongLines(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "stat")
+	os.WriteFile(path, []byte("cpu 1\nintr 9"+strings.Repeat(" 0", 100_000)+"\nbtime 1700000000\n"), 0600)
+	if got := kv(path, " ")["btime"]; got != "1700000000" {
+		t.Fatal(got)
+	}
 }
 
 func TestTheFirstAnswerHasRates(t *testing.T) {

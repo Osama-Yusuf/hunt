@@ -107,6 +107,7 @@ func kv(path, sep string) map[string]string {
 	}
 	defer f.Close()
 	sc := bufio.NewScanner(f)
+	sc.Buffer(nil, 1<<20) // the intr line of /proc/stat passes the usual 64 KB on big servers
 	for sc.Scan() {
 		if k, v, ok := strings.Cut(sc.Text(), sep); ok {
 			m[strings.TrimSpace(k)] = strings.Trim(strings.TrimSpace(v), `"`)
@@ -198,8 +199,18 @@ func virtualLink(root, name string) bool {
 	return err == nil && hardware(filepath.Base(master))
 }
 
-// In a container nothing has hardware, so everything counts.
+// A serial modem's ppp has no hardware either: it counts while no card (eth0 in a container) could
+// be carrying it. In a container nothing has hardware, so everything counts.
 func markVirtual(list []Iface) []Iface {
+	if !slices.ContainsFunc(list, func(i Iface) bool {
+		return (!i.Virtual || strings.HasPrefix(i.Name, "eth")) && i.RX+i.TX > 0
+	}) {
+		for i := range list {
+			if strings.HasPrefix(list[i].Name, "ppp") {
+				list[i].Virtual = false
+			}
+		}
+	}
 	if !slices.ContainsFunc(list, func(i Iface) bool { return !i.Virtual }) {
 		for i := range list {
 			list[i].Virtual = false
