@@ -76,8 +76,10 @@ const HuntAlerts = (() => {
     const picks = Object.entries(SERVICES).map(([id, s]) => `<button type="button" class="agent-card ${adding === id ? 'on' : ''}" data-add="${id}" aria-expanded="${adding === id}" style="--ac:${s.tint}">
       <span class="agent-card-logo">${s.icon}</span><span class="agent-card-name">${s.name}</span></button>`).join('');
     return `${d.demo ? '<p class="al-demo">Demo: these channels are made up, and nothing is sent.</p>' : ''}
+      ${d.unread ? `<p class="al-error al-unread" role="alert">${esc(d.unread)}.</p>` : ''}
       ${macCard(d.mac, settings)}${d.channels.map(c => card(c, now)).join('')}
       <div class="pane-subhead"><span>Add a channel</span></div>
+      <p class="al-hint al-names">Alerts can name your machines, processes, containers, disks and project folders, and a channel sends those names off this Mac.</p>
       <div class="agent-cards al-picks">${picks}</div>${adding ? form(adding) : ''}`;
   }
 
@@ -101,30 +103,43 @@ const HuntAlerts = (() => {
   let saving = Promise.resolve();
   function setKinds(id, events) {
     const c = id === 'mac' ? data.mac : data.channels.find(x => x.id === id);
-    const before = c.events;
+    c.saved ??= c.events; // what the file has: two failed saves in a row go back to it
     c.events = events;
-    saving = saving.then(() => call('set', { id, events })).then(() => showToast('Saved', 'success', 'settings'), e => {
+    saving = saving.then(() => call('set', { id, events })).then(() => { c.saved = events; showToast('Saved', 'success', 'settings'); }, e => {
       showToast(`Could not save: ${e.message}`, 'warn', 'settings');
       if (c.events !== events) return;
-      c.events = before;
+      c.events = c.saved;
       // the boxes only: a form being filled in below stays as it is
-      at(`[data-channel="${id}"]`)?.querySelectorAll('[data-kind]').forEach(i => { i.checked = before.includes(i.dataset.kind); });
+      at(`[data-channel="${id}"]`)?.querySelectorAll('[data-kind]').forEach(i => { i.checked = c.saved.includes(i.dataset.kind); });
     });
     return saving;
   }
 
   async function test(id) {
-    const b = at(`[data-test="${id}"]`), box = b.closest('.al-card').querySelector('.al-status'), had = document.activeElement === b;
+    const find = () => at(`[data-test="${id}"]`);
+    const b = find(), had = document.activeElement === b;
     b.disabled = true; b.textContent = 'Sending\u2026';
+    let shown = '';
     try {
       await saving;
       const d = await call('test', { id });
       if (d.demo) showToast('Demo: nothing was sent');
-      else if (id === 'mac') box.innerHTML = '<div class="al-ok" role="status">Sent. Nothing showed up? Allow Hunt in System Settings, Notifications.</div>';
-      else box.innerHTML = statusHTML(Object.assign(data.channels.find(c => c.id === id), d.channels.find(c => c.id === id)));
-    } catch (e) { box.innerHTML = statusHTML({ error: e.message }); }
-    b.disabled = false; b.textContent = 'Send test';
-    if (had && document.activeElement === document.body) b.focus();
+      else if (id === 'mac') shown = '<div class="al-ok" role="status">Sent. Nothing showed up? Allow Hunt in System Settings, Notifications.</div>';
+      else shown = noted(id, d.channels.find(c => c.id === id));
+    } catch (e) { shown = noted(id, { error: e.message }); }
+    // the pane may have been drawn again meanwhile, or the channel removed
+    const now = find();
+    if (!now) return;
+    if (shown) now.closest('.al-card').querySelector('.al-status').innerHTML = shown;
+    now.disabled = false; now.textContent = 'Send test';
+    if (had && document.activeElement === document.body) now.focus();
+  }
+  function noted(id, { error, sent }) {
+    const c = data.channels.find(x => x.id === id);
+    if (!c) return statusHTML({ error });
+    c.error = error;
+    if (sent) c.sent = sent;
+    return statusHTML(c);
   }
 
   async function add(f) {

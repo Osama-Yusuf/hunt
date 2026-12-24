@@ -74,6 +74,36 @@ test('a failed test shows its reason in the card', async () => {
   assert.ok(!button.disabled && button.textContent === 'Send test');
 });
 
+test('two quick changes that both fail go back to what was saved', async () => {
+  const p = pane({ reply: url => url.endsWith('/set') ? { ok: false, body: { error: 'No' } } : { ok: true, body: list(channel()) } });
+  await p.alerts.load();
+  const boxes = ['offline', 'disk', 'cpu'].map(kind => ({ dataset: { kind }, checked: true }));
+  p.els.alertsBody.querySelector = () => ({ querySelectorAll: () => boxes });
+  for (const on of [['offline', 'disk'], ['offline', 'disk', 'cpu']]) p.on.change({ stopPropagation() {}, target: { dataset: { of: 'c1' }, closest: () => card('c1', on) } });
+  await new Promise(setImmediate);
+  assert.deepStrictEqual(boxes.map(b => b.checked), [true, false, false]);
+});
+
+test('a failed test is still shown when the pane was drawn again meanwhile', async () => {
+  const p = pane({ reply: url => url.endsWith('/test') ? { ok: false, body: { error: 'Too slow' } } : { ok: true, body: list(channel()) } });
+  await p.alerts.load();
+  const drawn = () => { const status = {}; return { status, dataset: { test: 'c1' }, closest: () => ({ querySelector: () => status }) }; };
+  const [old, fresh, add] = [drawn(), drawn(), { dataset: { add: 'ntfy' } }];
+  p.els.alertsBody.querySelector = () => old;
+  p.on.click({ target: { closest: () => old } });
+  p.els.alertsBody.querySelector = sel => sel.startsWith('[data-test') ? fresh : null;
+  await new Promise(setImmediate);
+  assert.match(fresh.status.innerHTML, /Too slow/);
+  p.on.click({ target: { closest: () => add } });
+  assert.match(p.els.alertsBody.innerHTML, /Too slow/, 'and drawn again later');
+});
+
+test('it says that names leave the Mac, and when the file could not be read', () => {
+  const { html } = pane().alerts;
+  assert.match(html(list(), {}), /machines, processes, containers, disks and project folders/);
+  assert.match(html({ ...list(), unread: 'Kept <aside>' }, {}), /role="alert">Kept &lt;aside&gt;\./);
+});
+
 test('removing asks first', async () => {
   const p = pane({ confirm: false, reply: () => ({ ok: true, body: list(channel()) }) });
   await p.alerts.load();

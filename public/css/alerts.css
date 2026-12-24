@@ -20,6 +20,8 @@
 .al-ok, .al-note { font-size: .74rem; color: var(--text-dim); }
 .al-error { font-size: .76rem; line-height: 1.45; color: var(--bad-text); overflow-wrap: anywhere; }
 .al-demo { margin: 0 0 14px; font-size: .78rem; color: var(--warn-text); }
+.al-unread { margin: 0 0 14px; }
+.al-hint.al-names { margin-bottom: 10px; }
 .al-picks { margin-bottom: 14px; }
 #settingsModal .al-form { display: grid; gap: 14px; padding: 16px 18px; }
 .al-form .al-chips { padding: 0; }
