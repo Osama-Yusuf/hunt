@@ -1574,6 +1574,23 @@ test('Duplicates counts what the extra copies hold on disk, never a shared one',
   context.HuntDupes.unmount();
 });
 
+test('the bin believes a 0: a file whose space another name keeps frees nothing', async () => {
+  const { context, document, replies } = dashboard();
+  storageWithTreeCount(context, replies);
+  context.setTab('storage');
+  await settle(); await settle();
+  replies.set('/api/sources/storage/trashCheck', { size: 0 });
+  context.HuntBin.add({ path: 'linked', size: 5e6 });
+  await settle();
+  const shown = [], { fmtBytes } = context;
+  context.fmtBytes = n => { shown.push(n); return fmtBytes(n); };
+  document.querySelector('.bin-review').onclick();
+  assert.deepEqual([...new Set(shown)], [0]);
+  replies.set('/api/sources/storage/trash', { size: 0 });
+  await document.querySelector('#binGo').onclick();
+  assert.equal(document.querySelector('#binTotal').textContent, fmtBytes(0));
+});
+
 test('holding ⌘ across a tab switch keeps the shortcut badges up', () => {
   const { document } = dashboard();
   const key = (key, extra) => document.dispatchEvent({ type: 'keydown', key, code: 'Digit' + key, metaKey: true, shiftKey: false, target: document.body, preventDefault() {}, ...extra });
