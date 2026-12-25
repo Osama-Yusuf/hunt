@@ -100,8 +100,8 @@ static TOPICS: LazyLock<Vec<(&'static str, Regex)>> = LazyLock::new(|| [
     ("storage", r"\b(disk|storage|space|full|files?|folders?|clean\w*|gb)\b"),
 ].into_iter().map(|(a, p)| (a, Regex::new(p).unwrap())).collect());
 static THIS_MAC: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\b(mac|macbook|pc|computer|laptop)\b").unwrap());
-static SEVERAL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\b(machines|hosts|which|others?|any|all|every|each)\b").unwrap());
-static SAME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\b(it|its|it's|that|this|them|they)\b").unwrap());
+static THAT_ONE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\b(it|its|(that|this|the) (machine|host|server|vps|nas))\b").unwrap());
+static SAME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\b(it|its|they|them)\b").unwrap());
 /// "why is it stuck?" goes on about the same thing, whatever its other words are about
 pub(super) fn same(q: &str) -> bool { SAME.is_match(&q.to_lowercase()) }
 pub(super) fn this_mac(q: &str) -> bool { THIS_MAC.is_match(&q.to_lowercase()) }
@@ -361,7 +361,7 @@ pub fn gather(q: &str, before: &str, areas: &[&'static str], d: &Data, now: i64)
         let by = asked;
         // the one just talked about, unless this names another or asks about machines in general
         let own = words(q);
-        let new = (regex_topics(&low).contains(&"machines") && SEVERAL.is_match(&low)) || d.machines["machines"].as_array().into_iter().flatten().any(|m| named(&own, m.str_of("name")));
+        let new = (regex_topics(&low).contains(&"machines") && !THAT_ONE.is_match(&low)) || d.machines["machines"].as_array().into_iter().flatten().any(|m| named(&own, m.str_of("name")));
         let asks = if new { &own } else { &w };
         let list: Vec<(usize, &Value, bool)> = d.machines["machines"].as_array().into_iter().flatten().enumerate().map(|(i, m)| (i, m, named(asks, m.str_of("name")) || nth == Some(i + 1))).collect();
         let one = list.iter().any(|x| x.2); // asked about by name: the others stay out of it
@@ -513,7 +513,8 @@ mod tests {
         let names = |q: &str, before: &str| gather(q, before, &["machines"], &d, NOW).iter().filter(|f| f.kind == "remote machine").map(|f| f.name.clone()).collect::<Vec<_>>();
         let all = names("Which machines are offline?", "");
         assert!(all.len() > 1 && names("Which machines are offline?", &all[0]) == all, "asking about all of them is about all of them");
-        for q in ["and why is it slow?", "what is running on that machine?"] { assert_eq!(names(q, &all[0]), [all[0].clone()], "{q}"); }
+        assert_eq!(names("Is anything offline?", &all[0]), all);
+        for q in ["and why is it slow?", "what is running on that machine?", "Which process is busiest on that machine?", "Is any container on that machine broken?"] { assert_eq!(names(q, &all[0]), [all[0].clone()], "{q}"); }
     }
 
     #[test]

@@ -659,6 +659,10 @@ mod tests {
         assert_eq!(first_looks(&whole, &f, &d, &areas, Depth::Why).iter().map(Look::key).collect::<Vec<_>>(), ["memory", "heat"], "the whole Mac, not Chrome again");
         let job = asked("why did the backup job fail?", json!([{ "q": "What about Chrome?", "a": "x", "about": ["Google Chrome"] }]));
         assert!(first_looks(&job, &f, &d, &areas, Depth::Why).is_empty(), "a new subject doesn't look at the old one");
+        for (q, none) in [("why did that backup job fail this morning?", true), ("why is it stuck?", false)] {
+            let a = asked(q, json!([{ "q": "What about Chrome?", "a": "x", "about": ["Google Chrome"] }]));
+            assert_eq!(first_looks(&a, &f, &d, &areas, Depth::Why).is_empty(), none, "{q}");
+        }
         assert!(prompt(&ask, &f, &[], 2).contains("(about: fseventsd)"));
     }
 

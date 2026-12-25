@@ -27,7 +27,11 @@ pub struct Look { pub what: &'static str, pub name: String, pub pid: Option<i32>
 /// Settles which one a name means, from the facts the agent was sent: "f3", or a name only one of them has
 pub fn aim(mut l: Look, facts: &[Fact]) -> Look {
     if l.name.is_empty() { return l; }
-    if let Some(f) = l.name.strip_prefix('f').and_then(|n| n.parse::<usize>().ok()).and_then(|n| facts.get(n.checked_sub(1)?)) { (l.name, l.pid) = (f.name.clone(), f.pid()); return l; }
+    let id = l.name.trim_matches(['[', ']']);
+    if let Some(f) = id.strip_prefix('f').and_then(|n| n.parse::<usize>().ok()).and_then(|n| facts.get(n.checked_sub(1)?)) {
+        (l.name, l.pid, l.vague) = (f.name.clone(), f.pid(), !f.runs()); // a container or a job isn't the program that shares its name
+        return l;
+    }
     let mut who: Vec<Option<i32>> = facts.iter().filter(|f| f.runs() && f.name.eq_ignore_ascii_case(&l.name)).map(Fact::pid).collect();
     who.sort(); who.dedup();
     (l.pid, l.vague) = (who.first().copied().flatten().filter(|_| who.len() == 1), who.len() > 1);
@@ -54,7 +58,11 @@ pub fn first(facts: &[Fact], about: &str) -> Vec<Look> {
     let w = words(about);
     let look = |what, name: &str| Look { what, name: name.into(), pid: None, vague: false };
     let at = |what, f: &Fact| Look { pid: f.pid(), ..look(what, &f.name) };
-    match facts.iter().find(|f| f.runs() && named(&w, &f.name)) {
+    // "my api server" is the server, though the agent working in that folder is called api too
+    let kind = ["server", "agent"].into_iter().find(|k| w.iter().any(|x| x == k));
+    let served = |f: &Fact| f.text.split([' ', ',']).filter_map(|t| t.rsplit_once('/')).any(|(_, dir)| dir.chars().count() > 2 && w.contains(&dir.to_lowercase()));
+    let is = |f: &&Fact| f.runs() && match kind { Some(k) => f.kind == k && (named(&w, &f.name) || served(f)), None => named(&w, &f.name) };
+    match facts.iter().find(is) {
         Some(f) => vec![at("process", f), at("history", f), at("watch", f), look("memory", "")],
         None => vec![look("memory", ""), look("heat", ""), look("disk", "")],
     }
@@ -90,7 +98,7 @@ impl Look {
                 (f, format!("{n} read"))
             }
             what => {
-                if self.vague { return none("several running things have this name: ask again with the number of the fact, like f3"); }
+                if self.vague { return none("this checks one program running on this Mac, and that name isn't clearly one: ask with the number of its fact, like f3"); }
                 let Some(g) = find(c, self).await else { return none("Hunt found nothing running now that is clearly this one") };
                 match what {
                     "process" => process(c, &g).await,
@@ -330,6 +338,11 @@ mod tests {
         assert_eq!(ask("api", &two), ("api".into(), None, true));
         assert_eq!((ask("f1", &two), ask("f2", &two).1, ask("API", &two[..1]).1), (("api".into(), Some(300), false), Some(200), Some(300)));
         assert_eq!(first(&two, "why is my api agent slow")[0].pid, Some(300));
+        let mut node = f("server", "servers", "200:");
+        (node.name, node.text) = ("node :3001".into(), "Node.js, CPU 2%, in code/api".into());
+        let both = [f("agent", "coding", "g:300"), node, f("container", "containers", "c:1")];
+        assert_eq!(["why is my api server so slow", "why is my api agent so slow"].map(|q| first(&both, q)[0].pid), [Some(200), Some(300)]);
+        assert_eq!((ask("[f2]", &both).1, ask("f3", &both).2), (Some(200), true), "a container isn't the agent that shares its name");
         let g = [json!({ "name": "api", "pid": "200", "pids": ["200", "201"] }), json!({ "name": "api", "pid": "300", "pids": ["300"] })];
         assert_eq!([300, 201, 9].map(|p| by_pid(&g, p).map(|g| g.str_of("pid"))), [Some("300"), Some("200"), None]);
     }
