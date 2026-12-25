@@ -1,8 +1,9 @@
 // What check.mjs checks on Windows only. The CI job sets up a WSL distribution named hunt-test with tmux in it.
 import { execFileSync, spawn } from 'node:child_process';
-import { copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { userInfo } from 'node:os';
-import { join, resolve } from 'node:path';
+import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { homedir, userInfo } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+import { openPage } from './browser.mjs';
 import { next } from './hunt.mjs';
 import { copies } from './sessions.mjs';
 
@@ -440,5 +441,70 @@ async function ordinary({ check, bin, all }) {
   } finally {
     // Stop-Process fails on another account's process here
     ps(`Get-CimInstance Win32_Process -Filter "Name='hunt.exe'" | Where-Object ExecutablePath -eq '${at}\\hunt.exe' | Invoke-CimMethod -MethodName Terminate | Out-Null; Start-Sleep 2; Remove-Item '${at}' -Recurse -Force; Remove-LocalUser hunt-ordinary`);
+  }
+}
+
+/** Clean, on a Hunt of its own whose whole world is a throwaway folder. What it moves goes to this machine's real Recycle Bin, so only on CI. */
+export async function cleaning({ bin, check, shots }) {
+  if (!process.env.CI) return console.log('Skipped: it would fill your own Recycle Bin');
+  const same = (what, hunt, theirs, tool = 'expected') => check(what, String(hunt), String(theirs), tool, String(hunt) === String(theirs));
+  const root = realpathSync.native(mkdtempSync(join(homedir(), 'hunt-clean-'))), home = join(root, 'home'), PORT = 4606;
+  const big = p => { mkdirSync(dirname(join(home, p)), { recursive: true }); writeFileSync(join(home, p), Buffer.alloc(24 << 20, 1)); };
+  for (const p of ['AppData/Local/npm-cache/_cacache/content-v2/a', 'AppData/Local/npm-cache/_npx/1/memory.jsonl', 'AppData/Local/pip/Cache/http-v2/a', 'AppData/Local/go-build/00/a', 'AppData/Local/Yarn/Cache/v6/npm-a/a',
+    'AppData/Local/ms-playwright/chromium-1200/a', 'AppData/Local/ms-playwright/daemon/a', 'code/app/node_modules/dep/a', 'code/linked/node_modules/a', 'code/former/node_modules/a', 'Documents/keep.mov']) big(p);
+  for (const p of ['app', 'linked', 'former']) { execFileSync('git', ['init', '-q', join(home, 'code', p)]); writeFileSync(join(home, 'code', p, 'package.json'), '{}'); }
+  mkdirSync(join(root, 'outside')); writeFileSync(join(root, 'outside/keep'), 'untouched');
+  symlinkSync(join(root, 'outside'), join(home, 'code/linked/node_modules/out'), 'junction');
+  const hunt = spawn(bin, ['serve'], { env: { ...process.env, USERPROFILE: home, HUNT_STORAGE_ROOT: root, HUNT_RES: dirname(bin), HUNT_DATA: join(root, 'data'), HUNT_PORT: String(PORT) } });
+  const gone = new Promise(r => hunt.on('exit', r));
+  try {
+    const link = await new Promise((ok, no) => { let s = ''; hunt.stdout.on('data', d => { s += d; const m = s.match(/http:\S+__auth\/\S+/); if (m) ok(m[0]); }); gone.then(() => no(new Error(`hunt serve ended: ${s}`))); });
+    const base = `http://127.0.0.1:${PORT}`, headers = { origin: base, 'content-type': 'application/json', cookie: (await fetch(link, { redirect: 'manual' })).headers.getSetCookie().map(c => c.split(';')[0]).join('; ') };
+    const act = async (action, body = {}) => { const r = await fetch(`${base}/api/sources/storage/${action}`, { method: 'POST', headers, body: JSON.stringify(body) }); return { status: r.status, ...await r.json() }; };
+    await act('scan');
+    let list;
+    await until(async () => (list = (await act('clean')).items)?.length >= 8, 60000);
+    const inside = '/home/code/app/node_modules', linked = '/home/code/linked/node_modules', former = '/home/code/former/node_modules';
+    same('what it offers', list.map(i => i.id).sort().join(' '), ['AppData/Local/Yarn/Cache/v6', 'AppData/Local/go-build', 'AppData/Local/npm-cache/_cacache', 'AppData/Local/pip/Cache', 'AppData/Local/ms-playwright/chromium-1200', `build:${inside}`, `build:${linked}`, `build:${former}`].sort().join(' '));
+    // swapped for a way out after the scan
+    const yarn = join(home, 'AppData/Local/Yarn/Cache/v6'), pip = join(home, 'AppData/Local/pip/Cache');
+    renameSync(yarn, `${yarn}2`); symlinkSync(join(root, 'outside'), yarn, 'junction');
+    rmSync(join(home, 'code/former/package.json')); // no project any more
+    const refused = [['a cache that became a junction', 'AppData/Local/Yarn/Cache/v6', 400], ['a build folder with a junction in it', `build:${linked}`, 400], ['a build folder whose project file went after the scan', `build:${former}`, 404], ['a path that isn’t on the list', '/home/Documents', 404], ['nothing', '', 404]];
+    for (const [what, id, status] of refused) { const r = await act('run', { id, path: '/home/Documents' }); check(`${what} is refused`, `${r.status} ${r.error}`, status, 'expected', r.status === status); }
+    same('what it refused is still there', [yarn, join(home, 'code/linked/node_modules/a'), join(home, 'code/former/node_modules/a'), join(home, 'Documents/keep.mov')].every(existsSync) && readFileSync(join(root, 'outside/keep'), 'utf8'), 'untouched');
+    // the page: what goes, before it goes, and what became of it. The Yarn cache is blocked by now; pip's becomes a junction behind the page's back, and stays
+    const page = await openPage(link, shots), rows = () => page.run(`[...document.querySelectorAll('.st-plan li')].map(l => l.innerText.replace(/\\s+/g, ' ').trim()).sort()`);
+    try {
+      for (const s of ['#tabs [data-tab="storage"]', '#stPanes [data-v="clean"]', '#stFoot [data-act="review"]']) await page.click(s, 2500);
+      const before = await rows() ?? [], said = await page.run(`document.querySelector('.st-plan')?.innerText`);
+      check('what the page says will go', before.join('; '), 'npm, pip and Go, each with its folder and size, to the Recycle Bin', 'expected',
+        before.length === 3 && ['_cacache', 'pip', 'go-build'].every(n => before.some(r => r.includes(n) && /2[45](\.\d+)? MB/.test(r))) && said.includes('Moved to the Recycle Bin'));
+      same('and nothing went yet', existsSync(join(home, 'AppData/Local/npm-cache/_cacache')), true);
+      const group = await page.run(`document.querySelector('header[data-v="caches"] .st-gsize span')?.innerText`);
+      check('what is blocked isn’t in the total', group, '100.7 MB of 5 caches: not Yarn’s', 'expected', /of 10[01](\.\d+)? MB .* 5 items/.test(group));
+      renameSync(pip, `${pip}2`); symlinkSync(join(root, 'outside'), pip, 'junction');
+      await page.picture('storage-review');
+      await page.click('#stRvGo');
+      await until(() => page.run(`!!document.querySelector('#stRvDone')`), 30000);
+      await sleep(2000);
+      await page.picture('storage-cleaned');
+      const after = await page.run(`[document.querySelector('.st-review h3').innerText, document.querySelector('.st-fail')?.innerText, document.querySelectorAll('.st-plan li.done').length + ' done', document.querySelector('.st-plan li.failed .st-plan-reason')?.innerText].join(' | ')`);
+      check('what it says afterwards', after, 'Freed 0, 1 couldn’t be cleaned, 2 done, why', 'expected', /^Freed 0\b.*\| 1 couldn't be cleaned \| 2 done \| It's behind a link/.test(after));
+    } finally { await page.close(); }
+    { const r = await act('run', { id: `build:${inside}` }); same('a build folder', `${r.status} freed ${r.freed}, ${r.size >> 20} MB`, '200 freed 0, 24 MB'); }
+    same('what npx runs and Playwright’s profiles stay', ['npm-cache/_npx/1/memory.jsonl', 'ms-playwright/daemon/a'].every(p => existsSync(join(home, 'AppData/Local', p))), true);
+    same('they’re gone from there', [existsSync(join(home, 'AppData/Local/npm-cache/_cacache')), existsSync(join(home, 'AppData/Local/go-build')), existsSync(join(home, 'code/app/node_modules')), existsSync(join(home, 'code/app/package.json'))], 'false,false,false,true');
+    const binned = `@((New-Object -ComObject Shell.Application).NameSpace(10).Items() | Where-Object { "$($_.ExtendedProperty('System.Recycle.DeletedFrom'))".StartsWith('${home}') })`;
+    same('the Recycle Bin has them', ps(`(${binned} | ForEach-Object { $_.ExtendedProperty('System.Recycle.DeletedFrom') + '\\' + $_.Name } | Sort-Object) -join ' '`), [join(home, 'AppData\\Local\\go-build'), join(home, 'AppData\\Local\\npm-cache\\_cacache'), join(home, 'code\\app\\node_modules')].join(' '), 'Shell.Application');
+    ps(`${binned} | Where-Object { $_.Name -eq 'node_modules' } | ForEach-Object { $_.InvokeVerb('undelete') }`);
+    same('and gives one back whole', await until(() => { try { return statSync(join(home, 'code/app/node_modules/dep/a')).size; } catch { return 0; } }, 20000), 24 << 20, 'restored by the shell');
+    same('the list after', (await act('clean')).items.map(i => i.id).includes('AppData/Local/npm-cache/_cacache'), false);
+    same('its log', readFileSync(join(root, 'data/storage-log.jsonl'), 'utf8').trim().split('\n').map(l => JSON.parse(l).status).join(' '), 'failed failed done done failed done');
+  } finally {
+    hunt.kill();
+    await gone;
+    await sleep(500);
+    rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 });
   }
 }

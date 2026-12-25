@@ -122,6 +122,7 @@ fn entry(path: &str, name: String, e: &FILE_ID_BOTH_DIR_INFO, d: &mut Dir) {
     if let Some(i) = MARKERS.iter().position(|m| *m == name) { d.markers |= 1 << i; }
     let has = |bits: u32| e.FileAttributes & bits != 0;
     let mtime = e.LastWriteTime / 10_000_000 - 11_644_473_600; // from 1601 in 100 ns steps
+    d.away |= has(FILE_ATTRIBUTE_REPARSE_POINT | CLOUD | FILE_ATTRIBUTE_OFFLINE);
     if has(FILE_ATTRIBUTE_DIRECTORY) {
         // ponytail: OneDrive's own folder is a reparse point, so files it keeps on this computer aren't counted
         d.dirs.push((name, mtime, !has(FILE_ATTRIBUTE_REPARSE_POINT | CLOUD)));
@@ -137,6 +138,7 @@ fn entry(path: &str, name: String, e: &FILE_ID_BOTH_DIR_INFO, d: &mut Dir) {
     }
     d.files += 1;
     d.size += alloc;
+    d.newest = d.newest.max(mtime);
     let big = (alloc >= BIG && !has(FILE_ATTRIBUTE_REPARSE_POINT)).then(|| (name.into(), mtime));
     d.met.push(File { id: if e.FileId == -1 { 0 } else { e.FileId as u64 }, alloc, big });
 }

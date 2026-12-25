@@ -159,6 +159,7 @@ try {
   if (!win) next('apps');
   if (!win) await apps({ api, check, project, url: `ws://127.0.0.1:${PORT}/`, base, headers, page });
   await page.close();
+  if (win) { next('storage cleaning'); await windows.cleaning({ bin, check, shots }); }
 
   next('stop');
   // stop: only the process that was picked
