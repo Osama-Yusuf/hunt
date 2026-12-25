@@ -4,7 +4,7 @@ name: Linux packages
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches: [chore/linux-pkg-look]
     paths: &paths
       - .github/workflows/packages.yml
       - src-tauri/tauri.linux.conf.json
