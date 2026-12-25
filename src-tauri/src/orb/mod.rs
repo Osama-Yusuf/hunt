@@ -38,7 +38,7 @@ static SYSTEM: LazyLock<String> = LazyLock::new(|| format!("You answer questions
 
 You can ask Hunt to check more before you answer. To do that, write one line and nothing else:
 @@look history NAME; memory
-That is up to 4 checks from this list, with NAME copied from a fact:
+That is up to 4 checks from this list, with NAME copied from a fact, or that fact's number like f3 when two share a name:
 {}
 Hunt runs them and asks you again with what it found. Look before you say something isn't known, and whenever the person asks why or wants a closer look. The last line of each message says whether checks are left. When the facts already answer the question, answer at once.
 
@@ -265,7 +265,7 @@ fn first_looks(ask: &Ask, facts: &[Fact], d: &Data, areas: &[&'static str], dept
     let own = facts::topics(&ask.q, d);
     let elsewhere = !own.is_empty() && !own.contains(&"mac"); // a new subject: not the one before, and not this Mac
     let known = |about: &str| look::first(facts, about);
-    let mut l = Some(known(&ask.q)).filter(|l| !l[0].name.is_empty() || elsewhere || facts::this_mac(&ask.q)).unwrap_or_else(|| known(&ask.before()));
+    let mut l = Some(known(&ask.q)).filter(|l| !l[0].name.is_empty() || (elsewhere && !facts::same(&ask.q)) || facts::this_mac(&ask.q)).unwrap_or_else(|| known(&ask.before()));
     // about a job, a container or another machine: this Mac's memory says nothing about that
     if l[0].name.is_empty() && (elsewhere || !areas.contains(&"mac")) { l.clear(); }
     match depth { Depth::Dig => {} Depth::Why => l.retain(|x| !matches!(x.what, "watch" | "disk")), Depth::Quick => l.clear() }
@@ -517,13 +517,15 @@ async fn answer(c: &'static Ctx, tx: &Tx, ask: Ask) {
         let want = if left > 0 { look::wanted(&full) } else { vec![] };
         if !want.is_empty() {
             say(tx, json!({ "t": "text", "text": "" })).await; // thinking aloud before a check isn't the answer
-            let new: Vec<Look> = want.into_iter().filter(|l| !looked.contains(l)).collect();
+            let new: Vec<Look> = want.into_iter().map(|l| look::aim(l, &x.facts)).filter(|l| !looked.contains(l)).collect();
             left = if new.is_empty() { 0 } else { left - 1 }; // it asks for what it has: time to answer
             run_looks(c, tx, &mut d, &mut x, &mut looked, new).await;
             continue;
         }
-        // a check that isn't on the list, or one too many: once more, for an answer
-        if visible(&full).is_empty() && full.contains("@@look") && !pressed && reviewed.is_none() { (pressed, left) = (true, 0); continue; }
+        // a check that isn't on the list, or one too many: once more, for an answer. What it says before one isn't an answer
+        let unfinished = full.contains("@@look") && !full.contains("@@do") && reviewed.is_none();
+        if unfinished && !pressed { (pressed, left) = (true, 0); say(tx, json!({ "t": "text", "text": "" })).await; continue; }
+        if unfinished { return say(tx, explain(a, &who.provider, "")).await; }
         if visible(&full).is_empty() { return say(tx, explain(a, &who.provider, "")).await; }
         let (acts, next) = directives(&full, &x.facts);
         return say(tx, json!({ "t": "done", "text": visible(&full), "acts": acts, "next": next, "ms": t.elapsed().as_millis() as u64 })).await;
@@ -533,11 +535,11 @@ async fn answer(c: &'static Ctx, tx: &Tx, ask: Ask) {
 /// Runs checks side by side, tells the page as each starts and ends, and adds what they found
 async fn run_looks(c: &'static Ctx, tx: &Tx, d: &mut Data, x: &mut Context, looked: &mut Vec<Look>, new: Vec<Look>) {
     if new.iter().any(|l| l.what == "storage") { more(c, d, &["storage"], "").await; }
-    for l in &new { say(tx, json!({ "t": "look", "id": l.key(), "say": l.say() })).await; }
+    for l in &new { say(tx, json!({ "t": "look", "id": l.id(), "say": l.say() })).await; }
     let d = &*d;
     let found = futures_util::future::join_all(new.iter().map(|l| async move {
         let (facts, found) = l.run(c, d).await;
-        say(tx, json!({ "t": "look", "id": l.key(), "say": l.say(), "found": facts::clean(&found, 60) })).await;
+        say(tx, json!({ "t": "look", "id": l.id(), "say": l.say(), "found": facts::clean(&found, 60) })).await;
         facts
     })).await;
     // after the ones it has, so that f3 stays f3

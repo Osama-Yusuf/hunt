@@ -243,7 +243,7 @@ pub(crate) fn prune_file(path: &Path, cutoff: i64, keys: Option<&mut Map<String,
 
 /// One group's own past: only the minutes it was recorded in, as the rest aren't zeros but unknown
 #[derive(Default)]
-pub(crate) struct Past { pub since: i64, pub minutes: usize, pub seen: usize, pub cpu: Vec<f64>, pub mem: Vec<f64>, pub peak: (f64, f64) }
+pub(crate) struct Past { pub since: i64, pub last: i64, pub minutes: usize, pub seen: usize, pub cpu: Vec<f64>, pub mem: Vec<f64>, pub peak: (f64, f64) }
 
 pub(crate) fn past(path: &Path, key: &str, mins: i64, now: i64) -> Past {
     let from = now - mins * 60_000;
@@ -261,7 +261,7 @@ pub(crate) fn past(path: &Path, key: &str, mins: i64, now: i64) -> Past {
         at.push((t, sum(1), sum(2)));
     }
     let (Some(first), Some(last)) = (at.first().map(|x| x.0), at.last().map(|x| x.0)) else { return p };
-    (p.since, p.seen) = (first, at.len());
+    (p.since, p.last, p.seen) = (first, last, at.len());
     for m in &at { p.peak = (p.peak.0.max(m.1), p.peak.1.max(m.2)); }
     let mut slots = [(0.0, 0.0, 0.0); SPARK];
     for (t, cpu, mem) in &at {

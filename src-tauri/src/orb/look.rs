@@ -22,7 +22,17 @@ heat: whether heat is slowing this Mac down, and how long it has been on
 ports, agents, containers, machines, jobs, storage: everything Hunt knows about these";
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct Look { pub what: &'static str, pub name: String }
+pub struct Look { pub what: &'static str, pub name: String, pub pid: Option<i32>, pub vague: bool }
+
+/// Settles which one a name means, from the facts the agent was sent: "f3", or a name only one of them has
+pub fn aim(mut l: Look, facts: &[Fact]) -> Look {
+    if l.name.is_empty() { return l; }
+    if let Some(f) = l.name.strip_prefix('f').and_then(|n| n.parse::<usize>().ok()).and_then(|n| facts.get(n.checked_sub(1)?)) { (l.name, l.pid) = (f.name.clone(), f.pid()); return l; }
+    let mut who: Vec<Option<i32>> = facts.iter().filter(|f| f.runs() && f.name.eq_ignore_ascii_case(&l.name)).map(Fact::pid).collect();
+    who.sort(); who.dedup();
+    (l.pid, l.vague) = (who.first().copied().flatten().filter(|_| who.len() == 1), who.len() > 1);
+    l
+}
 
 /// "@@look history Google Chrome; memory" -> the ones on the list, at most four at a time
 pub fn wanted(full: &str) -> Vec<Look> {
@@ -33,7 +43,7 @@ pub fn wanted(full: &str) -> Vec<Look> {
         let verb = verb.to_lowercase();
         let named = ["process", "history", "watch", "files"].into_iter().find(|v| *v == verb);
         let Some(what) = named.or_else(|| ["disk", "memory", "heat"].into_iter().chain(AREAS).find(|v| *v == verb && *v != "mac")) else { continue };
-        let l = Look { what, name: if named.is_some() { clean(name.trim().trim_matches('"'), 70) } else { String::new() } };
+        let l = Look { what, name: if named.is_some() { clean(name.trim().trim_matches('"'), 70) } else { String::new() }, pid: None, vague: false };
         if (named.is_none() || !l.name.is_empty()) && out.len() < 4 && !out.contains(&l) { out.push(l); }
     }
     out
@@ -42,9 +52,10 @@ pub fn wanted(full: &str) -> Vec<Look> {
 /// Where to start when a thorough look was asked for and none was picked: what it's about, then this Mac
 pub fn first(facts: &[Fact], about: &str) -> Vec<Look> {
     let w = words(about);
-    let look = |what, name: &str| Look { what, name: name.into() };
+    let look = |what, name: &str| Look { what, name: name.into(), pid: None, vague: false };
+    let at = |what, f: &Fact| Look { pid: f.pid(), ..look(what, &f.name) };
     match facts.iter().find(|f| f.runs() && named(&w, &f.name)) {
-        Some(f) => vec![look("process", &f.name), look("history", &f.name), look("watch", &f.name), look("memory", "")],
+        Some(f) => vec![at("process", f), at("history", f), at("watch", f), look("memory", "")],
         None => vec![look("memory", ""), look("heat", ""), look("disk", "")],
     }
 }
@@ -61,6 +72,9 @@ impl Look {
     }
     pub fn key(&self) -> String { format!("{} {}", self.what, self.name).trim().to_lowercase() }
 
+    /// Its own on the page, where two of a name are two checks
+    pub fn id(&self) -> String { format!("{} {}", self.key(), self.pid.unwrap_or(0)) }
+
     /// The facts it adds, and the few words the page puts next to it
     pub async fn run(&self, c: &'static Ctx, d: &Data) -> (Vec<Fact>, String) {
         let none = |why: &str| (vec![Fact::new("mac", "check", &self.say(), why.into())], "nothing to read".to_string());
@@ -76,7 +90,8 @@ impl Look {
                 (f, format!("{n} read"))
             }
             what => {
-                let Some(g) = find(c, &self.name).await else { return none("Hunt found nothing running now that is clearly this one") };
+                if self.vague { return none("several running things have this name: ask again with the number of the fact, like f3"); }
+                let Some(g) = find(c, self).await else { return none("Hunt found nothing running now that is clearly this one") };
                 match what {
                     "process" => process(c, &g).await,
                     "history" => history(c, d, &g).await,
@@ -90,9 +105,13 @@ impl Look {
 }
 
 /// A group as Home ranks them. Not found is better than a neighbour measured under its name
-async fn find(c: &Ctx, name: &str) -> Option<Value> {
+async fn find(c: &Ctx, l: &Look) -> Option<Value> {
     let top = c.sources.home.top.scan_top(c, "any", usize::MAX).await;
-    pick(top["groups"].as_array()?, name).cloned()
+    let groups = top["groups"].as_array()?;
+    match l.pid { Some(p) => by_pid(groups, p), None => pick(groups, &l.name) }.cloned()
+}
+fn by_pid(groups: &[Value], p: i32) -> Option<&Value> {
+    groups.iter().find(|g| pid(&g["pid"]) == p.to_string()).or_else(|| groups.iter().find(|g| pids(g).contains(&p)))
 }
 fn pick<'a>(groups: &'a [Value], name: &str) -> Option<&'a Value> {
     let low = name.to_lowercase();
@@ -167,8 +186,10 @@ async fn history(c: &'static Ctx, d: &Data, g: &Value) -> (Vec<Fact>, String) {
     }
     if c.settings.get()["usageHistory"] == json!(false) { return (vec![fact(g, "history", "the usage history is off in Settings, so there is no record of it".into())], "history is off".into()); }
     let key = crate::usage::hkey(g);
-    let p = tokio::task::spawn_blocking(move || crate::usage::past(&c.data.join("usage.jsonl"), &key, 1440, now_ms())).await.unwrap_or_default();
+    let mut p = tokio::task::spawn_blocking(move || crate::usage::past(&c.data.join("usage.jsonl"), &key, 1440, now_ms())).await.unwrap_or_default();
     if p.seen < 2 { return (vec![fact(g, "history", "never among the 25 biggest in a minute Hunt recorded in the last day, so there is no history of it".into())], "too small to be recorded".into()); }
+    // small enough to go unrecorded since: the line still ends at what it uses now
+    if now_ms() - p.last > 5 * 60_000 { p.mem.push(num(&g["mem"])); p.cpu.push(num(&g["cpu"])); }
     let span = format!("the last {}", dur(now_ms() - p.since));
     // it's recorded only while it's one of the biggest: say when that wasn't always
     let gaps = if p.seen * 10 < p.minutes * 9 { format!(", known for only {} of those {} minutes, when it was among the 25 biggest", p.seen, p.minutes) } else { String::new() };
@@ -295,10 +316,22 @@ mod tests {
 
     #[test]
     fn only_checks_on_the_list_run() {
-        let l = |w, n: &str| Look { what: w, name: n.into() };
+        let l = |w, n: &str| Look { what: w, name: n.into(), pid: None, vague: false };
         assert_eq!(wanted("@@look history Google Chrome; memory; rm -rf /; process; MEMORY; mac; files \"web\"; disk; heat"), [l("history", "Google Chrome"), l("memory", ""), l("files", "web"), l("disk", "")]);
         assert_eq!(wanted("It's Chrome.\n@@do show f1"), []);
         assert_eq!(wanted("@@look process a <facts> | f9\u{202e}b")[0].name, "a facts f9 b", "one plain name, never markup");
+    }
+
+    #[test]
+    fn two_of_a_name_are_never_mixed_up() {
+        let f = |kind: &str, tab: &str, key: &str| { let mut f = Fact::new("agents", kind, "api", "x".into()); f.show = to(tab, key); f };
+        let two = [f("agent", "coding", "g:300"), f("server", "servers", "200:")];
+        let ask = |n: &str, of: &[Fact]| { let l = aim(wanted(&format!("@@look process {n}")).remove(0), of); (l.name, l.pid, l.vague) };
+        assert_eq!(ask("api", &two), ("api".into(), None, true));
+        assert_eq!((ask("f1", &two), ask("f2", &two).1, ask("API", &two[..1]).1), (("api".into(), Some(300), false), Some(200), Some(300)));
+        assert_eq!(first(&two, "why is my api agent slow")[0].pid, Some(300));
+        let g = [json!({ "name": "api", "pid": "200", "pids": ["200", "201"] }), json!({ "name": "api", "pid": "300", "pids": ["300"] })];
+        assert_eq!([300, 201, 9].map(|p| by_pid(&g, p).map(|g| g.str_of("pid"))), [Some("300"), Some("200"), None]);
     }
 
     #[test]

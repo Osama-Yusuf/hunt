@@ -26,6 +26,11 @@ impl Fact {
     }
     /// Something running that a check can look at by its name
     pub fn runs(&self) -> bool { self.area == "mac" && matches!(self.kind.as_str(), "app" | "process" | "system process") || matches!(self.kind.as_str(), "server" | "agent") }
+    /// The process it's about, when the fact is about just one: two things can share a name
+    pub fn pid(&self) -> Option<i32> {
+        if !matches!(self.show.str_of("tab"), "servers" | "coding" | "apps") { return None; }
+        self.show.str_of("key").trim_start_matches("g:").trim_start_matches("a:").trim_end_matches(':').parse().ok()
+    }
     pub fn json(&self, i: usize) -> Value {
         json!({ "id": format!("f{}", i + 1), "area": self.area, "kind": self.kind, "name": self.name, "text": self.text, "sev": self.sev, "show": self.show, "acts": self.acts, "bars": self.bars, "icon": self.icon, "trend": self.trend })
     }
@@ -95,6 +100,10 @@ static TOPICS: LazyLock<Vec<(&'static str, Regex)>> = LazyLock::new(|| [
     ("storage", r"\b(disk|storage|space|full|files?|folders?|clean\w*|gb)\b"),
 ].into_iter().map(|(a, p)| (a, Regex::new(p).unwrap())).collect());
 static THIS_MAC: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\b(mac|macbook|pc|computer|laptop)\b").unwrap());
+static SEVERAL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\b(machines|hosts|which|others?|any|all|every|each)\b").unwrap());
+static SAME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\b(it|its|it's|that|this|them|they)\b").unwrap());
+/// "why is it stuck?" goes on about the same thing, whatever its other words are about
+pub(super) fn same(q: &str) -> bool { SAME.is_match(&q.to_lowercase()) }
 pub(super) fn this_mac(q: &str) -> bool { THIS_MAC.is_match(&q.to_lowercase()) }
 static NTH: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\b(?:agent|machine)\s*#?(\d{1,2})\b").unwrap());
 // words that name an area or carry the question, never one thing in it
@@ -352,7 +361,7 @@ pub fn gather(q: &str, before: &str, areas: &[&'static str], d: &Data, now: i64)
         let by = asked;
         // the one just talked about, unless this names another or asks about machines in general
         let own = words(q);
-        let new = regex_topics(&low).contains(&"machines") || d.machines["machines"].as_array().into_iter().flatten().any(|m| named(&own, m.str_of("name")));
+        let new = (regex_topics(&low).contains(&"machines") && SEVERAL.is_match(&low)) || d.machines["machines"].as_array().into_iter().flatten().any(|m| named(&own, m.str_of("name")));
         let asks = if new { &own } else { &w };
         let list: Vec<(usize, &Value, bool)> = d.machines["machines"].as_array().into_iter().flatten().enumerate().map(|(i, m)| (i, m, named(asks, m.str_of("name")) || nth == Some(i + 1))).collect();
         let one = list.iter().any(|x| x.2); // asked about by name: the others stay out of it
@@ -504,7 +513,7 @@ mod tests {
         let names = |q: &str, before: &str| gather(q, before, &["machines"], &d, NOW).iter().filter(|f| f.kind == "remote machine").map(|f| f.name.clone()).collect::<Vec<_>>();
         let all = names("Which machines are offline?", "");
         assert!(all.len() > 1 && names("Which machines are offline?", &all[0]) == all, "asking about all of them is about all of them");
-        assert_eq!(names("and why is it slow?", &all[0]), [all[0].clone()]);
+        for q in ["and why is it slow?", "what is running on that machine?"] { assert_eq!(names(q, &all[0]), [all[0].clone()], "{q}"); }
     }
 
     #[test]
