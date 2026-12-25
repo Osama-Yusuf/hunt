@@ -1,7 +1,8 @@
 // What check.mjs checks on Windows only. The CI job sets up a WSL distribution named hunt-test with tmux in it.
 import { execFileSync, spawn } from 'node:child_process';
-import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { dirname, join } from 'node:path';
 
 const DISTRO = 'hunt-test', MUX = `tmux:${DISTRO}`, ONE = 'hunt one';
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -218,5 +219,47 @@ export async function storage({ source, check, api }) {
     // whole clusters; a file under about 700 bytes lives in the drive's index and takes none
     const [files, bytes] = ps(`$f = Get-ChildItem -LiteralPath "$env:SystemDrive\\${dir}" -Recurse -Force -File; $s = 0; $f | ForEach-Object { $s += [math]::Ceiling($_.Length / 4096) * 4096 }; "$(@($f).Count) $s"`).split(' ').map(Number);
     check(dir, `${t.f} files, ${gb(t.s)}`, `${files} files, ${gb(bytes)}`, 'Get-ChildItem, in 4 KB clusters', t.f === files && Math.abs(t.s - bytes) < bytes * 0.03);
+  }
+}
+
+/** Clean, on a Hunt of its own whose whole world is a throwaway folder. What it moves goes to this machine's real Recycle Bin. */
+export async function cleaning({ bin, check }) {
+  const same = (what, hunt, theirs, tool = 'expected') => check(what, String(hunt), String(theirs), tool, String(hunt) === String(theirs));
+  const root = realpathSync.native(mkdtempSync(join(homedir(), 'hunt-clean-'))), home = join(root, 'home'), PORT = 4606;
+  const big = p => { mkdirSync(dirname(join(home, p)), { recursive: true }); writeFileSync(join(home, p), Buffer.alloc(24 << 20, 1)); };
+  for (const p of ['AppData/Local/npm-cache/_cacache/a', 'AppData/Local/pip/Cache/a', 'AppData/Local/Yarn/Cache/a', 'code/app/node_modules/dep/a', 'code/linked/node_modules/a', 'Documents/keep.mov']) big(p);
+  for (const p of ['app', 'linked']) { mkdirSync(join(home, 'code', p, '.git')); writeFileSync(join(home, 'code', p, 'package.json'), '{}'); }
+  mkdirSync(join(root, 'outside')); writeFileSync(join(root, 'outside/keep'), 'untouched');
+  symlinkSync(join(root, 'outside'), join(home, 'code/linked/node_modules/out'), 'junction');
+  const hunt = spawn(bin, ['serve'], { env: { ...process.env, USERPROFILE: home, HUNT_STORAGE_ROOT: root, HUNT_DATA: join(root, 'data'), HUNT_PORT: String(PORT) } });
+  const gone = new Promise(r => hunt.on('exit', r));
+  try {
+    const link = await new Promise((ok, no) => { let s = ''; hunt.stdout.on('data', d => { s += d; const m = s.match(/http:\S+__auth\/\S+/); if (m) ok(m[0]); }); gone.then(() => no(new Error(`hunt serve ended: ${s}`))); });
+    const base = `http://127.0.0.1:${PORT}`, headers = { origin: base, 'content-type': 'application/json', cookie: (await fetch(link, { redirect: 'manual' })).headers.getSetCookie().map(c => c.split(';')[0]).join('; ') };
+    const act = async (action, body = {}) => { const r = await fetch(`${base}/api/sources/storage/${action}`, { method: 'POST', headers, body: JSON.stringify(body) }); return { status: r.status, ...await r.json() }; };
+    await act('scan');
+    let list;
+    await until(async () => (list = (await act('clean')).items)?.length >= 5, 60000);
+    const inside = '/home/code/app/node_modules', linked = '/home/code/linked/node_modules';
+    same('what it offers', list.map(i => i.id).sort().join(' '), ['AppData/Local/Yarn/Cache', 'AppData/Local/npm-cache', 'AppData/Local/pip/Cache', `build:${inside}`, `build:${linked}`].sort().join(' '));
+    // swapped for a way out after the scan
+    const yarn = join(home, 'AppData/Local/Yarn/Cache');
+    renameSync(yarn, `${yarn}2`); symlinkSync(join(root, 'outside'), yarn, 'junction');
+    const refused = [['a cache that became a junction', 'AppData/Local/Yarn/Cache', 400], ['a build folder with a junction in it', `build:${linked}`, 400], ['a path that isn’t on the list', '/home/Documents', 404], ['nothing', '', 404]];
+    for (const [what, id, status] of refused) { const r = await act('run', { id, path: '/home/Documents' }); check(`${what} is refused`, `${r.status} ${r.error}`, status, 'expected', r.status === status); }
+    same('what it refused is still there', [yarn, join(home, 'code/linked/node_modules/a'), join(home, 'Documents/keep.mov')].every(existsSync) && readFileSync(join(root, 'outside/keep'), 'utf8'), 'untouched');
+    for (const id of ['AppData/Local/npm-cache', `build:${inside}`]) { const r = await act('run', { id }); same(`${id}`, `${r.status} freed ${r.freed}, ${r.size >> 20} MB`, '200 freed 0, 24 MB'); }
+    same('they’re gone from there', [existsSync(join(home, 'AppData/Local/npm-cache')), existsSync(join(home, 'code/app/node_modules')), existsSync(join(home, 'code/app/package.json'))], 'false,false,true');
+    const binned = `@((New-Object -ComObject Shell.Application).NameSpace(10).Items() | Where-Object { "$($_.ExtendedProperty('System.Recycle.DeletedFrom'))".StartsWith('${home}') })`;
+    same('the Recycle Bin has them', ps(`(${binned} | ForEach-Object { $_.ExtendedProperty('System.Recycle.DeletedFrom') + '\\' + $_.Name } | Sort-Object) -join ' '`), [join(home, 'AppData\\Local\\npm-cache'), join(home, 'code\\app\\node_modules')].join(' '), 'Shell.Application');
+    ps(`${binned} | Where-Object { $_.Name -eq 'node_modules' } | ForEach-Object { $_.InvokeVerb('undelete') }`);
+    same('and gives one back whole', await until(() => { try { return statSync(join(home, 'code/app/node_modules/dep/a')).size; } catch { return 0; } }, 20000), 24 << 20, 'restored by the shell');
+    same('the list after', (await act('clean')).items.map(i => i.id).includes('AppData/Local/npm-cache'), false);
+    same('its log', readFileSync(join(root, 'data/storage-log.jsonl'), 'utf8').trim().split('\n').map(l => JSON.parse(l).status).join(' '), 'failed failed done done');
+  } finally {
+    hunt.kill();
+    await gone;
+    await sleep(500);
+    rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 });
   }
 }

@@ -90,7 +90,7 @@ const LINUX: Swaps = &[
 
 const WINDOWS_DROP: Drops = &[
     ("public/index.html", &[r#"data-g="session""#,
-        // Storage shows the map, and nothing that moves or cleans
+        // Storage has the map and Clean
         r#"src="/js/views/uninstall.js""#, r#"src="/js/views/dupes.js""#, r#"src="/js/views/bin.js""#, r#"src="/js/views/compress.js""#, r#"src="/js/views/large.js""#]),
     ("js/onboarding.js", &["if (free) paintFree(free"]), // it would start a scan
     ("js/views/vitals.js", &["disk: { label: 'Disk'", "disk: 'Reads and writes"]),
@@ -101,7 +101,7 @@ const WINDOWS_DROP: Drops = &[
 ];
 
 const WINDOWS: Swaps = &[
-    ("js/tabprefs.js", &[("tmux, Zellij, screen, Herdr, Rex · in Ghostty, iTerm2 and more", "tmux sessions inside WSL"), ("Scheduled jobs: launchd and cron", "What Task Scheduler runs, and when"), ("What fills your disk, and what can go", "What fills your disk")]),
+    ("js/tabprefs.js", &[("tmux, Zellij, screen, Herdr, Rex · in Ghostty, iTerm2 and more", "tmux sessions inside WSL"), ("Scheduled jobs: launchd and cron", "What Task Scheduler runs, and when")]),
     ("js/onboarding.js", &[("${picked.has('storage') ? `<div class=\"ob-note\">", "${false ? `<div class=\"ob-note\">")]),
     ("js/view-registry.js", &[("Search sessions, folders, branches, agents", "Search sessions, folders, agents")]),
     ("js/terminal.js", &[("DETACH_KEYS[params.mux] ?", "DETACH_KEYS[params.mux?.split(':')[0]] ?"), ("esc(DETACH_KEYS[params.mux])", "esc(DETACH_KEYS[params.mux.split(':')[0]])")]),
@@ -162,6 +162,8 @@ const WINDOWS: Swaps = &[
         ("macOS keeps this one private", "Not read: closed to you, a link, or OneDrive"),
         ("Hard links and clones that", "Files with several names that"),
         ("Memory macOS moved to disk", "Memory moved to disk"),
+        ("What npm, Homebrew, pip and friends", "What npm, pip, Cargo and friends"),
+        ("'Moved to the Trash', 'Put Back from the Trash if you change your mind'", "'Moved to the Recycle Bin', 'Restore it from there if you change your mind. The space comes back when you empty it'"),
         ("Reading it takes about half a minute; nothing changes.", "It only reads sizes; nothing changes."),
         ("<button data-st-action=\"reveal\" data-path=\"${esc(s.path)}\"${demoOff()}>Show in Finder</button>", ""),
         ("${vol ? '' : `<div class=\"actions-divider\"></div><button class=\"danger\" data-st-action=\"bin\" data-path=\"${esc(s.path)}\" data-name=\"${esc(n.n)}\" data-size=\"${n.s}\" data-color=\"${s.fill}\"${demoOff()}>Add to the bin</button>`}", ""),
@@ -207,7 +209,7 @@ const HIDE: &str = "#orbBtn, #usageReveal, #updateCheck, #autoUpdateRow, .settin
 const HIDE_LINUX: &str = ", .settings-row:has(#notificationsToggle)";
 /// Windows has no SIGHUP, can't show where a process writes, and has one way to end it
 const HIDE_WINDOWS: &str = ", [onclick^=\"restartProcess(\"], [onclick^=\"openLogs(\"], .tp-proc button.danger, .actions-menu [onclick^=\"HuntViews.vitals.killGroup\"][onclick$=\",true)\"], \
-    .jobs-recipes, .jc-card:not([data-tpl=\"custom\"]):not([data-tpl=\"script\"]), .jc-browse, .jc-envbox, .jc-logbox, [data-try], [data-preview], #stPanes";
+    .jobs-recipes, .jc-card:not([data-tpl=\"custom\"]):not([data-tpl=\"script\"]), .jc-browse, .jc-envbox, .jc-logbox, [data-try], [data-preview], .st-auto, #stPanes [data-v=\"large\"], #stPanes [data-v=\"apps\"], #stPanes [data-v=\"dupes\"]";
 
 fn is(path: &str, file: &str) -> bool { path == file || path.ends_with(&format!("/{file}")) }
 

@@ -133,7 +133,7 @@ try {
   check('our server on the page', seen.ports.some(p => p.includes(String(OURS))) ? 'listed' : 'missing', 'listed', 'expected', seen.ports.some(p => p.includes(String(OURS))));
   check('arrow keys in a row menu', seen.arrows ? 'move' : 'stuck', 'move', 'expected', seen.arrows);
   await page.close();
-  if (win) { await windows.apps({ source, check, base, headers, data }); await windows.jobs({ source, check, base, headers, data }); await windows.sessions({ ws, source, check, base, headers }); }
+  if (win) { await windows.apps({ source, check, base, headers, data }); await windows.jobs({ source, check, base, headers, data }); await windows.sessions({ ws, source, check, base, headers }); await windows.cleaning({ bin, check }); }
 
   // stop: only the process that was picked
   const stale = await fetch(`${base}/api/kill/${pid}?started=1000`, { method: 'POST', headers });

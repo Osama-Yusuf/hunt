@@ -1,10 +1,12 @@
-//! Storage on Windows: what fills the drive Windows is on, folder by folder. It only reads sizes:
-//! nothing here opens a file, deletes, moves or changes anything.
+//! Storage on Windows: what fills the drive Windows is on, folder by folder, and what of it can go
+//! to the Recycle Bin (clean.rs). A scan only reads sizes: it opens no file and changes nothing.
 #[path = "../sources/storage/view.rs"]
 mod view;
+#[path = "clean.rs"]
+mod clean;
 
 use crate::state::Ctx;
-use crate::util::{ApiErr, ApiResult, Get, now_ms};
+use crate::util::{ApiErr, ApiResult, Get, home, now_ms};
 use crate::walk::{Progress, Tree, walk};
 use serde_json::{Value, json};
 use std::path::PathBuf;
@@ -12,6 +14,7 @@ use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
 
 const MAP: &str = "storage-map.bin";
+const LOG: &str = "storage-log.jsonl";
 
 #[derive(Default)]
 struct St { running: bool, restored: bool, started: i64, took: i64, at: i64, scanned: Option<u64>, tree: Option<Arc<Tree>> }
@@ -22,6 +25,8 @@ pub struct Storage {
     st: Mutex<St>,
     /// when the map was last looked at: it's most of Hunt's memory, so it's let go after a while
     used: AtomicI64,
+    /// one clean at a time
+    cleaning: tokio::sync::Mutex<()>,
 }
 
 /// The folder scanned, with forward slashes: the drive Windows is on, or a test's own folder
@@ -29,6 +34,9 @@ fn root() -> String {
     let r = crate::migration::var("HUNT_STORAGE_ROOT").unwrap_or_else(|_| std::env::var("SystemDrive").unwrap_or("C:".into()) + "/");
     r.replace('\\', "/")
 }
+
+/// A path of the map as Windows has it
+fn real(path: &str) -> String { format!("{}{path}", root().trim_end_matches('/')) }
 
 impl Storage {
     pub async fn scan(&self, c: &Ctx) -> ApiResult<Value> {
@@ -62,14 +70,39 @@ impl Storage {
                 Ok(view::view(&t, i, p["depth"].as_u64().unwrap_or(4).min(6) as usize))
             }
             "volumes" => Ok(json!([{ "name": root().trim_end_matches('/'), "path": "/", "boot": true, "kind": "internal" }])),
-            // what the page asks along with the map: nothing is cleaned here
-            "clean" => Ok(json!({ "items": [] })),
+            "clean" => Ok(json!({ "items": self.items(c).await.iter().map(clean::Item::json).collect::<Vec<_>>() })),
+            "run" => self.run(c, p.str_of("id")).await,
+            "stopClean" => Ok(json!({ "active": false })), // each step is one move, with nothing to stop halfway
+            // the Recycle Bin gives space back when it's emptied, which Hunt doesn't do
             "freed" => Ok(json!({ "since": 0, "log": [] })),
             _ => Err(ApiErr::gone("Not available on Windows yet")),
         }
     }
 
-    pub fn quiet(name: &str) -> bool { !matches!(name, "scan" | "stop") }
+    pub fn quiet(name: &str) -> bool { !matches!(name, "scan" | "stop" | "run") }
+
+    /// The Clean list: worked out from the last scan each time, without what has gone since
+    async fn items(&self, c: &Ctx) -> Vec<clean::Item> {
+        if c.demo { return vec![]; }
+        let Some(t) = self.tree(c).await else { return vec![] };
+        let (home, root) = (home().to_string_lossy().into_owned(), root());
+        let Some(h) = home.strip_prefix(root.trim_end_matches('/')) else { return vec![] };
+        let mut items = clean::findings(&t, h, now_ms());
+        items.retain(|i| std::path::Path::new(&real(&i.path)).exists());
+        items
+    }
+
+    async fn run(&self, c: &Ctx, id: &str) -> ApiResult<Value> {
+        if c.demo { return Err(ApiErr::bad("Not in the demo")); }
+        let _one = self.cleaning.lock().await;
+        let item = self.items(c).await.into_iter().find(|i| i.id == id).ok_or_else(|| ApiErr::gone("That isn't in the list any more"))?;
+        let path = real(&item.path);
+        let done = tokio::task::spawn_blocking(move || clean::recycle(&clean::safe(&path, &home())?)).await.unwrap_or_else(|e| Err(e.to_string()));
+        let mut line = json!({ "t": now_ms(), "do": id, "path": real(&item.path), "size": item.size, "how": "trash", "status": if done.is_ok() { "done" } else { "failed" } });
+        if let Err(e) = &done { line["error"] = json!(e); }
+        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(c.data.join(LOG)) { let _ = std::io::Write::write_all(&mut f, format!("{line}\n").as_bytes()); }
+        done.map(|()| json!({ "freed": 0, "size": item.size })).map_err(ApiErr::bad)
+    }
 
     pub fn running(&self) -> bool { self.st.lock().unwrap().running }
 
