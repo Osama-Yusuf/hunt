@@ -193,3 +193,30 @@ export async function apps({ source, check, base, headers, data }) {
   const other = +ps('(Get-Process lsass).Id');
   same('one with no window', (await act('forceQuit', { pid: String(other), started: 1 })).status, 404);
 }
+
+/** The whole system drive, read only, against what Windows says about the same folders. */
+export async function storage({ source, check, api }) {
+  const act = (action, body = {}) => api(`/api/sources/storage/${action}`, body);
+  const scan = () => source.storage?.scan ?? {};
+  await until(() => source.storage?.disk, 30000);
+  // stopped halfway, there's no map to show
+  await act('scan');
+  await until(() => scan().running && scan().files > 1000, 30000);
+  await act('stop');
+  await until(() => !scan().running, 20000);
+  check('a stopped scan', `${scan().running}, scanned: ${scan().at}`, 'false, scanned: 0', 'expected', scan().running === false && scan().at === 0);
+  await act('scan');
+  await until(() => !scan().running && scan().at, 600000);
+  const [size, free] = ps(`$d = Get-CimInstance Win32_LogicalDisk -Filter "DeviceID='$env:SystemDrive'"; "$($d.Size) $($d.FreeSpace)"`).split(' ').map(Number), gb = n => `${(n / 1e9).toFixed(1)} GB`;
+  await until(() => Math.abs(source.storage.disk.free - free) < 1e9, 15000);
+  const { disk } = source.storage;
+  check('the drive', `${gb(disk.total)}, ${gb(disk.free)} free`, `${gb(size)}, ${gb(free)} free`, 'Win32_LogicalDisk', disk.total === size && Math.abs(disk.free - free) < 1e9);
+  const share = scan().scanned / (size - free);
+  check('every folder together', `${gb(scan().scanned)} in ${Math.round(scan().took / 1000)} s`, `${gb(size - free)} used`, 'Win32_LogicalDisk', share > 0.85 && share < 1.02);
+  for (const dir of ['Program Files\\dotnet', 'Program Files (x86)\\Windows Kits']) {
+    const t = await act('tree', { path: '/' + dir.replaceAll('\\', '/'), depth: 1 });
+    // whole clusters; a file under about 700 bytes lives in the drive's index and takes none
+    const [files, bytes] = ps(`$f = Get-ChildItem -LiteralPath "$env:SystemDrive\\${dir}" -Recurse -Force -File; $s = 0; $f | ForEach-Object { $s += [math]::Ceiling($_.Length / 4096) * 4096 }; "$(@($f).Count) $s"`).split(' ').map(Number);
+    check(dir, `${t.f} files, ${gb(t.s)}`, `${files} files, ${gb(bytes)}`, 'Get-ChildItem, in 4 KB clusters', t.f === files && Math.abs(t.s - bytes) < bytes * 0.03);
+  }
+}
