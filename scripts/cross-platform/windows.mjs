@@ -346,10 +346,11 @@ static class P { [STAThread] static void Main(string[] a) {
       await until(() => rows()[0]?.processes.length > 3, 45000);
       await sleep(8000);
       const [a] = rows();
-      // its processes come and go: compare until both saw the same ones
+      // its processes come and go: compare until both saw the same ones.
+      // Windows gives a dead parent's number to a new process, so a child older than its parent isn't its child
       let now, count, mb;
       const agree = () => {
-        [count, mb] = ps(`$all = Get-CimInstance Win32_Process; $ids = @(${a?.pid ?? 0}); do { $n = $ids.Count; $ids = @($ids + @($all | Where-Object { $ids -contains $_.ParentProcessId } | ForEach-Object { $_.ProcessId }) | Sort-Object -Unique) } while ($ids.Count -gt $n)
+        [count, mb] = ps(`$all = Get-CimInstance Win32_Process; $born = @{}; $all | ForEach-Object { $born[$_.ProcessId] = $_.CreationDate }; $ids = @(${a?.pid ?? 0}); do { $n = $ids.Count; $ids = @($ids + @($all | Where-Object { $ids -contains $_.ParentProcessId -and $_.CreationDate -ge $born[$_.ParentProcessId] } | ForEach-Object { $_.ProcessId }) | Sort-Object -Unique) } while ($ids.Count -gt $n)
           "$n $((Get-CimInstance Win32_PerfRawData_PerfProc_Process | Where-Object { $ids -contains $_.IDProcess } | Measure-Object WorkingSetPrivate -Sum).Sum / 1MB)"`).split(' ').map(Number);
         now = rows()[0];
         return rows().length === 1 && now.name === name && Math.abs(now.processes.length - count) < 2 && Math.abs(now.memMB / mb - 1) < 0.15;
