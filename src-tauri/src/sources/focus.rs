@@ -7,6 +7,12 @@ use crate::table::Table;
 use crate::util::{basename, run, secs, ApiErr, ApiResult, Out};
 use serde_json::{json, Value};
 
+/// Where a terminal window's own ttys live
+#[cfg(target_os = "macos")]
+const TTY: &str = "/dev/tty";
+#[cfg(not(target_os = "macos"))]
+const TTY: &str = "/dev/pts/";
+
 fn pane_host_matches(host: Option<&str>, mux: Option<Mux>) -> bool {
     match mux {
         Some(Mux::Herdr) => matches!(host, None | Some("Herdr")),
@@ -267,7 +273,7 @@ pub(super) fn herdr_viewers<'a>(table: &Table, bin: &str, sessions: impl Iterato
         let target = herdr_client(&argv, core, env.herdr_session.as_deref())?;
         let session = herdr_viewer_id(target, core, sessions.clone())?;
         let tty = crate::fds::describe(p.pid, &[0, 1]).into_iter().filter_map(|fd| fd.path)
-            .find(|path| path.starts_with("/dev/tty"))?;
+            .find(|path| path.starts_with(TTY))?;
         Some(HerdrViewer { session: session.to_owned(), pid: p.pid, tty })
     }).collect();
     viewers.sort_by_key(|v| v.pid);

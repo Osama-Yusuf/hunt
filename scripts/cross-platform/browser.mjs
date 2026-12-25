@@ -36,7 +36,16 @@ export async function openPage(link, out) {
   const refused = setInterval(async () => { if (await run(`document.body?.innerText.includes('Not available on this system')`) && !errors.includes('asked for something hidden')) errors.push('asked for something hidden'); }, 400);
   await send('Page.navigate', { url: link });
   await sleep(4000);
+  // a key as the keyboard sends it; `mods` are ctrl, shift, alt
+  const key = async (k, code, ...mods) => {
+    const modifiers = mods.reduce((n, m) => n + { alt: 1, ctrl: 2, shift: 8 }[m], 0), text = k === 'Enter' ? '\r' : k.length === 1 && !mods.includes('ctrl') ? k : undefined;
+    const e = { key: k, code: k === 'Enter' || k === '.' ? { Enter: 'Enter', '.': 'Period' }[k] : `Key${k.toUpperCase()}`, windowsVirtualKeyCode: code, modifiers };
+    await send('Input.dispatchKeyEvent', { type: text ? 'keyDown' : 'rawKeyDown', ...e, ...(text && { text }) });
+    await send('Input.dispatchKeyEvent', { type: 'keyUp', ...e });
+    await sleep(300);
+  };
   return {
+    run, click, picture, key, type: text => send('Input.insertText', { text }),
     async tour() {
       for (const n of ['welcome', 'tabs', 'done']) { await picture(`onboarding-${n}`); await click('.ob-next', 1500); }
       await click('#tabs [data-tab="home"]', 3000);

@@ -20,7 +20,11 @@ use std::sync::Mutex;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Mux { Tmux, Zellij, Screen, Herdr, Rex }
+#[cfg(target_os = "macos")]
 const MUXES: [Mux; 5] = [Mux::Tmux, Mux::Zellij, Mux::Screen, Mux::Herdr, Mux::Rex];
+/// Rex is a Mac app; on Linux `rex` is a deployment tool, which must not be started
+#[cfg(not(target_os = "macos"))]
+const MUXES: [Mux; 4] = [Mux::Tmux, Mux::Zellij, Mux::Screen, Mux::Herdr];
 
 impl Mux {
     fn key(self) -> &'static str {
