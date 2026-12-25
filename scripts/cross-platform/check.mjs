@@ -130,7 +130,7 @@ try {
   const no = await fetch(`${base}/api/sources/${win ? 'servers' : 'storage'}/scan`, { method: 'POST', headers, body: '{}' });
   check('a tab that isn’t ready', String(no.status), '404', 'expected', no.status === 404);
 
-  if (win) { next('storage'); await windows.storage({ source, check, api }); }
+  if (win) { next('storage'); await windows.storage({ source, check, api, bin }); }
   mkdirSync(shots, { recursive: true });
   next('the page');
   const page = await openPage(link, shots);
