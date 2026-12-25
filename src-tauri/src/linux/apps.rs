@@ -79,6 +79,12 @@ fn launcher(name: &str) -> bool {
 fn wrapper(name: &str) -> bool { sandbox(name) || matches!(name, "sh" | "bash" | "dash" | "zsh" | "fish" | "busybox" | "env") }
 fn sandbox(name: &str) -> bool { matches!(name, "bwrap" | "flatpak" | "xdg-dbus-proxy" | "snap" | "snap-confine" | "snap-exec") }
 
+/// What draws an app's web pages, installed once for all of them. The kernel cuts names at 15 bytes
+fn engine(name: &str) -> bool { name.starts_with("WebKit") && name.contains("Proces") || name.starts_with("QtWebEngineProc") }
+
+/// Steam's games are in Steam's own folder, and not Steam: one may hold unsaved progress
+fn game(s: &Seen) -> bool { s.path().is_some_and(|p| p.contains("/steamapps/")) }
+
 /// A folder many programs share: being in it says nothing
 fn shared(dir: &Path) -> bool {
     let n = dir.components().count() - 1;
@@ -217,10 +223,14 @@ impl<'a> Known<'a> {
     }
 
     /// By the folder it's installed in
-    fn folder(&self, s: &Seen) -> Option<usize> { self.pick(Path::new(s.path()?).ancestors().skip(1).find_map(|d| self.folders.get(d))?, &s.argv) }
+    fn folder(&self, s: &Seen) -> Option<usize> { if game(s) { return None; } self.pick(Path::new(s.path()?).ancestors().skip(1).find_map(|d| self.folders.get(d))?, &s.argv) }
+
+    fn steam(&self, i: usize) -> bool { ["steam", "com.valvesoftware.Steam"].contains(&self.list[i].id.as_str()) }
 
     /// It's a part of that app and not just something the app started
     fn part(&self, s: &Seen, i: usize) -> bool {
+        if game(s) { return false; }
+        if engine(s.called()) || s.called() == "steamwebhelper" && self.steam(i) { return true; }
         let run = s.path().filter(|p| launcher(basename(p))).and_then(|_| script(&s.argv));
         sandbox(s.called()) || [s.path(), run].into_iter().flatten().any(|p| {
             let p = Path::new(p);
@@ -273,7 +283,11 @@ impl Seen {
     fn same(&self, o: &Seen) -> bool {
         self.path().is_some() && self.path() == o.path() && (!launcher(self.called()) || script(&self.argv).is_none_or(|s| script(&o.argv) == Some(s)))
     }
-    fn session(&self) -> bool { session_name(&self.name) || session_name(self.called()) || session_unit(&self.cgroup) }
+    /// Goes by the name of a desktop's own program, or runs its script (qtile is Python)
+    fn session(&self) -> bool {
+        let run = Some(self.called()).filter(|p| launcher(p)).and_then(|_| script(&self.argv)).map(basename);
+        [Some(self.name.as_str()), Some(self.called()), run].into_iter().flatten().any(session_name)
+    }
 }
 
 fn cgroup(pid: i32) -> String {
@@ -296,15 +310,35 @@ fn look(p: &crate::table::Proc) -> Seen {
 // ── the desktop session itself ───────────────────────────────────────
 /// The desktops' own programs. Names alone don't settle it: see `session`
 fn session_name(n: &str) -> bool {
-    matches!(n, "systemd" | "gnome-shell" | "mutter" | "plasmashell" | "ksmserver" | "plasma_session" | "Xorg" | "X" | "Xwayland" | "xwayland-satellite" | "cinnamon" | "muffin" | "marco" | "metacity" | "openbox"
-        | "xfwm4" | "xfdesktop" | "xfsettingsd" | "lxpanel" | "gala" | "wingpanel" | "sway" | "Hyprland" | "hyprland" | "river" | "labwc" | "wayfire" | "weston" | "niri" | "i3" | "bspwm" | "awesome" | "dwm" | "enlightenment")
-        || ["gnome-session", "gsd-", "kwin_", "kded", "startplasma", "xfce4-session", "xfce4-panel", "cinnamon-session", "mate-session", "mate-panel", "mate-settings-d", "lxsession", "lxqt-session", "lxqt-panel", "budgie-", "cosmic-comp", "cosmic-panel", "cosmic-session"].iter().any(|p| n.starts_with(p))
+    matches!(n, "systemd" | "dbus-daemon" | "gnome-shell" | "mutter" | "plasmashell" | "ksmserver" | "plasma_session" | "Xorg" | "X" | "xinit" | "Xwayland" | "xwayland-satellite" | "cinnamon" | "muffin" | "marco" | "metacity" | "openbox"
+        | "xfwm4" | "xfdesktop" | "xfsettingsd" | "lxpanel" | "gala" | "wingpanel" | "sway" | "Hyprland" | "hyprland" | "river" | "labwc" | "wayfire" | "weston" | "niri" | "dwl" | "phoc" | "phosh" | "i3" | "bspwm" | "awesome" | "dwm" | "enlightenment"
+        | "qtile" | "fluxbox" | "blackbox" | "jwm" | "herbstluftwm" | "spectrwm" | "twm" | "ctwm" | "wmaker" | "pekwm" | "leftwm" | "ratpoison" | "stumpwm" | "cwm" | "evilwm" | "sawfish" | "compiz")
+        || ["dbus-broker", "gnome-session", "gsd-", "kwin_", "kded", "startplasma", "xfce4-session", "xfce4-panel", "cinnamon-session", "mate-session", "mate-panel", "mate-settings-d", "lxsession", "lxqt-session", "lxqt-panel", "budgie-", "cosmic-comp", "cosmic-panel", "cosmic-session",
+            "xmonad", "icewm", "fvwm"].iter().any(|p| n.starts_with(p))
 }
 
-/// The units GNOME, Plasma and uwsm run the desktop in, and your systemd itself
+/// The units GNOME, Plasma and uwsm start a desktop's own programs in. Only the first process there is the desktop:
+/// a compositor's unit also holds whatever it opened, and D-Bus' holds apps
 fn session_unit(cgroup: &str) -> bool {
-    cgroup.split('/').any(|p| p == "session.slice" || p == "init.scope" || p == "dbus.service" || p == "dbus-broker.service"
-        || ["org.gnome.Shell", "org.gnome.SettingsDaemon.", "gnome-session", "plasma-", "wayland-wm@", "xdg-desktop-portal"].iter().any(|x| p.starts_with(x)))
+    ["org.gnome.Shell", "org.gnome.SettingsDaemon.", "gnome-session", "plasma-kwin", "plasma-plasmashell", "plasma-ksmserver", "wayland-wm@"].iter().any(|x| basename(cgroup).starts_with(x))
+}
+
+/// The desktop's own among these processes
+fn desktop(seen: &BTreeMap<i32, Seen>) -> HashSet<i32> {
+    let mut first: HashMap<&str, (i64, i32)> = HashMap::new();
+    for (&pid, s) in seen.iter().filter(|(_, s)| session_unit(&s.cgroup)) {
+        let f = first.entry(&s.cgroup).or_insert((s.started, pid));
+        *f = (*f).min((s.started, pid));
+    }
+    first.into_values().map(|f| f.1).chain(seen.iter().filter(|(_, s)| s.session()).map(|(p, _)| *p)).collect()
+}
+
+/// The first process of its unit; one that can't be compared counts as it
+fn first_in_unit(pid: i32, cgroup: &str) -> bool {
+    let list = ["/sys/fs/cgroup", "/sys/fs/cgroup/systemd"].iter().find_map(|r| std::fs::read_to_string(format!("{r}{cgroup}/cgroup.procs")).ok()).unwrap_or_default();
+    let age = |p: i32| crate::procs::read(p).and_then(|x| Some((x.started?, p)));
+    let Some(mine) = age(pid) else { return true };
+    !list.lines().filter_map(|l| age(l.trim().parse().ok()?)).any(|o| o < mine)
 }
 
 /// Is this listening socket the screen's? `wayland` and `x` are WAYLAND_DISPLAY and DISPLAY; with neither, any screen's is
@@ -334,27 +368,32 @@ fn holds(pid: i32, screens: Option<&HashSet<String>>) -> Option<bool> {
     Some(files.flatten().filter_map(|e| std::fs::read_link(e.path()).ok()).any(|l| l.to_str().is_some_and(|l| screens.contains(l))))
 }
 
-/// The login's first process: logind's leader, or yours right under it (gdm's worker, sddm's helper, sshd are root's)
+/// logind's note on a login at a screen: its leader. Logins without a seat, like cron's or ssh's, hold no desktop
+fn seat(note: &str) -> Option<Option<i32>> {
+    let of = |k: &str| note.lines().find_map(|l| l.strip_prefix(k));
+    of("SEAT=").map(|_| of("LEADER=").and_then(|p| p.parse().ok()))
+}
+
+/// The first process of a login at the screen: its leader, or yours right under it (gdm's worker and sddm's helper are root's)
 fn leads(pid: i32, ppid: i32, cgroup: &str) -> bool {
-    let leader = |f: std::fs::DirEntry| std::fs::read_to_string(f.path()).is_ok_and(|t| t.lines().any(|l| l.strip_prefix("LEADER=").is_some_and(|p| p.parse() == Ok(pid))));
-    let login = cgroup.rsplit('/').next().is_some_and(|l| l.starts_with("session-") && l.ends_with(".scope"));
-    login && ppid > 1 && self::cgroup(ppid) == cgroup && crate::procs::read(ppid).is_some_and(|p| p.uid != unsafe { libc::getuid() })
-        || std::fs::read_dir("/run/systemd/sessions").into_iter().flatten().flatten().any(leader)
+    let Some(id) = basename(cgroup).strip_prefix("session-").and_then(|l| l.strip_suffix(".scope")) else { return false };
+    let Some(leader) = std::fs::read_to_string(format!("/run/systemd/sessions/{id}")).ok().and_then(|t| seat(&t)) else { return false };
+    leader == Some(pid) || ppid > 1 && self::cgroup(ppid) == cgroup && crate::procs::read(ppid).is_some_and(|p| p.uid != unsafe { libc::getuid() })
 }
 
 /// In a unit that was made for one app
 fn app_unit(cgroup: &str) -> bool { cgroup.rsplit('/').next().is_some_and(|l| ["app-", "snap."].iter().any(|x| l.starts_with(x))) }
 
 /// What the session runs as: ending it ends everything open. None when that can't be told
-fn verdict(s: &Seen, leads: bool, holds: Option<bool>) -> Option<bool> {
-    if s.session() || leads || holds == Some(true) { return Some(true); }
+fn verdict(s: &Seen, first: bool, holds: Option<bool>) -> Option<bool> {
+    if s.session() || first || holds == Some(true) { return Some(true); }
     holds.or(app_unit(&s.cgroup).then_some(false))
 }
 
 fn session_among(pid: i32, screens: Option<&HashSet<String>>) -> Option<bool> {
     let Some(p) = crate::procs::read(pid) else { return Some(false) }; // gone: whoever asks says so
     let s = Seen { ppid: p.ppid, name: p.name, exe: crate::procs::exe_path(pid), argv: crate::procs::argv(pid).unwrap_or_default(), cgroup: cgroup(pid), ..Default::default() };
-    verdict(&s, leads(pid, s.ppid, &s.cgroup), holds(pid, screens))
+    verdict(&s, session_unit(&s.cgroup) && first_in_unit(pid, &s.cgroup) || leads(pid, s.ppid, &s.cgroup), holds(pid, screens))
 }
 
 pub(crate) fn session(pid: i32) -> Option<bool> { session_among(pid, screens().as_ref()) }
@@ -381,7 +420,8 @@ fn above(seen: &BTreeMap<i32, Seen>, pid: i32) -> impl Iterator<Item = i32> + '_
 
 fn group(known: &Known, seen: &BTreeMap<i32, Seen>) -> Vec<Group> {
     fn own_unit(s: &Seen) -> Option<&str> { let l = s.cgroup.rsplit('/').next()?; ["app-", "snap.", "dbus-"].iter().any(|x| l.starts_with(x)).then_some(s.cgroup.as_str()) }
-    let mut oldest: Vec<i32> = seen.iter().filter(|(_, s)| !s.session()).map(|(p, _)| *p).collect();
+    let desktop = desktop(seen);
+    let mut oldest: Vec<i32> = seen.keys().copied().filter(|p| !desktop.contains(p)).collect();
     oldest.sort_by_key(|p| (seen[p].started, *p));
     let mut is: HashMap<i32, usize> = HashMap::new();
     let mut helpers = HashSet::new(); // known by their folder alone
@@ -436,13 +476,14 @@ fn group(known: &Known, seen: &BTreeMap<i32, Seen>) -> Vec<Group> {
         let inside = |skip: fn(&str) -> bool| pids.iter().copied().find(|p| !skip(seen[p].called()) && seen[p].tty == seen[&start].tty
             && (known.part(&seen[p], app) || seen[p].flatpak.as_deref() == Some(known.list[app].id.as_str())));
         let main = if !wrapper(seen[&start].called()) { start } else { inside(wrapper).or_else(|| inside(sandbox)).unwrap_or(start) };
-        // left by an app that's gone: its crash reporter, or the sandbox it drew an icon in
-        if seen[&main].called().contains("crashpad") || sandbox(seen[&main].called()) { return None; }
+        // left by an app that's gone: its crash reporter, a web page, or the sandbox it drew an icon in
+        if seen[&main].called().contains("crashpad") || engine(seen[&main].called()) || sandbox(seen[&main].called()) { return None; }
         let folder = seen[&main].path().filter(|p| !launcher(basename(p))).and_then(|p| install(Path::new(p)));
-        let own = |pid: i32| std::iter::once(pid).chain(above(seen, pid)).take_while(|p| pids.contains(p)).collect::<Vec<_>>().split_inclusive(|p| *p == main).next().unwrap_or_default().iter().all(|p| {
+        // Steam's pages run in a container of its own, below programs that aren't Steam's
+        let own = |pid: i32| known.steam(app) && seen[&pid].called() == "steamwebhelper" || std::iter::once(pid).chain(above(seen, pid)).take_while(|p| pids.contains(p)).collect::<Vec<_>>().split_inclusive(|p| *p == main).next().unwrap_or_default().iter().all(|p| {
             let s = &seen[p];
-            *p == main || !s.session() && (s.tty == 0 || s.tty == seen[&main].tty)
-                && (known.part(s, app) || s.same(&seen[&main]) || folder.as_ref().is_some_and(|f| s.path().is_some_and(|p| Path::new(p).starts_with(f))))
+            *p == main || !desktop.contains(p) && (s.tty == 0 || s.tty == seen[&main].tty)
+                && (known.part(s, app) || s.same(&seen[&main]) || !game(s) && folder.as_ref().is_some_and(|f| s.path().is_some_and(|p| Path::new(p).starts_with(f))))
         });
         let mut pids: Vec<(i32, bool)> = pids.iter().map(|&p| (p, own(p))).collect();
         pids.sort();
@@ -765,7 +806,7 @@ mod tests {
         let list = [d("org.gnome.Shell", "/usr/bin/gnome-shell", &[], false), d("org.kde.plasmashell", "/usr/bin/plasmashell", &[], false), d("org.freedesktop.Xwayland", "/usr/bin/Xwayland", &[], false), d("own-wm", "/usr/bin/own-wm", &[], true), d("web", "/opt/web/web", &[], true)];
         let seen = table(&[
             (10, 2, "/usr/bin/gnome-shell", &[], 0, "session.slice/org.gnome.Shell@wayland.service"), (11, 10, "/usr/bin/Xwayland", &[], 0, "session.slice/org.gnome.Shell@wayland.service"),
-            (12, 2, "/usr/bin/plasmashell", &[], 0, "session.slice/plasma-plasmashell.service"), (13, 2, "/usr/bin/own-wm", &[], 0, "session.slice/own.service"),
+            (12, 2, "/usr/bin/plasmashell", &[], 0, "session.slice/plasma-plasmashell.service"), (13, 2, "/usr/bin/own-wm", &[], 0, "session.slice/wayland-wm@own.service"),
             (14, 2, "/usr/bin/gnome-shell", &[], 0, "app.slice/app-x-1.scope"), (15, 10, "/opt/web/web", &[], 0, "app.slice/app-gnome-web-15.scope"),
         ]);
         assert_eq!(rows(&list, &seen), [("web".to_string(), 15, vec![15], vec![])]);
@@ -850,12 +891,64 @@ mod tests {
         let s = |exe: &str, cgroup: &str| Seen { name: basename(exe).into(), exe: Some(exe.into()), cgroup: cgroup.into(), ..Default::default() };
         let app = "/user.slice/user-1000.slice/user@1000.service/app.slice/app-gnome-x-1.scope";
         for exe in ["/usr/bin/gnome-shell", "/usr/bin/kwin_wayland", "/usr/bin/plasmashell", "/usr/bin/Xwayland", "/usr/libexec/gnome-session-binary"] { assert_eq!(verdict(&s(exe, app), false, Some(false)), Some(true), "{exe}"); }
-        for unit in ["session.slice/org.gnome.Shell@wayland.service", "session.slice/plasma-kwin_wayland.service", "app.slice/org.gnome.Shell@x11.service", "init.scope"] { assert_eq!(verdict(&s("/opt/x", &format!("/user@1000.service/{unit}")), false, Some(false)), Some(true), "{unit}"); }
-        assert_eq!(verdict(&s("/opt/x", "/user.slice/session-2.scope"), true, Some(false)), Some(true), "the login's first process");
+        assert_eq!(verdict(&s("/opt/x", "/user.slice/session-2.scope"), true, Some(false)), Some(true), "the first process of a login or a desktop's unit");
         assert_eq!(verdict(&s("/opt/x", app), false, Some(true)), Some(true), "holds the screen's socket");
         assert_eq!([verdict(&s("/opt/x", "/user.slice/session-2.scope"), false, Some(false)), verdict(&s("/opt/x", app), false, None)], [Some(false); 2]);
         assert_eq!(verdict(&s("/opt/x", "/user.slice/session-2.scope"), false, None), None);
         for exe in ["/usr/bin/gnome-shell-extension-prefs", "/usr/bin/gnome-text-editor", "/usr/bin/kate"] { assert_eq!(verdict(&s(exe, app), false, Some(false)), Some(false), "{exe}"); }
+    }
+
+    #[test]
+    fn what_a_desktop_opened_can_be_closed_and_the_desktop_cannot() {
+        let names = ["foot", "firefox", "org.gnome.TextEditor", "org.kde.dolphin", "own-wm", "org.kde.plasmashell"];
+        let list = names.map(|n| d(n, &format!("/usr/bin/{}", n.rsplit('.').next().unwrap()), &[], true));
+        let mut seen = table(&[
+            // sway forks twice, so what it opened is systemd's child; Hyprland's stays its own
+            (10, 2, "/usr/bin/own-wm", &[], 0, "session.slice/wayland-wm@own.service"), (11, 2, "/usr/bin/foot", &[], 0, "session.slice/wayland-wm@own.service"), (12, 10, "/usr/bin/firefox", &[], 0, "session.slice/wayland-wm@own.service"),
+            (13, 11, "/usr/bin/bash", &[], 4, "session.slice/wayland-wm@own.service"), (14, 13, "/usr/bin/node", &["node", "server.js"], 4, "session.slice/wayland-wm@own.service"),
+            (20, 2, "/usr/bin/dbus-daemon", &[], 0, "session.slice/dbus.service"), (21, 2, "/usr/bin/TextEditor", &[], 0, "session.slice/dbus.service"),
+            (30, 2, "/usr/bin/dolphin", &["/usr/bin/dolphin", "--daemon"], 0, "background.slice/plasma-dolphin.service"), (31, 2, "/usr/bin/plasmashell", &[], 0, "session.slice/plasma-plasmashell.service"),
+            (40, 2, "/usr/bin/python3.12", &["/usr/bin/python3", "/usr/bin/qtile", "start"], 0, "session.scope"),
+        ]);
+        assert_eq!(rows(&list, &seen).iter().map(|r| r.1).collect::<Vec<_>>(), [11, 12, 21, 30]);
+        // a session bus and a window manager known by name only, and one no list has
+        for pid in [20, 31, 40] { assert_eq!(verdict(&seen[&pid], false, Some(false)), Some(true), "{pid}"); }
+        for pid in [11, 12, 13, 14, 21, 30] { assert_eq!(verdict(&seen[&pid], false, Some(false)), Some(false), "{pid}"); }
+        assert_eq!(desktop(&seen), HashSet::from([10, 20, 31, 40]));
+        seen.remove(&20);
+        assert!(!desktop(&seen).contains(&21), "D-Bus' unit says nothing");
+        for n in ["xmonad-x86_64-linux", "fluxbox", "icewm-session", "dbus-broker-launch", "gsd-media-keys", "kwin_x11"] { assert!(session_name(n), "{n}"); }
+        for n in ["pipewire", "wireplumber", "xdg-desktop-portal", "foot", "node", "gnome-text-editor", "dolphin"] { assert!(!session_name(n), "{n}"); }
+    }
+
+    #[test]
+    fn a_login_without_a_screen_is_no_session() {
+        assert_eq!(seat("UID=1000\nACTIVE=1\nSEAT=seat0\nLEADER=812\nTYPE=wayland\n"), Some(Some(812)));
+        assert_eq!(seat("UID=1000\nLEADER=900\nSERVICE=cron\nCLASS=background\n"), None);
+        // a real unit: this test's own, where something older runs
+        let me = std::process::id() as i32;
+        let mut child = std::process::Command::new("sleep").arg("30").spawn().unwrap();
+        let of = cgroup(me);
+        std::thread::sleep(std::time::Duration::from_millis(1100));
+        let mut late = std::process::Command::new("sleep").arg("30").spawn().unwrap();
+        assert!(!first_in_unit(late.id() as i32, &of));
+        for c in [&mut child, &mut late] { c.kill().unwrap(); c.wait().unwrap(); }
+    }
+
+    #[test]
+    fn web_pages_are_the_apps_and_steams_games_are_not_steams() {
+        let list = [d("org.gnome.Epiphany", "/usr/bin/epiphany", &[], true), d("steam", "/home/me/.local/share/Steam/steam.sh", &[], true)];
+        let mut seen = table(&[
+            (10, 2, "/usr/bin/epiphany", &[], 0, "app.slice/app-gnome-org.gnome.Epiphany-10.scope"), (11, 10, "/usr/bin/bwrap", &[], 0, "app.slice/app-gnome-org.gnome.Epiphany-10.scope"),
+            (12, 11, "/usr/libexec/webkitgtk-6.0/WebKitWebProcess", &[], 0, "app.slice/app-gnome-org.gnome.Epiphany-10.scope"), (13, 10, "/usr/lib/qt6/QtWebEngineProcess", &[], 0, "app.slice/app-gnome-org.gnome.Epiphany-10.scope"),
+            (20, 2, "/usr/bin/bash", &["bash", "/home/me/.local/share/Steam/steam.sh"], 0, "app.slice/app-gnome-steam-20.scope"), (21, 20, "/home/me/.local/share/Steam/ubuntu12_32/steam", &[], 0, "app.slice/app-gnome-steam-20.scope"),
+            (22, 21, "/usr/libexec/srt-bwrap", &[], 0, "app.slice/app-gnome-steam-20.scope"), (23, 22, "/home/me/.local/share/Steam/ubuntu12_64/steamwebhelper", &[], 0, "app.slice/app-gnome-steam-20.scope"),
+            (24, 21, "/home/me/.local/share/Steam/steamapps/common/Game/game", &[], 0, "app.slice/app-gnome-steam-20.scope"), (25, 24, "/home/me/.local/share/Steam/steamapps/common/Game/QtWebEngineProcess", &[], 0, "app.slice/app-gnome-steam-20.scope"),
+            (26, 24, "/usr/lib/qt6/QtWebEngineProcess", &[], 0, "app.slice/app-gnome-steam-20.scope"),
+        ]);
+        assert_eq!(rows(&list, &seen), [("org.gnome.Epiphany".to_string(), 10, vec![10, 11, 12, 13], vec![]), ("steam".to_string(), 21, vec![20, 21, 23], vec![22, 24, 25, 26])]);
+        for p in 20..24 { seen.remove(&p); } // Steam ended and the game goes on: it's no Steam
+        assert_eq!(rows(&list, &seen).iter().map(|r| r.1).collect::<Vec<_>>(), [10]);
     }
 
     #[test]

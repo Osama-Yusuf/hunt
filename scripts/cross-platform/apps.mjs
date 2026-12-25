@@ -72,15 +72,26 @@ export async function apps({ api, check, project, url, base, headers, page }) {
     for (const p of rest.filter(exe)) process.kill(p);
     check('and it leaves the list', await until(() => !rows.some(x => x.name === 'Hunt check')) ? 'left' : 'still listed', 'left', 'expected', !rows.some(x => x.name === 'Hunt check'));
 
-    // the desktop itself: stand-ins with menu entries, one known by its name, one by its unit, one by the screen it holds
-    const shell = join(project, 'shell/gnome-shell'), other = join(project, 'wm/hunt-wm'), wait = join(project, 'wait');
+    // the desktop itself: stand-ins with menu entries, one known by its name, one by its unit, one by the screen it holds.
+    // The window manager starts an app itself, as sway and Hyprland do under uwsm, and D-Bus starts another
+    const shell = join(project, 'shell/gnome-shell'), other = join(project, 'wm/hunt-wm'), child = join(project, 'child/hunt-child'), bus = join(project, 'bus/hunt-bus'), alone = join(project, 'alone/hunt-login'), wait = join(project, 'wait');
     writeFileSync(wait, 'while :; do sleep 1; done\n');
     program('org.gnome.Shell', 'GNOME Shell', shell);
     program('hunt-wm', 'Hunt WM', other);
+    writeFileSync(join(project, 'wm/run'), `"${child}" "${wait}" &\nwhile :; do sleep 1; done\n`);
+    program('hunt-child', 'Hunt child', child);
+    program('hunt-bus', 'Hunt bus', bus);
     writeFileSync(join(menu, 'hunt-screen.desktop'), '[Desktop Entry]\nType=Application\nName=Hunt screen\nExec=Xvfb\n');
     ours.push(join(menu, 'hunt-screen.desktop'));
     live('--unit=org.gnome.Shell@hunt.service', shell, wait);
-    live('--unit=hunt-wm.service', '--slice=session.slice', other, wait);
+    live('--unit=wayland-wm@hunt.service', '--slice=session.slice', other, join(project, 'wm/run'));
+    const services = join(homedir(), '.local/share/dbus-1/services');
+    mkdirSync(services, { recursive: true });
+    writeFileSync(join(services, 'org.hunt.Check.service'), `[D-BUS Service]\nName=org.hunt.Check\nExec=${bus} ${wait}\n`);
+    ours.push(join(services, 'org.hunt.Check.service'));
+    const toBus = (...args) => ['--user', 'call', 'org.freedesktop.DBus', '/org/freedesktop/DBus', 'org.freedesktop.DBus', ...args];
+    run('busctl', ...toBus('ReloadConfig'));
+    started.push(spawn('busctl', toBus('StartServiceByName', 'su', 'org.hunt.Check', '0'), { stdio: 'ignore' })); // waits for a name that never comes
 
     // a terminal in a unit of its own, with a tmux server started in it
     const term = join(project, 'term/hunt-term'), tmux = (...args) => run('tmux', '-L', 'hunt-check-term', ...args);
@@ -106,6 +117,26 @@ export async function apps({ api, check, project, url, base, headers, page }) {
       const listed = rows.some(x => x.name === name && x.pid === pid);
       check(`the desktop itself, ${what}`, `${listed ? 'listed' : 'not listed'}, ${asked.join(' ')}, ${exe(pid) ? 'runs' : 'ended'}`, 'not listed, 404 404 404 404 400 session 400 session, runs', 'expected', !!pid && !listed && asked.join() === '404,404,404,404,400 session,400 session' && !!exe(pid));
     }
+
+    // what the desktop or D-Bus started in their own units is closed like any app, and they go on
+    for (const [what, path, name, unit] of [['the window manager', child, 'Hunt child', 'wayland-wm@hunt.service'], ['D-Bus', bus, 'Hunt bus', 'dbus']]) {
+      a = await row(name, () => true);
+      const [pid] = running(path), where = read(`/proc/${pid}/cgroup`).trim().split('/').at(-1);
+      const got = a ? await no('quit', { pid: a.pid, started: a.startedAt }) : 'not listed';
+      const gone = await until(() => !running(path).length, 5000);
+      check(`an app ${what} started`, `in ${where}, quit ${got}, ${gone ? 'gone' : 'still there'}, ${running(other).length ? 'the desktop runs' : 'the desktop ended'}`, `in ${unit}, quit, gone, the desktop runs`, '/proc', where.startsWith(unit) && !!a && a.pid === pid && gone && !!running(other).length);
+    }
+
+    // a login without a screen, as cron and ssh have on some systems: its first process is no desktop
+    mkdirSync(join(alone, '..'), { recursive: true });
+    copyFileSync('/bin/bash', alone);
+    run('sudo', 'systemd-run', `--uid=${process.getuid()}`, '--unit=hunt-login', '-p', 'PAMName=login', alone, wait);
+    const first = await until(() => running(alone)[0]);
+    await sleep(1500);
+    const scope = read(`/proc/${first}/cgroup`).trim().split('/').at(-1), note = read(`/run/systemd/sessions/${scope.match(/^session-(.+)\.scope$/)?.[1]}`);
+    const leads = note.match(/^LEADER=(\d+)/m)?.[1] === first, seat = /^SEAT=/m.test(note);
+    let ended; try { await api('/api/sources/home/kill', { pid: first, force: false }); ended = await until(() => !running(alone).length, 5000) ? 'ended' : 'still there'; } catch (e) { ended = e.message.slice(0, 120); }
+    check('the first process of a login without a screen', `${scope}, ${leads ? 'its leader' : 'not its leader'}, ${seat ? 'a seat' : 'no seat'}, ${ended}`, 'a session, its leader, no seat, ended', 'logind', /^session-/.test(scope) && leads && !seat && ended === 'ended');
 
     // Chrome, as a menu starts it. The one this check looks at pages with is listed too, as a second copy
     const others = new Set(rows.filter(x => x.name === 'Google Chrome').map(x => x.pid));
@@ -157,7 +188,8 @@ export async function apps({ api, check, project, url, base, headers, page }) {
   } finally {
     ws.close();
     for (const f of ours) rmSync(f, { force: true });
-    run('systemctl', '--user', 'stop', 'org.gnome.Shell@hunt.service', 'hunt-wm.service');
+    run('systemctl', '--user', 'stop', 'org.gnome.Shell@hunt.service', 'wayland-wm@hunt.service');
+    run('sudo', 'systemctl', 'stop', 'hunt-login');
     run('tmux', '-L', 'hunt-check-term', 'kill-server');
     for (const p of started) p.kill();
     screen.kill();

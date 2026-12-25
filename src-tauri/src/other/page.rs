@@ -125,6 +125,8 @@ const LINUX: Swaps = &[
         ("A service macOS runs for this app alone, like WebKit\\'s page, GPU and network processes. Counted in its memory\">macOS service<", "Counted in its memory\">helper<"),
         ("Not part of the app: something it started, like a terminal\\'s shell.", "Something it started: not counted, and not ended with it."),
         ("It can ask to save first, like quitting from the Dock.", "This tells it to stop, and many apps obey without asking to save: unsaved work may be lost."),
+        ("    if (await sourceAction('apps', action, { pid, started: a.startedAt }) && ASK[action])", "    if (ASK[action] && action !== 'forceQuit') showToast(`Waiting for ${a.name} to quit`);\n    if (await sourceAction('apps', action, { pid, started: a.startedAt }) && ASK[action])"),
+        ("    let n = 0;\n    for (const i of items) if (await sourceAction('apps'", "    if (!force) showToast(`Waiting for ${items.length === 1 ? items[0].name : items.length + ' apps'} to quit`);\n    let n = 0;\n    for (const i of items) if (await sourceAction('apps'"),
         ("'Quits it, then opens it again.'", "'Quits it, then opens it again. Unsaved work may be lost.'"), ("'\\nAnything unsaved is lost.' : ''", "'\\nAnything unsaved is lost.' : '\\nUnsaved work may be lost.'"),
         ("No apps with a Dock icon", "No apps running"), ("Background-only helpers macOS tracks as apps show up here.", "Your apps that run without being in the menu show up here."),
         ("macOS's own menu bar items and background helpers show up here.", "The desktop's own background helpers show up here."),
@@ -172,7 +174,7 @@ const LINUX: Swaps = &[
     ("js/views/vitals.js", &[
         ("item('Show', `${V}.app('show','${g.pid}')`),", ""), ("'<div class=\"actions-divider\"></div>', item('Quit', `${V}.app(", "item('Quit', `${V}.app("),
         // Quit is a signal here, and many apps obey it without asking to save
-        ("      after(await sourceAction('apps', action, { pid, started }));", "      if (action === 'quit' && !await confirmDialog(`Quit ${name}?`, 'Unsaved work may be lost.', 'Quit')) return;\n      after(await sourceAction('apps', action, { pid, started }));"),
+        ("      after(await sourceAction('apps', action, { pid, started }));", "      if (action === 'quit' && !await confirmDialog(`Quit ${name}?`, 'Unsaved work may be lost.', 'Quit')) return;\n      if (action === 'quit') showToast(`Waiting for ${name} to quit`);\n      after(await sourceAction('apps', action, { pid, started }));"),
         ("like Activity Monitor. Grouped", "like top. Grouped"),
         (r"Memory like Activity Monitor. macOS processes show resident memory: macOS doesn\'t share their exact footprint.",
          "Memory each process holds alone. Libraries and files it shares with others aren\\'t counted, so top\\'s RES is higher."),
