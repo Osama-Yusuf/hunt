@@ -1723,6 +1723,7 @@ dependencies = [
  "objc2-service-management",
  "objc2-user-notifications",
  "plist",
+ "png",
  "portable-pty",
  "qrcode",
  "regex-lite",

@@ -170,11 +170,12 @@ const LINUX: Swaps = &[
 ];
 
 const WINDOWS_DROP: Drops = &[
-    ("public/index.html", &[r#"data-tab="apps""#, r#"data-g="session""#]),
-    ("js/tabprefs.js", &["{ id: 'apps'"]),
+    ("public/index.html", &[r#"data-g="session""#]),
     ("js/views/vitals.js", &["disk: { label: 'Disk'", "disk: 'Reads and writes"]),
     ("js/views/sessions.js", &["<td>${s.ports.map("]),
     ("js/views/jobs.js", &["['Show plist in Finder'", "['View log'"]),
+    ("js/views/apps.js", &["btn('show', a.pid", "btn('reveal', a.pid", "'Bundle ID')", "btn('restart', a.pid", "['Architecture'", "a => a.bundleId &&", "a => a.electron &&", "a => a.kind === 'background' &&",
+        "<span class=\"stat-label\">menu bar</span>", "Live.text(menus", "menu: ['No menu bar apps'", "background: ['Nothing", "system: ['No system", "<div class=\"subtabs\""]),
 ];
 
 const WINDOWS: Swaps = &[
@@ -216,6 +217,18 @@ const WINDOWS: Swaps = &[
         ("doesn’t fit ${s.scheduler}", "doesn’t fit Task Scheduler"),
         ("launchd", "task"),
     ]),
+    // programs with a window: no menu bar, bundles or Dock, and one way to end a process
+    ("js/views/apps.js", &[
+        ("['all', 'All', 'Your apps, menu bar apps and background agents'], ['app', 'Apps', 'Apps with a Dock icon'], ['menu', 'Menu bar', 'Menu bar apps and agents without a Dock icon'], ['background', 'Background', 'Background-only processes macOS tracks as apps'], ['system', 'System', \"macOS's own menu bar items and background helpers\"]", "['all', 'All', 'Programs with a window']"),
+        ("['Bundle ID', a.bundleId], ", ""),
+        ("const [apps, menus, memory]", "const [apps, memory]"),
+        ("macOS services for it", "that run its pages or console"), (" macOS services for it", " running its pages or console"),
+        ("A service macOS runs for this app alone, like WebKit\\'s page, GPU and network processes. Counted in its memory\">macOS service<", "Runs its web pages or its console. Counted in its memory\">helper<"),
+        ("It can ask to save first, like quitting from the Dock.", "Asks its windows to close. It can ask to save first."),
+        ("<button class=\"danger\" onclick=\"HuntViews.apps.killPid('${p.pid}', true)\" title=\"SIGKILL: stop it now\">Force</button>", ""),
+        ("title=\"SIGTERM: ask it to stop\"", "title=\"End it now. Anything unsaved is lost\""),
+        ("Part of ${a.name}.", "Part of ${a.name}. Anything unsaved is lost."), ("the app goes with it.", "the app goes with it, and anything unsaved."),
+    ]),
     // which ports a session serves isn't known from outside WSL
     ("js/views/sessions.js", &[("<th>Ports</th>", ""),
         ("[['Get tmux', 'brew install tmux'], ['Or Zellij', 'brew install zellij']]", "d.muxes.length && d.muxes.every(m => m.error || !m.available) ? [] : [['Start one inside WSL', 'tmux new -s dev']]"),
@@ -235,6 +248,7 @@ const WINDOWS: Swaps = &[
         ("enableTile(disk, 'disk', !!d)", "enableTile(disk, 'disk', false)"),
     ]),
     ("js/views/vitals.js", &[
+        ("item('Show', `${V}.app('show','${g.pid}')`),", ""), ("'<div class=\"actions-divider\"></div>', item('Quit', `${V}.app(", "item('Quit', `${V}.app("),
         ("% of one core, like Activity Monitor. Grouped", "% of one core, so one busy core reads 100%. Task Manager divides by all cores. Grouped"),
         (r"Memory like Activity Monitor. macOS processes show resident memory: macOS doesn\'t share their exact footprint.",
          "Memory each process holds alone, like Task Manager\\'s Memory column."),
@@ -253,9 +267,11 @@ const WORDS: &[(&str, &str)] = &[
 ];
 
 /// Buttons and rows for what isn't here yet, inside markup too long to take out line by line
-const HIDE: &str = "#orbBtn, #usageReveal, #updateCheck, #autoUpdateRow, .settings-row:has(#rexHintToggle), .settings-row:has(#netAlwaysToggle), .settings-row:has(#notificationsToggle), \
+const HIDE: &str = "#orbBtn, #usageReveal, #updateCheck, #autoUpdateRow, .settings-row:has(#rexHintToggle), .settings-row:has(#netAlwaysToggle), \
     .ob-tile[data-free], #homeView .hagents, [onclick^=\"openEditor(\"], .actions-menu [onclick^=\"openTerminal(\"], [onclick^=\"startServer(\"], [onclick^=\"HuntRuns.\"], \
     [onclick^=\"HuntViews.containers.locate(\"], [onclick^=\"HuntViews.containers.openCompose(\"]";
+/// No notifications on Linux yet
+const HIDE_LINUX: &str = ", .settings-row:has(#notificationsToggle)";
 /// Windows has no SIGHUP, can't show where a process writes, and has one way to end it
 const HIDE_WINDOWS: &str = ", [onclick^=\"restartProcess(\"], [onclick^=\"openLogs(\"], .tp-proc button.danger, .actions-menu [onclick^=\"HuntViews.vitals.killGroup\"][onclick$=\",true)\"], \
     .jobs-recipes, .jc-card:not([data-tpl=\"custom\"]):not([data-tpl=\"script\"]), .jc-browse, .jc-envbox, .jc-logbox, [data-try], [data-preview]";
@@ -276,7 +292,7 @@ fn change(path: &str, text: &str, windows: bool) -> String {
     }
     for (from, to) in WORDS { out = out.replace(from, to); }
     if path.ends_with(".html") {
-        let hide = format!("<style>{HIDE}{} {{ display: none !important; }}</style>\n</head>", if windows { HIDE_WINDOWS } else { "" });
+        let hide = format!("<style>{HIDE}{} {{ display: none !important; }}</style>\n</head>", if windows { HIDE_WINDOWS } else { HIDE_LINUX });
         out = out.replacen("</head>", &hide, 1);
     }
     out
@@ -322,7 +338,7 @@ mod tests {
     fn no_mac_words_are_left_where_people_look() {
         for windows in [false, true] {
             for f in ["public/index.html", "views/history.html", "views/lock.html", "js/tabprefs.js", "js/onboarding.js", "js/keys.js", "js/history.js", "js/menus.js", "js/view-helpers.js",
-                "js/view-registry.js", "js/settings.js", "js/views/home.js", "js/views/servers.js", "js/views/vitals.js", "js/views/containers.js", "js/views/sessions.js", "js/terminal.js", "js/views/jobs.js"].into_iter().chain((!windows).then_some("js/views/apps.js")) {
+                "js/view-registry.js", "js/settings.js", "js/views/home.js", "js/views/servers.js", "js/views/vitals.js", "js/views/containers.js", "js/views/sessions.js", "js/terminal.js", "js/views/jobs.js", "js/views/apps.js"] {
                 for (n, l) in change(f, &file(f), windows).lines().enumerate() {
                     if l.trim_start().starts_with("//") { continue; } // and the notes at the end of a line
                     let l = l.split(" // ").next().unwrap().replace("BlinkMacSystemFont", "");

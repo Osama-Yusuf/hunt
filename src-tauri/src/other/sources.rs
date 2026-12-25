@@ -23,27 +23,6 @@ macro_rules! not_yet {
     )*};
 }
 
-#[cfg(windows)]
-not_yet! {
-    apps Apps {
-        impl Apps {
-            pub fn last(&self) -> Vec<Value> { vec![] }
-            pub async fn icon(&self, _: &Ctx, _: &str) -> Option<PathBuf> { None }
-        }
-        pub async fn png_icon(_: &str) -> Option<PathBuf> { None }
-
-        /// Hunt itself and what it started (the web view's processes): never killed from its own list
-        pub(crate) fn me(pid: &str) -> bool {
-            let mine = std::process::id() as i32;
-            let mut cur = pid.parse::<i32>().ok();
-            for _ in 0..20 {
-                match cur { Some(p) if p == mine => return true, Some(p) if p > 1 => cur = crate::procs::read(p).map(|x| x.ppid), _ => return false }
-            }
-            false
-        }
-    }
-}
-
 not_yet! {
     coding Coding { impl Coding { pub fn last(&self) -> Vec<Value> { vec![] } } }
     agents Agents { impl Agents {

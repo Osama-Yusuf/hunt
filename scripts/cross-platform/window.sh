@@ -36,7 +36,12 @@ else
     Get-Process hunt | Format-Table Id, MainWindowTitle, Responding'
 fi
 if ! kill -0 "$app" 2>/dev/null; then echo "Hunt ended by itself:"; cat "$HUNT_DATA/out.txt"; exit 1; fi
+if [ -z "$connected" ]; then cat "$HUNT_DATA/out.txt"; kill "$app"; echo "The page in the window never connected"; exit 1; fi
+if [ "$(uname)" = Linux ]; then kill "$app"; else
+  ok=1
+  powershell -NoProfile -ExecutionPolicy Bypass -File scripts/cross-platform/tray.ps1 -Port "$HUNT_PORT" || ok=
+  kill "$app" 2>/dev/null || true
+fi
 cat "$HUNT_DATA/out.txt"
-kill "$app"
-if [ -z "$connected" ]; then echo "The page in the window never connected"; exit 1; fi
+if [ "${ok-1}" != 1 ]; then echo "The tray icon doesn't do what it should"; exit 1; fi
 echo "The window opened and its page connected"

@@ -35,6 +35,9 @@ pub mod sys;
 pub mod table;
 pub mod term;
 pub mod top;
+#[cfg(windows)]
+#[path = "windows/tray.rs"]
+mod tray;
 pub mod usage;
 #[cfg_attr(not(target_os = "macos"), path = "other/walk.rs")]
 pub mod walk;

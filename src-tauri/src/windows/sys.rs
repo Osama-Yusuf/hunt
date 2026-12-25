@@ -13,7 +13,7 @@ use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORY
 use windows_sys::Win32::System::WindowsProgramming::QueryUnbiasedInterruptTimePrecise;
 use windows_sys::Win32::System::Threading::{GetActiveProcessorCount, GetSystemTimes};
 
-fn wide(s: &str) -> Vec<u16> { s.encode_utf16().chain([0]).collect() }
+pub(crate) fn wide(s: &str) -> Vec<u16> { s.encode_utf16().chain([0]).collect() }
 
 /// A clock that stops while the computer sleeps, as the CPU counters do. Windows' std clock runs on,
 /// so the first rate after waking would be averaged over the whole sleep. In 100 ns steps.

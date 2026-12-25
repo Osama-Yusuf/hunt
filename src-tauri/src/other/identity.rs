@@ -38,7 +38,8 @@ pub fn signal_selected(pid: i32, started: Option<i64>, sig: i32) -> ApiResult<()
     Err(ApiErr::new(500, format!("Couldn't signal {pid}: {}", std::io::Error::last_os_error())))
 }
 
-fn check_selected(pid: i32, started: Option<i64>) -> ApiResult<()> {
+/// It's still the process that was picked, and one of the user's own
+pub fn check_selected(pid: i32, started: Option<i64>) -> ApiResult<()> {
     check_identity(pid, started, || crate::procs::read(pid).map(|p| (p.uid, p.started.map(|s| s as i64 * 1000))))?;
     #[cfg(target_os = "linux")]
     if crate::sources::apps::session(pid) == Some(true) { return Err(ApiErr::bad(crate::sources::apps::SESSION)); }
