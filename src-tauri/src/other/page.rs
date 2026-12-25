@@ -108,7 +108,7 @@ const WINDOWS: Swaps = &[
         ("const [apps, menus, memory]", "const [apps, memory]"),
         ("macOS services for it", "that run its pages or console"), (" macOS services for it", " running its pages or console"),
         ("A service macOS runs for this app alone, like WebKit\\'s page, GPU and network processes. Counted in its memory\">macOS service<", "Runs its web pages or its console. Counted in its memory\">helper<"),
-        ("It can ask to save first, like quitting from the Dock.", "Closes its windows, like their X. It can ask to save first."),
+        ("It can ask to save first, like quitting from the Dock.", "Asks its windows to close. It can ask to save first."),
         ("<button class=\"danger\" onclick=\"HuntViews.apps.killPid('${p.pid}', true)\" title=\"SIGKILL: stop it now\">Force</button>", ""),
         ("title=\"SIGTERM: ask it to stop\"", "title=\"End it now. Anything unsaved is lost\""),
         ("Part of ${a.name}.", "Part of ${a.name}. Anything unsaved is lost."), ("the app goes with it.", "the app goes with it, and anything unsaved."),
