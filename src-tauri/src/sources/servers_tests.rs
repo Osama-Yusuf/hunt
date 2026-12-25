@@ -234,6 +234,7 @@ async fn a_server_whose_keeper_was_killed_is_still_known() {
     let p = place();
     let id = p.start("echo $$ > pid; exec sleep 60", true).await;
     let (pid, dir) = (p.read_pid("pid").await, root(&p.c).join(&id));
+    p.status(&id, "running").await; // the server runs a moment before its keeper has noted which process it is
     unsafe { libc::kill(keeper::holder(&dir).unwrap(), libc::SIGKILL); }
     for _ in 0..200 { if keeper::holder(&dir).is_none() { break; } tokio::time::sleep(Duration::from_millis(20)).await; }
     assert!(alive(pid));
