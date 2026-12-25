@@ -163,7 +163,9 @@ export async function apps({ source, check, base, headers, data }) {
   const theirs = JSON.parse(ps(`ConvertTo-Json -Compress @(Get-Process | Where-Object { $_.MainWindowHandle -ne 0 -and $_.MainWindowTitle } | ForEach-Object { @{ pid = "$($_.Id)"; title = $_.MainWindowTitle; name = $_.MainModule.FileVersionInfo.FileDescription; version = $_.MainModule.FileVersionInfo.ProductVersion } })`));
   console.log('windows:', theirs, all().map(a => [a.pid, a.name, a.path, a.processes.length]));
   const pids = a => a.map(x => x.pid).sort().join(' ');
-  same('programs with a window', pids(all()), pids(theirs), 'Get-Process, MainWindowTitle');
+  // Explorer's folder windows aren't its main window: the shell lists those
+  const folders = ps(`@((New-Object -ComObject Shell.Application).Windows() | ForEach-Object { $_.FullName }).Count`) > 0 ? [{ pid: ps('(Get-Process explorer | Select-Object -First 1).Id') }] : [];
+  same('programs with a window', pids(all()), pids([...theirs.filter(t => t.pid !== folders[0]?.pid), ...folders]), 'Get-Process and Shell.Application');
   const mine = app(polite.pid), t = theirs.find(x => x.pid === String(polite.pid));
   same('its name and version', `${mine?.name} ${mine?.version}`, `${t?.name} ${t?.version}`, 'FileVersionInfo');
   const mem = +ps(`(Get-CimInstance Win32_PerfRawData_PerfProc_Process -Filter 'IDProcess=${polite.pid}').WorkingSetPrivate / 1MB`);
@@ -176,7 +178,7 @@ export async function apps({ source, check, base, headers, data }) {
 
   const quit = p => act('quit', { pid: String(p.pid), started: app(p.pid)?.startedAt });
   same('quit with another start time', (await act('quit', { pid: String(polite.pid), started: 1000 })).status !== 200 && alive(polite.pid), true);
-  same('quit', `${(await quit(polite)).status} ${await until(() => read('closed'))} ${await until(() => !alive(polite.pid))}`, '200 UserClosing true', 'the window’s own closing event');
+  same('quit', `${(await quit(polite)).status} ${await until(() => read('closed'))} ${await until(() => !alive(polite.pid))}`, '200 TaskManagerClosing true', 'how WinForms names a WM_CLOSE from another program');
   const no = await quit(stubborn);
   same('quit one that stays open', `${no.status} ${alive(stubborn.pid)}`, '409 true');
   const busy = await quit(asking);

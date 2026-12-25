@@ -1,7 +1,7 @@
 //! The Apps tab on Windows: every program with a window, as Alt+Tab would list it, with the processes
 //! that belong to it. Read straight from the window manager, with nothing spawned.
 //!
-//! Quit is WM_CLOSE to each of its windows, which is what their X sends, so a program can ask to save.
+//! Quit is WM_CLOSE to each of its windows, as Task Manager's End task sends, so a program can ask to save.
 //! Force quit ends its processes. Windows' desktop and taskbar (explorer.exe) can lose its folder
 //! windows but is never ended.
 use super::action_body::{decode, ProcessSelection};
@@ -78,10 +78,11 @@ fn explorer(comm: &str) -> bool { comm.to_lowercase() == format!("{}/explorer.ex
 /// What a program runs its web pages or its console in: counted with it
 fn service(comm: &str) -> bool { ["msedgewebview2.exe", "conhost.exe", "openconsole.exe"].contains(&basename(comm).to_lowercase().as_str()) }
 
-/// The process an app goes by: Steam's windows belong to a helper that steam.exe, in the same folder, started
+/// The process an app goes by: Steam's windows belong to a helper that steam.exe, in the same folder, started.
+/// Never a service of Windows or another user, which can start a window in your session
 fn main_of(pid: i32, t: &Table) -> i32 {
     let mut at = pid;
-    while let Some(up) = t.get(&at).and_then(|p| t.get(&p.ppid)).filter(|up| folder(&up.comm).is_some_and(|d| t[&at].comm.to_lowercase().starts_with(&d))) { at = up.pid; }
+    while let Some(up) = t.get(&at).and_then(|p| t.get(&p.ppid)).filter(|up| up.uid == t[&at].uid && folder(&up.comm).is_some_and(|d| t[&at].comm.to_lowercase().starts_with(&d))) { at = up.pid; }
     at
 }
 
@@ -295,8 +296,11 @@ mod tests {
             (10, 0, &shell), (20, 10, "C:/Apps/Steam/steam.exe"), (21, 20, "C:/Apps/Steam/bin/helper.exe"), (22, 21, "C:/Apps/Steam/bin/helper.exe"),
             (30, 20, "C:/Games/game.exe"), (31, 30, "C:/Program Files (x86)/Edge/msedgewebview2.exe"), (32, 31, "C:/Program Files (x86)/Edge/msedgewebview2.exe"),
             (40, 10, &cmd), (41, 40, &host), (42, 40, "C:/node/node.exe"), (43, 42, &host), (50, 40, &cmd),
+            (60, 0, "C:/Program Files/WSL/wslservice.exe"), (61, 60, "C:/Program Files/WSL/wslsettings/wslsettings.exe"),
         ]);
-        assert_eq!([22, 30, 40, 50, 10].map(|p| main_of(p, &t)), [20, 30, 40, 50, 10], "a console started from another is its own app");
+        let mut t = t;
+        t.get_mut(&60).unwrap().uid = 0;
+        assert_eq!([22, 30, 40, 50, 10, 61].map(|p| main_of(p, &t)), [20, 30, 40, 50, 10, 61], "a console started from another is its own app");
         let of = |main: i32, mains: &[i32]| tree(main, &mains.iter().copied().collect(), &t).iter().map(|(p, own, s)| (p.pid, *own, *s)).collect::<Vec<_>>();
         assert_eq!(of(20, &[10, 20, 30]), [(20, true, false), (22, true, false), (21, true, false)]);
         assert_eq!(of(30, &[20, 30]), [(30, true, false), (32, false, true), (31, false, true)]);
