@@ -44,7 +44,10 @@ if [ -n "$ID" ]; then
   codesign --force --options runtime "$TS" -s "$ID" build/LoginMigration.app
 fi
 [ "$(uname -m)" = arm64 ] || { echo "Build on Apple silicon: the release is arm64"; exit 1; }
+# Rust writes source paths into the program: keep the builder's home folder out of it
+export RUSTFLAGS="${RUSTFLAGS:-} --remap-path-prefix=$HOME=/build"
 (cd src-tauri && cargo tauri build --bundles app,dmg)
+if grep -raqF "$HOME" "$T/macos/Hunt.app"; then echo "The app names $HOME: don't publish it"; grep -ralF "$HOME" "$T/macos/Hunt.app"; exit 1; fi
 HUNT_TEST_ARCHIVE="$T/macos/Hunt.app.tar.gz" node --test tests/update-migration.test.js
 
 rm -rf "$OUT"; mkdir -p "$OUT"

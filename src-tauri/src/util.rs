@@ -50,6 +50,18 @@ pub fn find_bin(name: &str) -> Option<String> {
     search_path().split(':').map(|d| Path::new(d).join(name)).find(|p| executable(p)).map(|p| p.to_string_lossy().into_owned())
 }
 
+/// Where public/ and views/ are when nothing else says so. A release looks around its own program
+/// instead of naming the folder it was built in, which would tell everyone the builder's user name.
+pub fn repo() -> PathBuf {
+    #[cfg(debug_assertions)]
+    return Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().to_path_buf();
+    #[cfg(not(debug_assertions))]
+    {
+        let exe = std::env::current_exe().and_then(|e| e.canonicalize()).unwrap_or_default();
+        exe.ancestors().flat_map(|d| [d.join("Resources"), d.to_path_buf()]).find(|d| d.join("public/index.html").exists()).unwrap_or_default()
+    }
+}
+
 /// Written for you only, and on the disk before it says so
 pub fn write_private(f: &Path, bytes: &[u8]) -> std::io::Result<()> {
     use std::io::Write;

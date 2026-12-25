@@ -69,7 +69,7 @@ fn stop(msg: &str) -> ! {
 fn resources(app: Option<&AppHandle>) -> PathBuf {
     if let Some(p) = crate::migration::var_os("HUNT_RES") { return p.into(); }
     app.and_then(|a| a.path().resource_dir().ok()).filter(|r| r.join("public/index.html").exists())
-        .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().to_path_buf())
+        .unwrap_or_else(|| crate::util::repo())
 }
 
 fn start(res: PathBuf) {
