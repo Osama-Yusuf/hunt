@@ -187,6 +187,7 @@ window.revealRow = (tab, key, name, then) => {
   if (!tabShown(tab)) return;
   if (Hunt.tab !== tab) { tabState[tab].search = ''; setTab(tab); }
   then?.();
+  if (tab === 'storage') return HuntViews.storage.reveal(key); // its rows aren't in a table, and most are folded away
   const root = tabState[tab].root;
   const find = () => [...root.querySelectorAll('tr[data-key]')].find(r => r.offsetParent && (r.dataset.key === key || (key.endsWith(':') && r.dataset.key.startsWith(key))));
   let n = 0, searched = false, scrolled = false;

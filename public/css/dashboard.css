@@ -2110,6 +2110,7 @@
     /* the row Home sent you to */
     tr[data-key] > td { transition: background-color .8s ease; }
     tr.row-hit > td { background: color-mix(in srgb, var(--accent) 30%, transparent) !important; transition: none; }
+    .st-item.row-hit, .st-hero.row-hit { background: color-mix(in srgb, var(--accent) 30%, transparent); transition: none; }
 
     /* Stacks: a compose project per row, services as small status pills */
     .stk-name { display: flex; flex-direction: column; gap: 2px; min-width: 0; }

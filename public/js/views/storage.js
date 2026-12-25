@@ -1166,11 +1166,45 @@
     at.appendChild(box); setTimeout(() => box.remove(), 900);
   }
 
+  // Ask Hunt's "Show it in Hunt": the disk ('disk'), what Hunt would clean ('clean') or one item of that list ('clean:<id>')
+  let revealTimer;
+  function reveal(key) {
+    const id = key.startsWith('clean:') ? key.slice(6) : null, disk = key === 'disk';
+    let n = 0, waited = 0, ready = false, ids, scrolled = false;
+    const end = () => { clearInterval(revealTimer); view.querySelectorAll('.row-hit').forEach(r => r.classList.remove('row-hit')); };
+    const step = () => {
+      if (Hunt.tab !== 'storage') return end();
+      if (!ready) {
+        if (canvas && vol) pickVolume('/');
+        if (!canvas || !disk && !items) { if (++waited > 100) end(); return; } // the tab or its list is still loading
+        ready = true;
+        const pane = disk ? 'map' : 'clean';
+        if (ui.pane !== pane) onAction({ dataset: { act: 'pane', v: pane } });
+        if (!disk) {
+          if (document.getElementById('searchInput').value) document.getElementById('clearBtn').click();
+          const list = items.filter(i => id == null ? i.pick && !i.blocked : i.id === id);
+          if (id != null && !list.length) { end(); return showToast('That is no longer on the Clean list', 'warn'); }
+          ids = new Set(list.map(i => i.id));
+          list.forEach(i => openGroups.add(i.group));
+          renderClean();
+        }
+      }
+      const rows = disk ? [view.querySelector('.st-hero')] : [...view.querySelectorAll('#stClean [data-pick]')].filter(b => ids.has(b.dataset.pick)).map(b => b.closest('.st-item'));
+      rows.forEach(r => r.classList.add('row-hit'));
+      if (rows[0] && !scrolled) { scrolled = true; rows[0].scrollIntoView({ block: 'center', behavior: 'smooth' }); }
+      if (++n > 22) end();
+    };
+    end();
+    revealTimer = setInterval(step, 150);
+    step();
+  }
+
   let lastQ = '';
   window.addEventListener('hunt-bin-stale', () => { loadedAt = 0; });
   HuntViews.storage = {
     // the last cleanup scan's rows, for the Jobs composer's size hints (null before Storage has loaded)
     cleanItems: () => items,
+    reveal,
     leave() {
       loads++;
       clearInterval(recheckTimer);

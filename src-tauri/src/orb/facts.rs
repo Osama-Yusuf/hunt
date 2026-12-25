@@ -305,7 +305,7 @@ pub fn gather(q: &str, before: &str, areas: &[&'static str], d: &Data, now: i64)
     if (has("mac") || has("storage")) && m["disk"].is_object() {
         let (total, free) = (num(&m["disk"]["total"]) * 1048576.0, num(&m["disk"]["free"]) * 1048576.0);
         let low = free < 15e9;
-        o.add(if low { 1 } else { 2 }, if has("mac") { "mac" } else { "storage" }, "disk", "This Mac's disk", format!("{} of {} used, {} free", gb(total - free), gb(total), gb(free)), if low { "critical" } else { "" }, to("storage", ""), vec![]);
+        o.add(if low { 1 } else { 2 }, if has("mac") { "mac" } else { "storage" }, "disk", "This Mac's disk", format!("{} of {} used, {} free", gb(total - free), gb(total), gb(free)), if low { "critical" } else { "" }, to("storage", "disk"), vec![]);
         if total > 0.0 { o.draw(vec![bar("share", (total - free) / total * 100.0, gb(total - free), &format!("of {} used, {} free", gb(total), gb(free)))], Value::Null); }
     }
 
@@ -386,10 +386,10 @@ pub fn gather(q: &str, before: &str, areas: &[&'static str], d: &Data, now: i64)
 
     if has("storage") {
         let s = &d.storage;
-        if num(&s["scan"]["at"]) <= 0.0 { o.add(2, "storage", "scan", "Storage scan", "Hunt hasn't scanned this disk yet, so it can't say what fills it".into(), "", to("storage", ""), vec![]); }
-        else { o.add(2, "storage", "clean-up", "Safe to clean", format!("{} by Hunt's own pick, {} found in all, scanned {} ago", gb(num(&s["clean"])), gb(num(&s["found"])), since(&s["scan"]["at"], now)), "", to("storage", ""), vec![]); }
+        if num(&s["scan"]["at"]) <= 0.0 { o.add(2, "storage", "scan", "Storage scan", "Hunt hasn't scanned this disk yet, so it can't say what fills it".into(), "", to("storage", "disk"), vec![]); }
+        else { o.add(2, "storage", "clean-up", "Safe to clean", format!("{} by Hunt's own pick, {} found in all, scanned {} ago", gb(num(&s["clean"])), gb(num(&s["found"])), since(&s["scan"]["at"], now)), "", to("storage", "clean"), vec![]); }
         for i in d.clean["items"].as_array().or(d.clean.as_array()).into_iter().flatten().take(10) {
-            o.add(4, "storage", "clean-up", i.str_of("title"), join(vec![gb(num(&i["size"])), i.str_of("after").into(), i.str_of("blocked").into()]), "", to("storage", ""), vec![]);
+            o.add(4, "storage", "clean-up", i.str_of("title"), join(vec![gb(num(&i["size"])), i.str_of("after").into(), i.str_of("blocked").into()]), "", to("storage", format!("clean:{}", i.str_of("id"))), vec![]);
             o.draw(vec![bar("size", num(&i["size"]), gb(num(&i["size"])), &join(vec![i.str_of("after").into(), i.str_of("blocked").into()]))], Value::Null);
         }
     }
@@ -500,6 +500,15 @@ mod tests {
         Data { home: t("home"), ports: t("ports"), coding: t("coding"), containers: t("containers"), machines: t("machines"), jobs: t("jobs"), storage: t("storage"), clean: t("storageClean"), ..Default::default() }
     }
     fn ask(q: &str, d: &Data) -> (Vec<&'static str>, Vec<Fact>) { let a = areas(q, &[], d); let f = gather(q, "", &a, d, NOW); (a, f) }
+
+    #[test]
+    fn storage_rows_lead_to_their_own_place() {
+        let d = demo();
+        let id = d.clean["items"].as_array().or(d.clean.as_array()).unwrap()[0].str_of("id").to_string();
+        let f = ask("what fills my disk and what can I clean", &d).1;
+        let keys: Vec<&str> = f.iter().filter(|f| f.show["tab"] == "storage").map(|f| f.show.str_of("key")).collect();
+        assert!(!id.is_empty() && ["disk", "clean", &format!("clean:{id}")].iter().all(|k| keys.contains(k)) && !keys.contains(&""), "{keys:?}");
+    }
 
     #[test]
     fn a_question_only_takes_what_it_needs() {
