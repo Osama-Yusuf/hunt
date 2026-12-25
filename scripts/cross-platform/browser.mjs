@@ -71,6 +71,8 @@ export async function openPage(link, out) {
       await picture('settings');
       const tabs = await run(`[...document.querySelectorAll('#tabs [data-tab]')].map(b => b.dataset.tab)`) ?? [];
       await run('document.querySelector("#settingsModal").style.display = "none"');
+      await run(`fetch('/api/settings', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: '{"hiddenTabs":[]}' }); Hunt.applyTabs([])`); // Jobs starts turned off
+      await sleep(3000);
       const text = {};
       for (const t of tabs.filter(t => t !== 'home' && t !== 'servers')) {
         await click(`#tabs [data-tab="${t}"]`, 2500);

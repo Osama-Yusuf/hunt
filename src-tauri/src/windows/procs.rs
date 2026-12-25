@@ -108,6 +108,19 @@ fn uid(pid: i32) -> u32 {
     if unsafe { EqualSid(sid(a), sid(b)) } != 0 { ME } else { 0 }
 }
 
+/// The signed-in user's SID, as text
+pub fn my_sid() -> String {
+    use windows_sys::Win32::Security::Authorization::ConvertSidToStringSidW;
+    let Some(o) = owner(unsafe { GetCurrentProcess() }) else { return String::new() };
+    let mut s = null_mut();
+    unsafe {
+        if ConvertSidToStringSidW((*o.as_ptr().cast::<TOKEN_USER>()).User.Sid, &mut s) == 0 { return String::new(); }
+        let out = wide(s, (0..).take_while(|&i| *s.add(i) != 0).count());
+        LocalFree(s.cast());
+        out
+    }
+}
+
 /// Every argument, split the way the C runtime does
 pub fn argv(pid: i32) -> Option<Vec<String>> {
     let h = open(pid, PROCESS_QUERY_LIMITED_INFORMATION)?;
