@@ -11,7 +11,9 @@ Var DeleteHuntData
     ${If} $0 == '"$INSTDIR"'
       StrCpy $DeleteHuntData 1
     ${Else}
-      MessageBox MB_OK|MB_ICONEXCLAMATION "Hunt's data won't be deleted, because another Windows account installed this Hunt. Uninstall it from that account, without administrator rights, to delete the data too."
+      ; going on would also take the administrator's own Hunt out of Installed apps
+      MessageBox MB_OK|MB_ICONEXCLAMATION "Nothing was removed, because another Windows account installed this Hunt. To delete its data too, uninstall it from that account, without administrator rights. To remove only the program, leave the box unticked."
+      Quit
     ${EndIf}
   ${EndIf}
   ; Tauri's script would use RmDir /r, which goes through links and empties what they lead to
@@ -50,7 +52,7 @@ Var DeleteHuntData
     ${If} $1 <> 0
       ; without /r this removes the link and nothing else
       RMDir "${IN}\${NAME}"
-      MessageBox MB_OK|MB_ICONINFORMATION "Hunt's data folder was a link to another folder. The link is removed, and what it leads to is still there."
+      MessageBox MB_OK|MB_ICONINFORMATION "${IN}\${NAME} was a link to another folder. The link is removed, and what it leads to is still there."
     ${Else}
       ; not RMDir /r, for its links. Again for up to 10 s, while a process that has it open ends
       ${For} $1 1 20

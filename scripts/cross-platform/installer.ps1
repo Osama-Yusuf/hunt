@@ -110,20 +110,35 @@ function Click($window, $name, $type, $pattern) {
   $all = [Windows.Automation.Condition]::TrueCondition
   $find = { [Windows.Automation.AutomationElement]::RootElement.FindAll('Children', $all) | Where-Object { $_.Current.Name -like $window } |
     ForEach-Object { $_.FindAll('Descendants', $all) } | Where-Object { $_.Current.Name -match $name -and $_.Current.ControlType -eq [Windows.Automation.ControlType]::$type -and $_.Current.IsEnabled -and ($type -ne 'Button' -or $_.Current.ClassName -eq 'Button') } | Select-Object -First 1 }
-  [void](Until { $script:hit = & $find; $script:hit })
+  # a window that closes while it is searched isn't the one
+  [void](Until { $script:hit = try { & $find } catch [Windows.Automation.ElementNotAvailableException] { $null }; $script:hit })
   Check "'$name' is there" ([bool]$script:hit)
   if (-not $script:hit -or $type -eq 'Text') { return }
   $o = $script:hit.GetCurrentPattern($pattern)
   if ($type -eq 'CheckBox') { Check 'and not ticked' ($o.Current.ToggleState -eq 'Off'); $o.Toggle() } elseif ($type -eq 'Button') { $o.Invoke() }
 }
 $push = [Windows.Automation.InvokePattern]::Pattern
+
+'uninstalling as an update does, with the box ticked'
+Start-Process $Setup '/S' -Wait
+Start-Process "$dir\uninstall.exe" '/UPDATE'
+Click '*Hunt*' 'application data' CheckBox ([Windows.Automation.TogglePattern]::Pattern)
+Click '*Hunt*' '^&?Uninstall$' Button $push
+Click '*Hunt*' '^&?(Close|Finish)$' Button $push
+Check 'the program is gone' (Until { -not (Test-Path $dir) } 10)
+Check-Kept
+
 foreach ($round in 'keep the data', 'delete it', 'delete it with a file in use', 'delete it when its folder is a link') {
   "uninstalling by hand, $round"
   # what a link leads to is someone else's
   $kept = "$data\$round"
   New-Item -ItemType Directory $kept | Out-Null
   'yours' | Set-Content "$kept\file.txt"
-  if ($round -like '*link') { New-Item -ItemType Junction $own -Target $kept | Out-Null }
+  if ($round -like '*link') {
+    New-Item -ItemType Junction $own -Target $kept | Out-Null
+    New-Item -ItemType Directory "$data\web" | Out-Null
+    New-Item -ItemType Junction $web -Target "$data\web" | Out-Null
+  }
   Start-Process $Setup '/S' -Wait
   Start-Hunt
   if ($round -notlike '*link') {
@@ -141,7 +156,7 @@ foreach ($round in 'keep the data', 'delete it', 'delete it with a file in use',
   Click '*Hunt*' 'is running' Text
   Click '*Hunt*' '^&?OK$' Button $push
   if ($round -like '*in use') { Click '*Hunt*' "couldn't be deleted.*\\Hunt$" Text; Click '*Hunt*' '^&?OK$' Button $push }
-  if ($round -like '*link') { Click '*Hunt*' 'was a link' Text; Click '*Hunt*' '^&?OK$' Button $push }
+  if ($round -like '*link') { foreach ($f in 'Roaming\\Hunt', 'Local\\com\.hunt\.desktop') { Click '*Hunt*' "$f was a link" Text; Click '*Hunt*' '^&?OK$' Button $push } }
   Check-Gone
   Click '*Hunt*' '^&?(Close|Finish)$' Button $push
   if ($round -ne 'keep the data') { Check "its registry key goes too" (-not (Get-ChildItem HKCU:\Software -Recurse -Depth 1 -ErrorAction SilentlyContinue | Where-Object { $_.PSChildName -eq 'Hunt' })) }
@@ -152,7 +167,7 @@ foreach ($round in 'keep the data', 'delete it', 'delete it with a file in use',
     Remove-Item $own -Recurse
   } else { Check "the data goes when you ask $($own, $web | Where-Object { Test-Path $_ } | Get-ChildItem -Recurse -Force | Select-Object -First 5 | ForEach-Object FullName)" (-not (Test-Path $own) -and -not (Test-Path $web)) }
   Check 'another folder in HUNT_DATA stays' (Test-Path "$data\hunt-settings.json")
-  Check 'what a link leads to stays' ((Get-Content "$kept\file.txt" -ErrorAction SilentlyContinue) -eq 'yours')
+  Check 'what a link leads to stays' ((Get-Content "$kept\file.txt" -ErrorAction SilentlyContinue) -eq 'yours' -and ($round -notlike '*link' -or (Get-ChildItem "$data\web")))
 }
 
 # another account, without administrator rights, whose name has a space and letters outside Latin (this file is read as ANSI)
@@ -185,12 +200,11 @@ Click '*Hunt*' 'application data' CheckBox ([Windows.Automation.TogglePattern]::
 Click '*Hunt*' '^&?Uninstall$' Button $push
 Click '*Hunt*' 'another Windows account' Text
 Click '*Hunt*' '^&?OK$' Button $push
-Click '*Hunt*' '^&?(Close|Finish)$' Button $push
-Check 'their program is gone' (Until { -not (Test-Path "$theirs\Local\Hunt") } 10)
+Check 'it ends' (Until { -not (Get-Process | Where-Object Path -like '*\~ns*') } 10)
+Check 'their program stays, and so does this one in Installed apps' ((Test-Path "$theirs\Local\Hunt\Hunt.exe") -and (Test-Path "$dir\Hunt.exe") -and (Get-ItemProperty $entry).InstallLocation -eq "`"$dir`"")
 Check-Kept
 
 "uninstalling by hand as '$name', delete it"
-Install-Theirs
 [void](As-Them "$env:SystemRoot\System32\cmd.exe" "/d /c `"`"$theirs\Local\Hunt\Hunt.exe`" > `"$said`" 2>&1`"")
 Check 'the page in its window connects' (Until { (Get-Content $said -Raw -ErrorAction SilentlyContinue) -match 'the page is connected' })
 Check 'its data is in their profile' ((Test-Path "$theirs\Roaming\Hunt") -and (Test-Path "$theirs\Local\com.hunt.desktop"))
