@@ -1,6 +1,6 @@
 //! The app around the page on Linux and Windows: one window with the system's own title bar.
-//! Closing it quits: there's no tray icon yet to bring it back from. There's no Touch ID to ask
-//! either, so the window opens unlocked; the API's key still goes to this window alone (auth.rs).
+//! On Windows Hunt stays in the tray when it's closed; on Linux closing it quits, for want of a tray
+//! icon to bring it back from. There's no Touch ID to ask, so the window opens unlocked; the API's key still goes to this window alone (auth.rs).
 use std::path::PathBuf;
 use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder};
 
@@ -104,6 +104,8 @@ pub fn run() {
             let listener = bind();
             start(resources(Some(app.handle())));
             tauri::async_runtime::spawn(crate::server::serve(listener));
+            #[cfg(windows)]
+            if let Err(e) = crate::tray::start(app.handle(), show) { eprintln!("No icon by the clock: {e}"); }
             show(app.handle());
             // only this window has the key, so the first socket is its page's (scripts/cross-platform/window.sh waits for this)
             tauri::async_runtime::spawn(async {
@@ -112,6 +114,14 @@ pub fn run() {
             });
             Ok(())
         })
-        .run(tauri::generate_context!())
-        .unwrap_or_else(|e| stop(&format!("Hunt couldn't start: {e}")));
+        .build(tauri::generate_context!())
+        .unwrap_or_else(|e| stop(&format!("Hunt couldn't start: {e}")))
+        .run(|_app, _e| {
+            #[cfg(windows)]
+            match _e {
+                tauri::RunEvent::WindowEvent { event: tauri::WindowEvent::Destroyed, .. } => crate::tray::closed(),
+                tauri::RunEvent::ExitRequested { api, code: None, .. } if crate::tray::stays() => api.prevent_exit(),
+                _ => {}
+            }
+        });
 }

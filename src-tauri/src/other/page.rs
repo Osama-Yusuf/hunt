@@ -180,8 +180,10 @@ const WORDS: &[(&str, &str)] = &[
 ];
 
 /// Buttons and rows for what isn't here yet, inside markup too long to take out line by line
-const HIDE: &str = "#orbBtn, #usageReveal, #updateCheck, #autoUpdateRow, .settings-row:has(#rexHintToggle), .settings-row:has(#netAlwaysToggle), .settings-row:has(#notificationsToggle), \
+const HIDE: &str = "#orbBtn, #usageReveal, #updateCheck, #autoUpdateRow, .settings-row:has(#rexHintToggle), .settings-row:has(#netAlwaysToggle), \
     .ob-tile[data-free], #homeView .hagents, [onclick^=\"openEditor(\"], .actions-menu [onclick^=\"openTerminal(\"], [onclick^=\"startServer(\"], [onclick^=\"HuntRuns.\"]";
+/// No notifications on Linux yet
+const HIDE_LINUX: &str = ", .settings-row:has(#notificationsToggle)";
 /// Windows has no SIGHUP, can't show where a process writes, and has one way to end it
 const HIDE_WINDOWS: &str = ", [onclick^=\"restartProcess(\"], [onclick^=\"openLogs(\"], .tp-proc button.danger, .actions-menu [onclick^=\"HuntViews.vitals.killGroup\"][onclick$=\",true)\"], \
     .jobs-recipes, .jc-card:not([data-tpl=\"custom\"]):not([data-tpl=\"script\"]), .jc-browse, .jc-envbox, .jc-logbox, [data-try], [data-preview]";
@@ -203,7 +205,7 @@ fn change(path: &str, text: &str, windows: bool) -> String {
     }
     for (from, to) in WORDS { out = out.replace(from, to); }
     if path.ends_with(".html") {
-        let hide = format!("<style>{HIDE}{} {{ display: none !important; }}</style>\n</head>", if windows { HIDE_WINDOWS } else { "" });
+        let hide = format!("<style>{HIDE}{} {{ display: none !important; }}</style>\n</head>", if windows { HIDE_WINDOWS } else { HIDE_LINUX });
         out = out.replacen("</head>", &hide, 1);
     }
     out
