@@ -1,0 +1,96 @@
+name: Linux desktops
+
+# The Apps tab on GNOME and Plasma without a screen: Hunt must never list or end the desktop itself.
+# Not real in it: our own unit files under the desktops' names, and no login (see scripts/cross-platform/desktop.mjs).
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'src-tauri/src/linux/**'
+      - 'src-tauri/src/other/identity.rs'
+      - 'public/js/views/apps.js'
+      - 'scripts/cross-platform/desktop.mjs'
+      - '.github/workflows/desktops.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktops-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+          cache: npm
+      - uses: Swatinem/rust-cache@98c8021b550208e191a6a3145459bfc9fb29c4c0 # v2.8.0
+        with:
+          workspaces: src-tauri -> target
+      - name: Install WebKitGTK
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libxdo-dev librsvg2-dev libayatana-appindicator3-dev
+      - name: Build
+        run: |
+          npm ci
+          npm run -s build:info
+          cargo build --locked --manifest-path src-tauri/Cargo.toml
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: hunt
+          retention-days: 1
+          path: |
+            src-tauri/target/debug/hunt
+            build.json
+
+  desktop:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - desktop: gnome
+            packages: gnome-shell gnome-terminal gnome-text-editor epiphany-browser
+          - desktop: kde
+            packages: kwin-wayland plasma-workspace plasma-desktop konsole kwrite qt6-wayland breeze dolphin
+    name: ${{ matrix.desktop }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+      - name: Install the desktop
+        env:
+          PACKAGES: ${{ matrix.packages }}
+        run: |
+          sudo apt-get update
+          # shellcheck disable=SC2086
+          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-0 libxdo3 libayatana-appindicator3-1 dbus-user-session tmux xterm xwayland libgl1-mesa-dri $PACKAGES
+          sudo loginctl enable-linger "$USER"
+          echo "XDG_RUNTIME_DIR=/run/user/$(id -u)" >> "$GITHUB_ENV"
+      - name: Fetch Hunt
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download ${{ github.run_id }} -n hunt
+          chmod +x src-tauri/target/debug/hunt
+      - name: The Apps tab on it
+        run: |
+          systemctl --user restart dbus.socket
+          node scripts/cross-platform/desktop.mjs src-tauri/target/debug/hunt ${{ matrix.desktop }}
