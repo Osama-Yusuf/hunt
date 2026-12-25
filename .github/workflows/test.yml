@@ -110,6 +110,6 @@ jobs:
               powershell -NoProfile -Command 'Get-CimInstance Win32_Process | Sort-Object CreationDate | Select-Object -Last 80 | ForEach-Object { "$($_.CreationDate) $($_.ProcessId) from $($_.ParentProcessId) $($_.Name) $($_.CommandLine)" }; Get-WinEvent -LogName System -MaxEvents 40 | Format-Table -Wrap TimeCreated, ProviderName, Message'
               kill $b; exit 1
             fi
-            echo "DONE $i after $((SECONDS - t0)) s: $(grep -c '  ok: ' out.txt) ok, $(grep '  MISS: ' out.txt | tr '\n' ';')"
+            echo "DONE $i after $((SECONDS - t0)) s: $(grep -c '  ok: ' out.txt) ok, $(grep -E '  MISS: |Error' out.txt | tr '\n' ';')"
           done
           kill $b
