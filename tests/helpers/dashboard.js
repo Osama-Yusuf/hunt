@@ -34,7 +34,8 @@ function runDashboardScript(source, context) {
 // CommonJS view tests share Node's realm for strict object comparisons.
 function loadDashboardView(path) {
   globalThis.HuntMigration = require('../../public/js/migration.js');
-  globalThis.viewIcon = loadDashboardBase().viewIcon;
+  const { viewIcon, js } = loadDashboardBase();
+  Object.assign(globalThis, { viewIcon, js });
   return require(path);
 }
 

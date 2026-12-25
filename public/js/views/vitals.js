@@ -49,7 +49,6 @@ function vitalsPanel(source) {
   }
 
   // a string for an inline handler: JSON quoting, then HTML escaping for the attribute
-  const js = v => esc(JSON.stringify(String(v)));
   const homeShown = () => (source ? source.visible() : Hunt.tab === 'home') && !document.hidden;
   const value = g => METRIC[open].of(g);
 

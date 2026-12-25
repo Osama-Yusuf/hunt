@@ -12,6 +12,8 @@ const runtimePills = $('runtimePills');
 function esc(s) {
   return String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
+/** A value as an argument in an inline handler. esc alone isn't enough there: the browser turns &#39; back into a quote before running it */
+function js(v) { return esc(JSON.stringify(String(v))); }
 
 // ── Toast ─────────────────────────────────────────────────────────
 // key: reuse one toast instead of stacking (e.g. rapid auto-saves)

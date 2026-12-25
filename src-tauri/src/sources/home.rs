@@ -24,6 +24,7 @@ const FINISHED_FOR: i64 = 15 * MIN;
 const FORGOTTEN_AFTER: i64 = 6 * 60 * MIN;
 const CRASH_RESTARTS: i64 = 3;
 const GAP: i64 = 15_000; // a reading older than this is from before the window closed or the Mac slept: a rate since then isn't now's
+const UNSEEN: i64 = 150_000; // with no page open alerts read once a minute: a longer hole is time nobody measured
 const SLIVER: i64 = 900; // a rescan this soon after the last one keeps its rate, as the process table does
 pub(crate) const LIMIT_AT: f64 = 80.0; // % of a plan window used before Home warns (20% left)
 
@@ -135,10 +136,18 @@ impl State {
 
     fn record(&mut self, key: &str, cpu: f64, mem: f64, now: i64) -> Vec<Sample> {
         let list = self.samples.entry(key.to_string()).or_default();
-        if list.last().is_some_and(|s| now - s.t > GAP) { list.clear(); } // nobody looked in between: the rules need minutes seen
+        if list.last().is_some_and(|s| now - s.t > UNSEEN) { list.clear(); } // nobody looked in between: the rules need minutes seen
         list.push(Sample { t: now, cpu, mem });
         list.retain(|s| now - s.t <= KEEP);
         list.clone()
+    }
+
+    #[cfg(any(target_os = "macos", test))]
+    /// This alert's process is there but wasn't watched for long enough yet (the Mac slept) to say it's over
+    fn too_soon(&self, id: &str, now: i64) -> bool {
+        let Some((ty, key)) = id.split_once(':') else { return false };
+        let need = if ty == "mem" { LEAK_FOR } else { RUNAWAY_FOR };
+        self.samples.get(key).and_then(|l| l.first()).is_some_and(|s| now - s.t < need)
     }
 
     fn rules(&mut self, now: i64, procs: &Table, ports: &[Value], agents: &[Value], docker: Option<&Value>, limits: Option<&Value>) -> Found {
@@ -291,6 +300,10 @@ impl State {
         }
         for (cwd, list) in &by_folder {
             let mut top: Vec<&(String, Value)> = list.iter().filter(|s| !list.iter().any(|o| o.0 != s.0 && related(&s.0, &o.0))).copied().collect();
+            // two started from Hunt are two commands of one project, like a Procfile's web and api
+            let ran = |s: &(String, Value)| s.1["run"].is_string();
+            let all = top.clone();
+            top.retain(|s| all.iter().any(|o| o.0 != s.0 && !(ran(s) && ran(o))));
             if top.len() < 2 { continue; }
             top.sort_by_key(|s| s.1["startedAt"].as_i64().unwrap_or(0));
             items.push(json!({ "id": format!("dup:{}", top.iter().map(|s| s.0.as_str()).collect::<Vec<_>>().join(",")), "type": "duplicate", "severity": "tidy",
@@ -390,6 +403,9 @@ impl Home {
         let items = self.st.lock().unwrap().rules(now_ms(), &c.table(), &c.ports(), &c.sources.coding.last(), None, None).items;
         items.into_iter().filter(|i| matches!(i.str_of("type"), "cpu" | "mem")).collect()
     }
+
+    #[cfg(target_os = "macos")]
+    pub(crate) fn too_soon(&self, id: &str, now: i64) -> bool { self.st.lock().unwrap().too_soon(id, now) }
 
     /// One reading and no rate yet: the window just opened, or the Mac just woke
     pub(super) fn warming(&self) -> bool { self.st.lock().unwrap().cpu.is_some_and(|c| c.2.is_none()) }
@@ -525,6 +541,22 @@ mod tests {
     }
 
     #[test]
+    fn one_reading_a_minute_is_enough_for_both() {
+        let mut st = State::default();
+        let mut scan = |m: i64, cpu: f64, mem: f64| {
+            let server = json!({ "pid": "10", "port": 3000, "scriptPath": "/code/app", "procName": "node", "cpu": cpu, "memMB": mem });
+            let kinds: Vec<String> = st.rules(m * MIN, &Table::new(), &[server], &[], None, None).items.iter().map(|i| i.str_of("type").to_string()).collect();
+            (kinds, st.too_soon("cpu:p10", m * MIN), st.too_soon("mem:p10", m * MIN))
+        };
+        for m in 0..3 { assert_eq!(scan(m, 390.0, 2000.0 + 200.0 * m as f64), (vec![], true, true)); }
+        assert_eq!(scan(3, 390.0, 2600.0), (vec!["cpu".into()], false, true));
+        for m in 4..10 { scan(m, 390.0, 2000.0 + 200.0 * m as f64); }
+        assert_eq!(scan(10, 390.0, 4000.0), (vec!["cpu".into(), "mem".into()], false, false));
+        assert_eq!(scan(60, 390.0, 5000.0), (vec![], true, true), "slept: not over, not known");
+        assert!(!st.too_soon("cpu:p11", 0), "a process that ended is over");
+    }
+
+    #[test]
     fn pinned_cpu_for_minutes_is_runaway_a_short_spike_is_not() {
         assert_eq!(run_series(|m| (if m > 5.0 { 250.0 } else { 5.0 }, 300.0)), ["cpu"]);
         assert!(run_series(|m| (if m > 14.0 { 400.0 } else { 5.0 }, 300.0)).is_empty());
@@ -613,10 +645,14 @@ mod tests {
             json!({ "pid": "20", "port": 3000, "scriptPath": "/code/web", "startedAt": 2 }),
             json!({ "pid": "21", "port": 3001, "scriptPath": "/code/web", "startedAt": 3 }), // its worker: not a duplicate
             json!({ "pid": "30", "port": 3002, "scriptPath": "/code/web", "startedAt": 1 }),
+            json!({ "pid": "40", "port": 4111, "scriptPath": "/code/proc", "startedAt": 1, "run": "r1" }), // a Procfile's web and api, both started here
+            json!({ "pid": "41", "port": 4112, "scriptPath": "/code/proc", "startedAt": 2, "run": "r2" }),
+            json!({ "pid": "50", "port": 4113, "scriptPath": "/code/one", "startedAt": 1, "run": "r3" }), // and one that a terminal started too
+            json!({ "pid": "51", "port": 4114, "scriptPath": "/code/one", "startedAt": 2 }),
         ];
         let f = State::default().rules(now, &procs, &ports, &[], Some(&docker), Some(&limits));
         let ids: Vec<&str> = f.items.iter().map(|i| i.str_of("id")).collect();
-        assert_eq!(ids, ["crash:a", "crash:default/pod-1/api", "dup:30,20", "limit:Codex:5-hour:7"]);
+        assert_eq!(ids, ["crash:a", "crash:default/pod-1/api", "dup:30,20", "dup:50,51", "limit:Codex:5-hour:7"]);
         assert_eq!(f.items[0]["value"], 5);
         assert_eq!(f.items[1]["value"], 4);
         assert!(f.items[0]["subject"].get("pod").is_none());

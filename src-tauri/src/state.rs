@@ -8,7 +8,8 @@ use crate::table::{Sampler, Table};
 use crate::util::{now_ms, Get};
 use serde_json::{json, Value};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::collections::HashSet;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
 use std::time::Duration;
 use tokio::sync::{broadcast, Notify};
@@ -117,6 +118,9 @@ pub struct Ctx {
     pub scanner: Scanner,
     snapshot: RwLock<Option<Arc<Snapshot>>>,
     scanning: tokio::sync::Mutex<()>,
+    /// history's folders that are gone, and whether a look at them is still under way
+    missing: Mutex<HashSet<String>>,
+    looking: AtomicBool,
     last_ports: Mutex<String>,
     ports_poke: Notify,
     pub claude: crate::detect::ClaudeStates,
@@ -182,6 +186,8 @@ fn build_ctx(res: PathBuf, data: PathBuf, settings_file: PathBuf, demo: bool) ->
         snapshot: RwLock::new(None),
         scanning: tokio::sync::Mutex::new(()),
         last_ports: Mutex::new(String::new()),
+        missing: Default::default(),
+        looking: Default::default(),
         ports_poke: Notify::new(),
         claude: Default::default(),
         hub: Hub::new(),
@@ -240,6 +246,7 @@ impl Ctx {
         let ports = snap.as_ref().map(|s| s.ports.clone()).unwrap_or_default();
         let hidden = snap.as_ref().map(|s| s.hidden.clone()).unwrap_or_default();
         let favorites = s["favorites"].as_array().cloned().unwrap_or_default();
+        let missing = self.missing.lock().unwrap().clone();
         let key = |port: &Value, path: &Value| format!("{port}:{path}");
         let running: std::collections::HashSet<String> = ports.iter().map(|p| key(&p["port"], &p["scriptPath"])).collect();
         let history: Vec<Value> = if s["showHistory"] != json!(false) {
@@ -247,7 +254,7 @@ impl Ctx {
                 .filter(|h| !running.contains(&key(&h["port"], &h["scriptPath"])) && !crate::ports::is_hidden(h, &hidden))
                 .map(|mut h| {
                     h["stopped"] = json!(true);
-                    h["pathExists"] = json!(h["scriptPath"].as_str().is_some_and(|p| std::path::Path::new(p).exists()));
+                    h["pathExists"] = json!(h["scriptPath"].as_str().is_some_and(|p| !missing.contains(p)));
                     h["favorite"] = json!(favorites.contains(&h["port"]));
                     h
                 }).collect()
@@ -268,7 +275,7 @@ impl Ctx {
     pub fn broadcast_ports(&self, force: bool) {
         if self.hub.clients() == 0 { self.last_ports.lock().unwrap().clear(); return; }
         let mut body = self.payload();
-        let sig = json!([body["ports"], body["runs"], body["history"].as_array().map_or(0, |a| a.len()), body["transient"].as_array().map_or(0, |a| a.len())]).to_string();
+        let sig = json!([body["ports"], body["runs"], body["history"].as_array().map(|a| a.iter().map(|h| h["pathExists"].clone()).collect::<Vec<_>>()), body["transient"].as_array().map_or(0, |a| a.len())]).to_string();
         {
             let mut last = self.last_ports.lock().unwrap();
             if sig == *last && !force { return; }
@@ -278,11 +285,26 @@ impl Ctx {
         self.hub.send(body.to_string());
     }
 
+    /// Which of history's folders are gone, on a thread of its own and one look at a time: a disk that
+    /// doesn't answer holds up neither the scan nor a page
+    fn look_at_folders(&'static self) {
+        let s = self.settings.get();
+        if s["showHistory"] == json!(false) || self.looking.swap(true, Relaxed) { return; }
+        tokio::task::spawn_blocking(move || {
+            let gone = s["history"].as_array().into_iter().flatten().filter_map(|h| h["scriptPath"].as_str())
+                .filter(|p| !std::path::Path::new(p).exists()).map(String::from).collect();
+            let changed = std::mem::replace(&mut *self.missing.lock().unwrap(), gone);
+            self.looking.store(false, Relaxed);
+            if changed != *self.missing.lock().unwrap() { self.broadcast_ports(false); }
+        });
+    }
+
     /// The main loop: every second while a page is open, every 5 seconds otherwise (the menu bar
     /// count, history and the idle reaper still need it)
     pub async fn ports_loop(&'static self) {
         loop {
             self.scan().await;
+            self.look_at_folders();
             let wait = if self.hub.clients() > 0 { 1 } else { 5 };
             tokio::select! {
                 _ = tokio::time::sleep(Duration::from_secs(wait)) => {}

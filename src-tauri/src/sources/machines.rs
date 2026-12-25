@@ -400,17 +400,10 @@ pub(crate) fn mkdir(d: &Path) -> std::io::Result<()> {
     use std::os::unix::fs::DirBuilderExt;
     std::fs::DirBuilder::new().recursive(true).mode(0o700).create(d)
 }
-pub(crate) fn write_private(f: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    use std::io::Write;
-    use std::os::unix::fs::OpenOptionsExt;
-    let mut h = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(f)?;
-    h.write_all(bytes)?;
-    h.sync_all()
-}
+pub(crate) use crate::util::write_private;
 
-fn load(data: &Path) -> Vec<Value> {
-    std::fs::read_to_string(paths(data).file).ok().and_then(|s| serde_json::from_str::<Vec<Value>>(&s).ok()).unwrap_or_default()
-}
+fn load(data: &Path) -> Vec<Value> { read_list(&paths(data).file).unwrap_or_default() }
+fn read_list(file: &Path) -> Option<Vec<Value>> { serde_json::from_str(&std::fs::read_to_string(file).ok()?).ok() }
 fn save(c: &Ctx, list: &[Value]) -> ApiResult<()> {
     if c.demo { return Ok(()); } // the demo never touches your real machines
     save_locked(&c.data, list, &mut c.sources.machines.paired.lock().unwrap())
@@ -418,6 +411,7 @@ fn save(c: &Ctx, list: &[Value]) -> ApiResult<()> {
 fn save_locked(dir: &Path, list: &[Value], paired: &mut Option<Arc<[Value]>>) -> ApiResult<()> {
     let p = paths(dir);
     let tmp = p.file.with_extension("json.tmp");
+    if p.file.exists() && read_list(&p.file).is_none() { crate::settings::keep_unreadable(&p.file); } // the pairings in it may be worth saving
     mkdir(&p.dir).and_then(|_| write_private(&tmp, serde_json::to_string_pretty(list).unwrap().as_bytes())).and_then(|_| std::fs::rename(&tmp, &p.file))
         .and_then(|_| std::fs::File::open(&p.dir)?.sync_all())
         .map_err(|e| ApiErr::new(500, format!("Could not save your machines: {e}")))?;
@@ -525,15 +519,23 @@ impl Machines {
         if let Some(m) = self.master.lock().unwrap().clone() { return Ok(m); }
         let p = paths(&c.data);
         mkdir(&p.dir).map_err(|e| ApiErr::new(500, e.to_string()))?;
+        let (new_key, new_cert) = (p.key.with_extension("pem.new"), p.cert.with_extension("pem.new"));
+        // Hunt ended between the two moves below: finish them
+        if p.key.exists() && !p.cert.exists() && !new_key.exists() && new_cert.exists() { let _ = std::fs::rename(&new_cert, &p.cert); }
         let exists = |path: &Path| path.try_exists().map_err(|e| ApiErr::new(500, format!("Could not access machine identity: {e}")));
         let (key_exists, cert_exists) = (exists(&p.key)?, exists(&p.cert)?);
         if key_exists != cert_exists { return Err(ApiErr::new(409, "Machine identity is incomplete. Restore the matching master key and certificate from backup.")); }
         if !key_exists {
-            let (k, ce) = (p.key.to_string_lossy().into_owned(), p.cert.to_string_lossy().into_owned());
+            // made aside, then moved in together: half an identity would lock Machines for good
+            let (k, ce) = (new_key.to_string_lossy().into_owned(), new_cert.to_string_lossy().into_owned());
             let r = run("/usr/bin/openssl", &["req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1",
                 "-pkeyopt", "ec_param_enc:named_curve", "-nodes", // LibreSSL's default spells the curve out, which Go rejects
                 "-keyout", &k, "-out", &ce, "-days", "7300", "-subj", &subject(&hostname())], secs(10)).await;
             if r.code != 0 { return Err(ApiErr::new(500, format!("Could not create Hunt's key: {}", r.stderr))); }
+            let sync = |f: &Path| std::fs::File::open(f)?.sync_all();
+            sync(&new_key).and_then(|_| sync(&new_cert)).and_then(|_| std::fs::rename(&new_key, &p.key))
+                .and_then(|_| std::fs::rename(&new_cert, &p.cert).inspect_err(|_| { let _ = std::fs::remove_file(&p.key); }))
+                .map_err(|e| ApiErr::new(500, format!("Could not save Hunt's key: {e}")))?;
         }
         use std::os::unix::fs::PermissionsExt;
         let _ = std::fs::set_permissions(&p.key, std::fs::Permissions::from_mode(0o600));
@@ -1332,6 +1334,21 @@ mod tests {
         assert_eq!(super::action_label("agent-update-extra"), None);
     }
     use super::*;
+
+    #[test]
+    fn a_list_that_cannot_be_read_is_kept_before_a_new_one_is_saved() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = paths(dir.path()).file;
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        let (one, two) = ([json!({ "id": "a" })], [json!({ "id": "b" })]);
+        save_locked(dir.path(), &one, &mut None).unwrap();
+        save_locked(dir.path(), &two, &mut None).unwrap();
+        assert!(!file.with_extension("json.bad").exists() && load(dir.path()) == two);
+        std::fs::write(&file, "[{ half").unwrap();
+        save_locked(dir.path(), &one, &mut None).unwrap();
+        assert_eq!(std::fs::read_to_string(file.with_extension("json.bad")).unwrap(), "[{ half");
+        assert!(load(dir.path()) == one);
+    }
 
     #[test]
     fn process_actions_name_the_process_you_saw() {

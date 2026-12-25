@@ -50,6 +50,33 @@ pub fn find_bin(name: &str) -> Option<String> {
     search_path().split(':').map(|d| Path::new(d).join(name)).find(|p| executable(p)).map(|p| p.to_string_lossy().into_owned())
 }
 
+/// Written for you only, and on the disk before it says so
+pub fn write_private(f: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    let mut o = std::fs::OpenOptions::new();
+    o.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
+    let mut h = o.open(f)?;
+    h.write_all(bytes)?;
+    h.sync_all()
+}
+
+/// Replaces a file whole or not at all, readable by you only
+pub fn save_whole(f: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let mut tmp = f.as_os_str().to_owned();
+    tmp.push(".tmp");
+    write_private(Path::new(&tmp), bytes)?;
+    std::fs::rename(tmp, f)
+}
+
+/// For work that reads other people's folders: one on a network disk that stopped answering holds up
+/// its own scan, never the rest of Hunt
+pub fn aside<T>(f: impl FnOnce() -> T) -> T {
+    use tokio::runtime::{Handle, RuntimeFlavor::MultiThread};
+    if Handle::try_current().is_ok_and(|h| h.runtime_flavor() == MultiThread) { tokio::task::block_in_place(f) } else { f() }
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct Out { pub code: i32, pub stdout: String, pub stderr: String }
 
@@ -134,6 +161,15 @@ pub fn round1(x: f64) -> f64 { (x * 10.0).round() / 10.0 }
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+    async fn a_slow_folder_does_not_hold_up_the_rest() {
+        let (done, wait) = std::sync::mpsc::channel();
+        // the only worker is busy with the slow read until something else has run
+        let slow = tokio::spawn(async move { aside(|| wait.recv_timeout(secs(5)).is_ok()) });
+        tokio::spawn(async move { tokio::time::sleep(Duration::from_millis(20)).await; let _ = done.send(()); });
+        assert!(slow.await.unwrap());
+    }
     #[tokio::test]
     async fn run_reports_code_output_and_timeouts() {
         let o = run("/bin/sh", &["-c", "echo hi; echo err >&2; exit 3"], SEC).await;

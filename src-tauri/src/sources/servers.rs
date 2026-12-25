@@ -4,6 +4,7 @@
 //! (runner/server.rs). Whether it still runs is asked of the kernel through its lock, so a Hunt
 //! that just started finds the ones it left, and a pid from an old file is never signalled.
 //! There is no loop here: the port scan looks at the ones that run, and at nothing when none do.
+use crate::detect::text;
 use crate::detect::{app_from_path, git_dir};
 use crate::runner::server::{self as keeper, private_dir, read_json, write_json, STARTED};
 use crate::state::Ctx;
@@ -79,13 +80,6 @@ fn command(p: &str) -> ApiResult<String> {
 }
 
 // ── what a project offers ────────────────────────────────────────────
-/// A plain file's text. Nothing here is ever run
-fn text(f: &Path) -> Option<String> {
-    let m = std::fs::metadata(f).ok()?;
-    if !m.is_file() || m.len() > 1 << 20 { return None; }
-    Some(String::from_utf8_lossy(&std::fs::read(f).ok()?).into_owned())
-}
-
 /// What the project says it uses, then its lockfile, here or in a folder above it in the same repo
 fn package_manager(dir: &Path) -> &'static str {
     const LOCKS: [(&str, &str); 6] = [("pnpm-lock.yaml", "pnpm"), ("bun.lock", "bun"), ("bun.lockb", "bun"), ("yarn.lock", "yarn"), ("package-lock.json", "npm"), ("npm-shrinkwrap.json", "npm")];

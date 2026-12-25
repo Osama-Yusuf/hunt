@@ -15,6 +15,8 @@ pub const AGENTS: &[(&str, &str)] = &[
 pub fn app_from_path(p: &str) -> Option<&str> {
     let i = p.find(".app/")?;
     let start = p[..i].rfind('/')? + 1;
+    // Python on a Mac runs from a Python.app in its own framework, Apple's inside Xcode: a tool, not an app
+    if p[..i].contains(".framework/") || (p[start..i].starts_with("Xcode") && p.contains("/Python3.framework/")) { return None; }
     (start < i).then(|| &p[start..i])
 }
 
@@ -42,6 +44,13 @@ pub fn agent_of(comm: &str) -> Option<&'static str> {
 }
 
 // ── git ─────────────────────────────────────────────────────────────
+/// A plain file's text. A project can hold anything: a pipe would never end, and a huge file would fill memory
+pub fn text(f: &Path) -> Option<String> {
+    let m = std::fs::metadata(f).ok()?;
+    if !m.is_file() || m.len() > 1 << 20 { return None; }
+    Some(String::from_utf8_lossy(&std::fs::read(f).ok()?).into_owned())
+}
+
 /// .git dir for the repo containing dir (worktrees: .git is a file pointing at the real gitdir)
 pub fn git_dir(dir: &str) -> Option<PathBuf> {
     let mut d = Path::new(dir);
@@ -50,7 +59,7 @@ pub fn git_dir(dir: &str) -> Option<PathBuf> {
         let dot = d.join(".git");
         if let Ok(m) = std::fs::metadata(&dot) {
             if m.is_file() {
-                let text = std::fs::read_to_string(&dot).ok()?;
+                let text = text(&dot)?;
                 let target = text.trim().trim_start_matches("gitdir:").trim();
                 return Some(d.join(target));
             }
@@ -61,7 +70,7 @@ pub fn git_dir(dir: &str) -> Option<PathBuf> {
 }
 
 pub fn git_branch(dir: &str) -> Option<String> {
-    let head = std::fs::read_to_string(git_dir(dir)?.join("HEAD")).ok()?;
+    let head = text(&git_dir(dir)?.join("HEAD"))?;
     let head = head.trim();
     Some(match head.strip_prefix("ref: refs/heads/") { Some(b) => b.to_string(), None => head.chars().take(7).collect() })
 }
@@ -69,8 +78,8 @@ pub fn git_branch(dir: &str) -> Option<String> {
 /// https://github.com/owner/repo for the origin remote, or None if it isn't on GitHub
 pub fn github_url(dir: &str) -> Option<String> {
     let mut g = git_dir(dir)?;
-    if let Ok(common) = std::fs::read_to_string(g.join("commondir")) { g = g.join(common.trim()); } // worktrees keep config in the main repo
-    let config = std::fs::read_to_string(g.join("config")).ok()?;
+    if let Some(common) = text(&g.join("commondir")) { g = g.join(common.trim()); } // worktrees keep config in the main repo
+    let config = text(&g.join("config"))?;
     let start = config.find("[remote \"origin\"]")?;
     let section = &config[start + 17..];
     let section = &section[..section.find('[').unwrap_or(section.len())];
@@ -313,6 +322,20 @@ impl ClaudeStates {
 mod tests {
     use super::*;
 
+    #[cfg(not(windows))] // no such pipes there
+    #[test]
+    fn a_project_cannot_hold_up_its_branch() {
+        let d = std::env::temp_dir().join(format!("hunt-git-{}", std::process::id()));
+        std::fs::create_dir_all(d.join(".git")).unwrap();
+        let head = d.join(".git/HEAD");
+        assert!(std::process::Command::new("mkfifo").arg(&head).status().unwrap().success());
+        assert_eq!(git_branch(&d.to_string_lossy()), None, "a pipe is never opened");
+        std::fs::remove_file(&head).unwrap();
+        std::fs::write(&head, "ref: refs/heads/main\n").unwrap();
+        assert_eq!(git_branch(&d.to_string_lossy()).as_deref(), Some("main"));
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
     #[test]
     fn agent_of_reads_paths_titles_and_versioned_installs() {
         // the cases test/coding.test.js pinned for the Node version
@@ -339,6 +362,10 @@ mod tests {
     fn app_from_path_takes_the_outermost_bundle() {
         assert_eq!(app_from_path("/Applications/Visual Studio Code.app/Contents/Frameworks/Code Helper.app/Contents/MacOS/x"), Some("Visual Studio Code"));
         assert_eq!(app_from_path("/usr/bin/node"), None);
+        assert_eq!(app_from_path("/opt/homebrew/Cellar/python@3.13/3.13.1/Frameworks/Python.framework/Versions/3.13/Resources/Python.app/Contents/MacOS/Python"), None);
+        assert_eq!(app_from_path("/Applications/Xcode.app/Contents/Developer/Library/Frameworks/Python3.framework/Versions/3.9/Resources/Python.app/Contents/MacOS/Python"), None);
+        assert_eq!(app_from_path("/Applications/Xcode.app/Contents/Developer/Applications/Simulator.app/Contents/MacOS/Simulator"), Some("Xcode"));
+        assert_eq!(app_from_path("/Applications/Kit.app/Contents/Frameworks/Python.framework/Versions/3/Resources/Python.app/Contents/MacOS/Python"), Some("Kit"));
         assert_eq!(app_from_path("/x/.app/y"), None);
         assert_eq!(app_from_path("/a/foo.app.bar/x.app/y"), Some("x"));
     }

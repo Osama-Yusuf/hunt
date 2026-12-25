@@ -117,13 +117,13 @@ impl Sessions {
         let ports = c.ports();
         let idle_hours = c.settings.get()["idleAfterHours"].as_f64().unwrap_or(0.0);
         let mut last = vec![];
-        for (_, _, _, list) in &results {
+        crate::util::aside(|| for (_, _, _, list) in &results {
             for r in list {
                 let mut r = r.clone();
                 if r.mux == Some(Mux::Screen) { r.created_at = r.root_pids.first().and_then(|p| t.get(p)).and_then(|p| p.started_at); }
                 last.push(Session { public: enrich(c, &r, &t, &kids, &ports, idle_hours), raw: r });
             }
-        }
+        });
         let out = json!({
             "sessions": last.iter().map(|s| s.public.clone()).collect::<Vec<_>>(),
             "muxes": results.iter().map(|(m, available, error, _)| {

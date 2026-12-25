@@ -76,6 +76,7 @@ pub(super) const HISTORY: &str = "LocalHistory";
 /// Every Local History folder below `dir`
 pub(super) fn histories(dir: &Path) -> std::io::Result<Vec<PathBuf>> {
     let mut out = vec![];
+    if dir.symlink_metadata()?.is_symlink() { return Ok(out); } // only the link goes, nothing behind it
     for e in std::fs::read_dir(dir)? {
         let e = e?;
         if !e.file_type()?.is_dir() { continue; }

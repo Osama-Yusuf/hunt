@@ -56,12 +56,12 @@ const HuntOrb = (() => {
     return [lead, [first.slice(lead.length).trim(), ...rest].join('\n').trim()];
   }
 
-  const UNITS = { cpu: 'CPU, 100% is one full core', mem: 'Memory', net: 'Network', size: 'Size on disk' };
+  const UNITS = ['cpu', 'mem', 'net', 'size'];
   /** How the evidence is drawn: shares of a whole as gauges, numbers of one kind as bars on one scale, the rest as lines */
   function charts(facts) {
     const one = f => f.bars?.length === 1 && !f.bars[0].name ? f.bars[0] : null; // a named one is a machine's meter
     const gauges = facts.filter(f => one(f)?.unit === 'share');
-    const groups = Object.keys(UNITS).map(unit => {
+    const groups = UNITS.map(unit => {
       const rows = facts.filter(f => one(f)?.unit === unit).sort((a, b) => one(b).value - one(a).value);
       // a lone number is never drawn as a full bar: CPU has a scale of its own, the others need something to compare with
       return { unit, rows, max: unit === 'cpu' ? Math.max(100, ...rows.map(f => one(f).value)) : rows.length > 1 ? one(rows[0]).value : 0 };
@@ -69,13 +69,11 @@ const HuntOrb = (() => {
     return { gauges, groups, lines: facts.filter(f => !one(f)) };
   }
 
-  /** Bold, code, bullets and [f3] as a small number. Everything else stays text */
-  function answerHTML(text, order) {
-    const inline = s => esc(s).replace(/`([^`]+)`/g, '<code>$1</code>').replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>').replace(/\*\*/g, '')
-      // the number stays on the line of the word it backs
-      .replace(/([^\s<>&;]{0,24})((?:\s*\[f\d+\])+)([.,;:!?]?)/g, (_, word, cites, end) => `<span class="orb-nb">${word}${cites.match(/f\d+/g).map(id => { const n = order.indexOf(id) + 1; return n ? `<button class="orb-cite" data-fact="${id}" aria-label="Evidence ${n}">${n}</button>` : ''; }).join('')}${end}</span>`);
+  /** Bold, code and bullets. The [f3] marks choose the rows under the answer and are never shown. Everything else stays text */
+  function answerHTML(text) {
+    const inline = s => esc(s).replace(/`([^`]+)`/g, '<code>$1</code>').replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>').replace(/\*\*/g, '');
     let html = '', list = false;
-    for (const line of apart(text).split('\n')) {
+    for (const line of apart(text).replace(/\s*\[f\d+\]/g, '').replace(/\s*\[(f[\d,;\sf]*)?$/, '').split('\n')) {
       const li = line.match(/^\s*[-*•]\s+(.*)/);
       if (!!li !== list) { html += list ? '</ul>' : '<ul>'; list = !!li; }
       if (li) html += `<li>${inline(li[1])}</li>`; else if (line.trim()) html += `<p${/^Not known:/i.test(line.trim()) ? ' class="orb-unknown"' : ''}>${inline(line)}</p>`;
@@ -112,8 +110,8 @@ const HuntOrb = (() => {
       <div class="orb-thread" tabindex="-1"></div><div class="orb-gate" hidden></div>
       <div class="orb-foot">
         <div class="orb-review" hidden></div>
-        <form class="aw-bar"><textarea rows="1" maxlength="1000" placeholder="Ask about this Mac, an agent or a machine…" aria-label="Your question"></textarea><button class="aw-send" aria-label="Ask">${ICON.send}</button></form>
-        <div class="orb-note"><span></span><button type="button" class="link-btn" data-do="review">Review first</button></div>
+        <form class="aw-bar"><textarea rows="1" maxlength="1000" placeholder="Ask anything about this Mac…" aria-label="Your question"></textarea><button class="aw-send" aria-label="Ask">${ICON.send}</button></form>
+        <div class="orb-note"><button type="button" class="link-btn" data-do="review">See what will be sent</button></div>
       </div>
       <div class="orb-live" role="status"></div>`;
     document.body.append(panel);
@@ -144,39 +142,47 @@ const HuntOrb = (() => {
   }
   const full = b => b.unit === 'share' && b.value >= 90;
   const track = (b, max) => `<span class="orb-track${full(b) ? ' is-full' : ''}" aria-hidden="true"><i style="width:${max > 0 ? Math.min(100, Math.max(b.value > 0 ? 1 : 0, b.value / max * 100)).toFixed(1) : 0}%"></i></span>`;
-  /** One fact as an item: its number, what it says, a way to open it, and what Hunt offers there */
-  function factHTML(f, n, cls, inner) {
+  // cores say more than "246%" does
+  const amount = b => b.unit === 'share' ? `${Math.round(b.value)}%` : b.unit !== 'cpu' ? b.label : b.value < 5 ? 'under 0.1 cores' : `${(b.value / 100).toFixed(1)} cores`;
+  /** One fact as a row that opens it in Hunt. What isn't needed at a glance waits for Details */
+  function factHTML(f, cls, inner, act = '') {
     const show = canShow(f);
     return `<li class="orb-fact ${cls}" data-fact="${esc(f.id)}" ${f.sev ? `data-sev="${esc(f.sev)}"` : ''}>
-      ${show ? '<button class="orb-what" data-do="show" title="Show it in Hunt">' : '<span class="orb-what">'}${inner(n ? `<span class="orb-n">${n}</span>` : '')}${show ? '</button>' : '</span>'}
-      ${f.acts.map(a => `<button class="hbtn ${a.do === 'stop' ? 'danger' : ''}" data-do="${a.do === 'stop' ? 'halt' : 'jump'}">${a.do === 'stop' ? 'Stop' : 'Jump to it'}</button>`).join('')}</li>`;
+      ${show ? '<button class="orb-what" data-do="show" title="Show it in Hunt">' : '<span class="orb-what">'}${iconHTML(f)}<span class="orb-body">${inner}</span>${show ? '</button>' : '</span>'}${act}</li>`;
   }
-  const gaugeHTML = (f, n) => factHTML(f, n, 'is-gauge', num => { const b = f.bars[0];
-    return `<span class="orb-name"><b>${esc(f.name.replace(/^This Mac's (.)/, (_, c) => c.toUpperCase()))}</b>${num}</span><strong>${esc(b.label)}</strong>${track(b, 100)}<small>${esc(b.rest)}</small>`; });
-  const barHTML = (f, n, max) => factHTML(f, n, 'is-bar', num => { const b = f.bars[0];
-    return `${iconHTML(f)}<span class="orb-body"><span class="orb-name"><b>${esc(f.name)}</b>${num}<strong>${esc(b.label)}</strong></span>${max ? track(b, max) : ''}${b.rest ? `<small>${esc(b.rest)}</small>` : ''}</span>`; });
-  const lineHTML = (f, n) => factHTML(f, n, 'is-line', num => `${iconHTML(f)}<span class="orb-body"><span class="orb-name"><b>${esc(f.name)}</b>${num}</span>${f.bars?.length
-    ? `<span class="orb-minis">${f.bars.map(b => `<span title="${esc(b.name)}"><small>${esc(b.name.split('/').pop() || b.name)}</small><em>${esc(b.label)}</em>${track(b, 100)}</span>`).join('')}</span>` : ''}<small>${esc(f.bars?.length ? f.bars[0].rest : f.text)}</small></span>`);
-  function factsHTML(facts, order, cls = '') {
-    const { gauges, groups, lines } = charts(facts), n = f => order.indexOf(f.id) + 1;
-    return `<div class="orb-facts ${cls}">${gauges.length ? `<ul class="orb-gauges">${gauges.map(f => gaugeHTML(f, n(f))).join('')}</ul>` : ''}
-      ${groups.map(g => `<section><h4>${UNITS[g.unit]}</h4><ul>${g.rows.map(f => barHTML(f, n(f), g.max)).join('')}</ul></section>`).join('')}
-      ${lines.length ? `<ul>${lines.map(f => lineHTML(f, n(f))).join('')}</ul>` : ''}</div>`;
+  const barHTML = (f, max, cls, act) => { const b = f.bars[0], rest = b.unit === 'share' && !b.label.endsWith('%') ? `${b.label} ${b.rest}` : b.rest;
+    return factHTML(f, `is-bar ${b.unit === 'share' ? 'is-share' : ''} ${cls}`, `<span class="orb-name"><b>${esc(f.name)}</b><strong>${esc(amount(b))}</strong></span>${max ? track(b, max) : ''}${rest ? `<small>${esc(rest)}</small>` : ''}`, act); };
+  const lineHTML = (f, cls, act) => factHTML(f, `is-line ${cls}`, `<span class="orb-name"><b>${esc(f.name)}</b></span>${f.bars?.length
+    ? `<span class="orb-minis">${f.bars.map(b => `<span title="${esc(b.name)}"><small>${esc(b.name.split('/').pop() || b.name)}</small><em>${esc(b.label)}</em>${track(b, 100)}</span>`).join('')}</span>` : ''}<small>${esc(f.bars?.length ? f.bars[0].rest : f.text)}</small>`, act);
+  /** Three rows at a glance, and any with something to do; the others keep the same scale under Details */
+  const atGlance = facts => [...facts].sort((a, b) => !!b.acts.length - !!a.acts.length).slice(0, Math.max(3, facts.filter(f => f.acts.length).length));
+  function factsHTML(facts) {
+    const { gauges, groups, lines } = charts(facts), top = atGlance(facts), able = facts.filter(f => f.acts.length);
+    // the buttons sit together under the rows, unless their names wouldn't tell them apart
+    const distinct = able.every(f => f.name.length <= 28) && new Set(able.map(f => f.name)).size === able.length;
+    const acts = (f, name) => f.acts.map(a => { const label = a.do === 'stop' ? 'Stop' : name ? 'Jump to' : 'Jump to it';
+      return `<button class="hbtn ${a.do === 'stop' ? 'danger' : ''}" data-fact="${esc(f.id)}" data-do="${a.do === 'stop' ? 'halt' : 'jump'}"${name ? '' : ` aria-label="${esc(`${label}: ${f.name}`)}"`}>${label}${name ? ` ${esc(f.name)}` : ''}</button>`; }).join('');
+    const row = (f, max) => { const cls = top.includes(f) ? '' : 'is-extra', act = distinct || !f.acts.length ? '' : `<div class="orb-acts">${acts(f)}</div>`;
+      return max === undefined ? lineHTML(f, cls, act) : barHTML(f, max, cls, act); };
+    // kinds stay together, the one the answer names first on top
+    const at = k => Math.min(...k.rows.map(f => facts.indexOf(f)));
+    const kinds = [...groups, ...gauges.map(f => ({ rows: [f], max: 100 })), ...lines.map(f => ({ rows: [f] }))].sort((a, b) => at(a) - at(b));
+    return `<ul class="orb-facts">${kinds.map(k => k.rows.map(f => row(f, k.max)).join('')).join('')}</ul>
+      ${distinct && able.length ? `<div class="orb-acts">${kinds.flatMap(k => k.rows).map(f => acts(f, true)).join('')}</div>` : ''}`;
   }
 
   function turnHTML(t, last) {
-    const facts = evidence(t), order = facts.map(f => f.id);
-    const known = (t.facts || []).filter(f => f.sev && f.sev !== 'tidy').concat((t.facts || []).filter(f => !f.sev)).slice(0, 3);
+    const facts = evidence(t), done = t.status === 'done';
     let body = t.note ? `<p class="orb-tip">${esc(t.note)}</p>` : '';
     const [lead, more] = headline(t.text);
-    if (t.text) body += `<div class="orb-answer">${lead ? `<div class="orb-lead">${answerHTML(lead, order)}</div>` : ''}${answerHTML(more, order)}</div>`;
-    if (t.status === 'asking' && !t.text) body += `<div class="orb-wait">${t.sent ? `${esc(agent?.label || 'Your agent')} is reading ${t.facts.length} facts` : 'Looking at what Hunt knows'}</div>
-      ${known.length ? factsHTML(known.map(f => ({ ...f, acts: [] })), [], 'is-known') : ''}`;
-    if (t.status === 'done' && facts.length) body += factsHTML(facts, order);
+    if (t.text) body += `<div class="orb-answer">${lead ? `<div class="orb-lead">${answerHTML(lead)}</div>` : ''}${answerHTML(more)}</div>`;
+    if (t.status === 'asking' && !t.text) body += `<div class="orb-wait">${t.sent ? `${esc(agent?.label || 'Your agent')} is thinking` : 'Looking at what Hunt knows'}</div>`;
+    if (done && facts.length) body += factsHTML(facts);
     if (t.status === 'stopped') body += '<div class="orb-wait">Stopped.</div>';
     if (t.error) body += `<div class="orb-error"><b>${esc(t.error.title)}</b><p>${esc(t.error.hint)}</p><div>${errorActs(t.error)}</div></div>`;
-    if (t.sent && t.status !== 'asking') body += `<details class="orb-sent"><summary>${t.text ? 'What was sent' : 'What may have been sent'}</summary><p>To ${esc(t.to)}, with all of its tools off.${t.adds ? ` ${esc(t.adds)}` : ''}</p><pre tabindex="0">${esc(t.sent)}</pre><details><summary>Hunt's instructions</summary><pre tabindex="0">${esc(t.system)}</pre></details></details>`;
-    if (last && t.status === 'done' && t.next?.length) body += `<div class="orb-next">${t.next.map(q => `<button class="aw-sug" data-q="${esc(q)}">${esc(q)}</button>`).join('')}</div>`;
+    if (last && done && t.next?.length) body += `<div class="orb-next">${t.next.slice(0, 2).map(q => `<button class="orb-ask" data-q="${esc(q)}"><span>${esc(q)}</span></button>`).join('')}</div>`;
+    const sent = t.sent && t.status !== 'asking', extra = done ? facts.length - atGlance(facts).length : 0;
+    if (sent || (done && facts.length)) body += `<details class="orb-more"><summary>Details${extra ? `, ${extra} more` : ''}</summary>${sent ? `<p>${t.text ? 'What was sent' : 'What may have been sent'} to ${esc(t.to)}, with all of its tools off.${t.adds ? ` ${esc(t.adds)}` : ''}</p><pre tabindex="0">${esc(t.sent)}</pre><details><summary>Hunt's instructions</summary><pre tabindex="0">${esc(t.system)}</pre></details>` : ''}</details>`;
     return `<h3 class="orb-q">${esc(t.q)}</h3>${body}`;
   }
   function errorActs(e) {
@@ -226,13 +232,12 @@ const HuntOrb = (() => {
     const busy = !!asking(), send = panel.querySelector('.aw-send');
     panel.querySelector('.orb-foot').hidden = !agent?.allowed;
     panel.querySelector('[data-do="fresh"]').hidden = !turns.length;
-    $('orbWho').textContent = agent ? `${agent.label}${agent.model ? ` · ${agent.model}` : ''}` : '';
+    $('orbWho').textContent = agent?.label || ''; $('orbWho').title = agent?.model || '';
     send.innerHTML = busy ? ICON.stop : ICON.send;
     send.classList.toggle('is-stop', busy);
     send.classList.toggle('on', !busy && !!input.value.trim());
     send.setAttribute('aria-label', busy ? 'Stop' : 'Ask');
-    panel.querySelector('.orb-note span').textContent = agent ? `Sends only the facts it needs to ${agent.label}.` : '';
-    panel.querySelector('[data-do="review"]').hidden = busy || !input.value.trim() || !!review;
+    panel.querySelector('.orb-note').hidden = busy || !input.value.trim() || !!review;
   }
   function paintReview() {
     const el = panel.querySelector('.orb-review');
@@ -346,16 +351,11 @@ const HuntOrb = (() => {
       const on = review.areas.includes(el.dataset.area);
       return void previewWith(Object.keys(AREAS).filter(a => a === el.dataset.area ? !on : review.areas.includes(a)));
     }
-    if (el.classList.contains('orb-cite')) {
-      const row = el.closest('.orb-turn').querySelector(`.orb-fact[data-fact="${el.dataset.fact}"]`);
-      row?.scrollIntoView({ block: 'nearest' });
-      return void row?.querySelector('button')?.focus();
-    }
-    const f = t?.facts?.find(x => x.id === el.closest('.orb-fact')?.dataset.fact);
+    const f = t?.facts?.find(x => x.id === el.closest('[data-fact]')?.dataset.fact);
     switch (el.dataset.do) {
       case 'close': return close();
       case 'fresh': cancel(); turns = []; review = null; input.value = ''; thread.replaceChildren(); paintReview(); grow(); check(); return input.focus();
-      case 'review': return void previewWith();
+      case 'review': input.focus(); return void previewWith();
       case 'allow': return void allow();
       case 'retry': turns = turns.filter(x => x !== t); paint();
         // it was reviewed: show it again rather than send something newer unseen
@@ -408,7 +408,7 @@ const HuntOrb = (() => {
     new MutationObserver(paintMoon).observe($('tabs'), { subtree: true, attributeFilter: ['data-alert', 'hidden'] });
     paintMoon();
   }
-  return { suggest, evidence, answerHTML, headline, charts, init, apply, check, toggle: () => isOpen() ? close() : open() };
+  return { suggest, evidence, answerHTML, headline, charts, factsHTML, init, apply, check, toggle: () => isOpen() ? close() : open() };
 })();
 if (typeof module !== 'undefined') module.exports = HuntOrb;
 else (globalThis.HuntOrb = HuntOrb).init();

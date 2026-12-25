@@ -559,8 +559,10 @@ impl Containers {
                 if r.code != 0 || file.is_empty() { return Ok(json!({ "cancelled": true })); }
                 let lower = file.to_lowercase();
                 if !(lower.ends_with(".yaml") || lower.ends_with(".yml")) { return Err(err(400, "Pick the compose .yaml or .yml file")); }
-                let mut all = located(c);
-                if !all.is_object() { all = json!({}); }
+                let kept = located_file(c);
+                let read = std::fs::read_to_string(&kept).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()).filter(Value::is_object);
+                if read.is_none() && kept.exists() { crate::settings::keep_unreadable(&kept); }
+                let mut all = read.unwrap_or(json!({}));
                 all[s.str_of("name")] = json!(file);
                 save_private(&located_file(c), &serde_json::to_string_pretty(&all).unwrap_or_default()).map_err(|e| err(500, e.to_string()))?;
                 let _ = self.scan(c).await;
@@ -619,10 +621,8 @@ pub fn prune_path(kind: &str) -> String {
 
 /// Written readable by you only, folders made as needed
 fn save_private(path: &Path, text: &str) -> std::io::Result<()> {
-    use std::io::Write;
-    use std::os::unix::fs::OpenOptionsExt;
     if let Some(d) = path.parent() { std::fs::create_dir_all(d)?; }
-    std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(path)?.write_all(text.as_bytes())
+    crate::util::save_whole(path, text.as_bytes())
 }
 
 async fn api(conn: &Conn, method: &str, path: &str, timeout: u64) -> (u16, Value) {

@@ -2,7 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { loadDashboardBase, loadDashboardView } = require('./helpers/dashboard');
 globalThis.esc = loadDashboardBase().esc;
-const { suggest, evidence, answerHTML, headline, charts } = loadDashboardView('../../public/js/orb.js');
+const { suggest, evidence, answerHTML, headline, charts, factsHTML } = loadDashboardView('../../public/js/orb.js');
 
 test('first questions come from what is wrong right now, then the everyday ones', () => {
   const home = { items: [{ type: 'cpu', value: 246, subject: { name: 'next-server', ports: [3000] } }, { type: 'needs-you', subject: { name: 'payments' } }] };
@@ -14,14 +14,13 @@ test('first questions come from what is wrong right now, then the everyday ones'
   assert.ok(calm.every(s => !s.sev));
 });
 
-test('an answer is only ever text, bold, code, bullets and numbered evidence', () => {
-  const html = answerHTML('**web** <img src=x onerror=alert(1)> [f3, f9] `a<b`\n- one [f1]\n- [x](javascript:alert(1))', ['f3', 'f1']);
+test('an answer is only ever text, bold, code, and bullets, with no evidence marks', () => {
+  const html = answerHTML('**web** <img src=x onerror=alert(1)> [f3, f9] `a<b`\n- one [f1]\n- [x](javascript:alert(1)) [f2');
   assert.ok(!html.includes('<img') && !html.includes('<a') && !html.includes('href'));
   assert.match(html, /<b>web<\/b>/);
   assert.match(html, /<code>a&lt;b<\/code>/);
-  assert.match(html, /data-fact="f3"[^>]*>1<\/button>/);
-  assert.match(html, /<ul><li><span class="orb-nb">one<button[^>]*>2<\/button><\/span><\/li>/);
-  assert.ok(!html.includes('f9'), 'a fact that was never sent has no number');
+  assert.match(html, /<ul><li>one<\/li>/);
+  assert.ok(!/\[f/.test(html), 'not even one still arriving');
 });
 
 test('evidence offers an action only where the fact has it and the answer asked for it', () => {
@@ -37,7 +36,7 @@ test('the first sentence is the headline, with its evidence and nothing cut in h
   assert.deepEqual(headline('- one\n- two'), ['', '- one\n- two']);
   assert.equal(headline('**Chrome** is using 2.4 GB, e.g. 60 tabs. [f1]')[1], '', 'an abbreviation does not end it');
   assert.equal(headline(`It is the web server on port 3000. [f1] ${'x '.repeat(90)}`)[0], 'It is the web server on port 3000. [f1]');
-  assert.equal(answerHTML('**Chro', []), '<p>Chro</p>', 'half a bold, still arriving');
+  assert.equal(answerHTML('**Chro'), '<p>Chro</p>', 'half a bold, still arriving');
   assert.equal(headline('x'.repeat(200) + '.')[0], '');
   assert.deepEqual(headline(undefined), ['', '']);
 });
@@ -51,4 +50,19 @@ test('numbers of one kind share a scale, biggest first; shares of a whole and th
   assert.equal(charts([f('a', 'mem', 12)]).groups[0].max, 0, 'nothing to compare with');
   assert.equal(charts([{ id: 'm', bars: [{ name: 'CPU', unit: 'share', value: 12 }] }]).gauges.length, 0);
   assert.deepEqual(c.lines.map(x => x.id), ['d', 'g']);
+});
+
+test('buttons are always told apart, and what needs doing is never tucked away', () => {
+  Object.assign(globalThis, { tabShown: () => true, AGENT_ICONS: {}, RUNTIME_ICONS: {} });
+  const f = (id, name, act) => ({ id, name, text: `in code/${id}`, bars: [], acts: act ? [{ do: act }] : [] });
+  const under = html => html.split('</ul>')[1], rows = html => html.split('</ul>')[0];
+  const two = factsHTML([f('a', 'web', 'stop'), f('b', 'payments', 'jump')]);
+  assert.match(under(two), />Stop web<.*>Jump to payments</s);
+  assert.ok(!rows(two).includes('hbtn'));
+  const same = factsHTML([f('x', 'quiet'), ...['a', 'b', 'c', 'd'].map(id => f(id, 'web', 'jump'))]);
+  assert.ok(!under(same).includes('hbtn'));
+  assert.equal(rows(same).split('>Jump to it<').length, 5, 'each in its own row');
+  assert.deepEqual([...same.matchAll(/is-line\s+(is-extra)?" data-fact="(\w)"/g)].filter(m => m[1]).map(m => m[2]), ['x']);
+  const limit = factsHTML([{ ...f('l', 'Codex'), bars: [{ unit: 'share', value: 12, label: '12%', rest: 'of its weekly limit used' }] }]);
+  assert.match(limit, /is-share.*of its weekly limit used/s);
 });

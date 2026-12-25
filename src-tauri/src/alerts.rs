@@ -453,6 +453,7 @@ impl Readings {
             // the minute's own reading refreshes the agents when the usage history is on
             if c.hub.clients() == 0 && c.settings.get()["usageHistory"] == json!(false) { c.sources.poll(c, "coding").await; }
             for i in c.sources.home.watch(c) { if let Some(p) = home_problem(&i) { found.insert((Kind::Cpu, i.str_of("id").into()), Now::Bad(p)); } }
+            for k in engine.told.keys().filter(|k| k.0 == Kind::Cpu && c.sources.home.too_soon(&k.1, now)) { found.entry(k.clone()).or_insert(Now::Unknown); }
         }
         if want.contains(&Kind::Disk) {
             let free = crate::sources::storage::free_bytes().unwrap_or(0) as f64 / 1e9;

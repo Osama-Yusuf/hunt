@@ -182,7 +182,7 @@ impl Scanner {
         let mut out = vec![];
         let mut hidden = Hidden::new();
         let mut users = HashMap::new();
-        for (pid, port, local, only) in found {
+        crate::util::aside(|| for (pid, port, local, only) in found {
             let Some(proc_) = t.get(&pid) else { continue };
             let command = proc_.name.clone();
             let rt = identify_runtime(&command);
@@ -200,7 +200,7 @@ impl Scanner {
             { e["orphan"] = json!(left_behind(proc_) && e["scriptPath"].as_str().is_some_and(|c| c != "/")); }
             if let Some(id) = run { e["run"] = json!(id); e["launcher"] = Value::Null; e["orphan"] = json!(false); }
             out.push(e);
-        }
+        });
         { let mut h = self.hidden.lock().unwrap(); *h = (std::mem::take(&mut h.1), hidden); }
         // forget pids that are gone
         self.activity.lock().unwrap().retain(|pid, _| t.contains_key(pid));

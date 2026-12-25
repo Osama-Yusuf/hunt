@@ -341,6 +341,7 @@ function showPane(name) {
   if (!btns.some(b => b.dataset.pane === name)) name = btns[0].dataset.pane;
   btns.forEach(b => b.classList.toggle('active', b.dataset.pane === name));
   document.querySelectorAll('.settings-pane').forEach(p => p.classList.toggle('active', p.dataset.pane === name));
+  if (name === 'alerts') HuntAlerts.note();
   try { localStorage.setItem(PANE_KEY, name); } catch {}
 }
 $('settingsNav').addEventListener('click', (e) => {
