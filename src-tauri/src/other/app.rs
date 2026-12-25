@@ -1,7 +1,7 @@
 //! The app around the page on Linux and Windows: one window with the system's own title bar.
 //! Closing it quits: there's no tray icon yet to bring it back from. There's no Touch ID to ask
 //! either, so the window opens unlocked; the API's key still goes to this window alone (auth.rs).
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder};
 
 fn demo_mode() -> bool { crate::migration::var("HUNT_DEMO").as_deref() == Ok("1") }
@@ -69,7 +69,7 @@ fn stop(msg: &str) -> ! {
 fn resources(app: Option<&AppHandle>) -> PathBuf {
     if let Some(p) = crate::migration::var_os("HUNT_RES") { return p.into(); }
     app.and_then(|a| a.path().resource_dir().ok()).filter(|r| r.join("public/index.html").exists())
-        .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().to_path_buf())
+        .unwrap_or_else(|| crate::util::repo())
 }
 
 fn start(res: PathBuf) {

@@ -208,7 +208,7 @@ fn resources(app: &AppHandle) -> std::path::PathBuf {
     if let Some(p) = crate::migration::var_os("HUNT_RES") { return p.into(); }
     match app.path().resource_dir() {
         Ok(r) if r.join("public/index.html").exists() => r,
-        _ => std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().to_path_buf(),
+        _ => crate::util::repo(),
     }
 }
 
@@ -245,7 +245,7 @@ fn start(res: std::path::PathBuf, desktop: bool) -> &'static crate::state::Ctx {
 /// `Hunt serve`: the backend alone, no window (tests, and a browser on localhost). No Touch ID
 /// here: whoever started it gets the key on stdout.
 pub fn serve() {
-    let res = crate::migration::var_os("HUNT_RES").map(Into::into).unwrap_or_else(|| std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().to_path_buf());
+    let res = crate::migration::var_os("HUNT_RES").map(Into::into).unwrap_or_else(|| crate::util::repo());
     let l = crate::server::bind().unwrap_or_else(|e| { eprintln!("Hunt: port {} is taken ({e})", crate::server::port()); std::process::exit(1) });
     println!("Hunt: open http://127.0.0.1:{}/__auth/{}", crate::server::port(), crate::auth::issue());
     tauri::async_runtime::block_on(async move { start(res, false); crate::server::serve(l).await });
