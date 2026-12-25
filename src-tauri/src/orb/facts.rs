@@ -17,11 +17,17 @@ const MAX_FACTS: usize = 60;
 pub struct Data { pub home: Value, pub ports: Value, pub coding: Value, pub limits: Value, pub containers: Value, pub machines: Value, pub jobs: Value, pub storage: Value, pub clean: Value, pub top: Value }
 
 #[derive(Debug, Clone)]
-pub struct Fact { pub area: &'static str, pub kind: String, pub name: String, pub text: String, pub sev: &'static str, pub show: Value, pub acts: Vec<Value>, pub bars: Vec<Value>, pub icon: Value, rank: u8 }
+pub struct Fact { pub area: &'static str, pub kind: String, pub name: String, pub text: String, pub sev: &'static str, pub show: Value, pub acts: Vec<Value>, pub bars: Vec<Value>, pub icon: Value, pub trend: Value, rank: u8 }
 
 impl Fact {
+    /// One a check adds after the first ones (look.rs)
+    pub fn new(area: &'static str, kind: &str, name: &str, text: String) -> Fact {
+        Fact { area, kind: kind.into(), name: clean(name, 70), text: clean(&text, 400), sev: "", show: Value::Null, acts: vec![], bars: vec![], icon: Value::Null, trend: Value::Null, rank: 0 }
+    }
+    /// Something running that a check can look at by its name
+    pub fn runs(&self) -> bool { self.area == "mac" && matches!(self.kind.as_str(), "app" | "process" | "system process") || matches!(self.kind.as_str(), "server" | "agent") }
     pub fn json(&self, i: usize) -> Value {
-        json!({ "id": format!("f{}", i + 1), "area": self.area, "kind": self.kind, "name": self.name, "text": self.text, "sev": self.sev, "show": self.show, "acts": self.acts, "bars": self.bars, "icon": self.icon })
+        json!({ "id": format!("f{}", i + 1), "area": self.area, "kind": self.kind, "name": self.name, "text": self.text, "sev": self.sev, "show": self.show, "acts": self.acts, "bars": self.bars, "icon": self.icon, "trend": self.trend })
     }
     /// The line the model reads
     pub fn line(&self, i: usize) -> String {
@@ -89,15 +95,17 @@ static TOPICS: LazyLock<Vec<(&'static str, Regex)>> = LazyLock::new(|| [
     ("storage", r"\b(disk|storage|space|full|files?|folders?|clean\w*|gb)\b"),
 ].into_iter().map(|(a, p)| (a, Regex::new(p).unwrap())).collect());
 static THIS_MAC: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\b(mac|macbook|pc|computer|laptop)\b").unwrap());
+pub(super) fn this_mac(q: &str) -> bool { THIS_MAC.is_match(&q.to_lowercase()) }
 static NTH: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\b(?:agent|machine)\s*#?(\d{1,2})\b").unwrap());
 // words that name an area or carry the question, never one thing in it
 const COMMON: &[&str] = &["agent", "agents", "server", "servers", "machine", "machines", "container", "containers", "docker", "slow", "claude", "codex", "opencode", "code", "node", "port", "ports",
-    "what", "when", "which", "with", "this", "that", "using", "much", "memory", "running", "should", "there", "have", "does", "production", "sync", "example", "clean", "caches", "helper", "home", "apps", "jobs", "from", "your", "stop", "back", "need", "needs", "first"];
+    "what", "when", "which", "with", "this", "that", "using", "much", "memory", "running", "should", "there", "have", "does", "production", "sync", "example", "clean", "caches", "helper", "home", "apps", "jobs", "from", "your", "stop", "back", "need", "needs", "first",
+    "check", "deep", "deeper", "deeply", "thing", "things", "look", "more", "again", "tell", "show", "find", "investigate", "explain", "about", "just", "only", "still", "really", "please", "know", "sure", "right", "good", "well"];
 
-fn words(s: &str) -> Vec<String> { s.to_lowercase().split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(String::from).collect() }
+pub(super) fn words(s: &str) -> Vec<String> { s.to_lowercase().split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(String::from).collect() }
 
 /// Does the question name this? All of its name, or a word of it that isn't a common one
-fn named(q: &[String], name: &str) -> bool {
+pub(super) fn named(q: &[String], name: &str) -> bool {
     let n = words(name);
     if n.is_empty() { return false; }
     let letters: usize = n.iter().map(|w| w.chars().count()).sum();
@@ -120,25 +128,27 @@ fn topics(q: &str, d: &Data) -> Vec<&'static str> {
     out
 }
 
-pub fn areas(q: &str, before: &str, d: &Data) -> Vec<&'static str> {
+/// `before`: the earlier questions, newest first. A chat goes on about the same thing, so what the
+/// last one that said something was about stays in, whatever word of the new one matches elsewhere.
+pub fn areas(q: &str, before: &[&str], d: &Data) -> Vec<&'static str> {
     let mut a = topics(q, d);
-    if a.is_empty() { a = topics(before, d); } // "and the other one?" goes on about the same thing
+    a.extend(before.iter().map(|b| topics(b, d)).find(|t| !t.is_empty()).unwrap_or_default());
     if a.is_empty() { a = vec!["mac", "ports", "agents", "containers"]; }
     AREAS.into_iter().filter(|x| a.contains(x)).collect()
 }
 
 // ── small words for numbers ──────────────────────────────────────────
-fn num(v: &Value) -> f64 { v.as_f64().unwrap_or(0.0) }
-fn pid(v: &Value) -> String { v.as_str().map(String::from).unwrap_or_else(|| v.to_string()) }
-fn mb(x: f64) -> String { if x < 1024.0 { format!("{} MB", x.round()) } else { format!("{:.1} GB", x / 1024.0) } }
+pub(super) fn num(v: &Value) -> f64 { v.as_f64().unwrap_or(0.0) }
+pub(super) fn pid(v: &Value) -> String { v.as_str().map(String::from).unwrap_or_else(|| v.to_string()) }
+pub(super) fn mb(x: f64) -> String { if x < 1024.0 { format!("{} MB", x.round()) } else { format!("{:.1} GB", x / 1024.0) } }
 /// To the same digits as the page (fmtBytes): 2.4 GB there is never "2 GB" here
 fn gb(b: f64) -> String {
     if b >= 1e12 { return format!("{:.2} TB", b / 1e12); }
     let (n, unit) = if b >= 1e9 || b <= 0.0 { (b / 1e9, "GB") } else if b >= 1e6 { (b / 1e6, "MB") } else { ((b / 1e3).round().max(1.0), "KB") };
     if n >= 100.0 { format!("{n:.0} {unit}") } else { format!("{} {unit}", (n * 10.0).round() / 10.0) }
 }
-fn rate(b: f64) -> String { if b >= 1e6 { format!("{:.1} MB/s", b / 1e6) } else { format!("{:.0} KB/s", b / 1e3) } }
-fn dur(ms: i64) -> String {
+pub(super) fn rate(b: f64) -> String { if b >= 1e6 { format!("{:.1} MB/s", b / 1e6) } else { format!("{:.0} KB/s", b / 1e3) } }
+pub(super) fn dur(ms: i64) -> String {
     let m = ms.max(0) / 60_000;
     if m < 1 { "under a minute".into() } else if m < 60 { format!("{m} min") } else if m < 1440 { format!("{} h", m / 60) } else { format!("{} d", m / 1440) }
 }
@@ -149,11 +159,11 @@ fn every(s: i64) -> String {
 }
 fn since(v: &Value, now: i64) -> String { v.as_i64().map(|t| dur(now - t)).unwrap_or_else(|| "a while".into()) }
 /// The last two parts of a folder: enough to know it by, without the whole path
-fn folder(p: &str) -> String { let v: Vec<&str> = p.split('/').filter(|s| !s.is_empty()).collect(); v[v.len().saturating_sub(2)..].join("/") }
+pub(super) fn folder(p: &str) -> String { let v: Vec<&str> = p.split('/').filter(|s| !s.is_empty()).collect(); v[v.len().saturating_sub(2)..].join("/") }
 fn ports_of(v: &Value) -> String { v.as_array().into_iter().flatten().map(|p| format!(":{p}")).collect::<Vec<_>>().join(" ") }
-fn join(parts: Vec<String>) -> String { parts.into_iter().filter(|p| !p.is_empty()).collect::<Vec<_>>().join(", ") }
-fn or(s: &str, other: &str) -> String { if s.is_empty() { other.into() } else { s.into() } }
-fn to(tab: &str, key: impl Into<String>) -> Value { json!({ "tab": tab, "key": key.into() }) }
+pub(super) fn join(parts: Vec<String>) -> String { parts.into_iter().filter(|p| !p.is_empty()).collect::<Vec<_>>().join(", ") }
+pub(super) fn or(s: &str, other: &str) -> String { if s.is_empty() { other.into() } else { s.into() } }
+pub(super) fn to(tab: &str, key: impl Into<String>) -> Value { json!({ "tab": tab, "key": key.into() }) }
 fn on_machine(m: &Value, tab: &str, key: impl Into<String>) -> Value { json!({ "tab": "machines", "machine": m["id"], "sub": tab, "key": key.into() }) }
 
 /// The programs a command line runs, never what it passes them: "cd ~/x && git pull" is "cd, git".
@@ -171,13 +181,16 @@ fn programs(cmd: &str) -> String {
 }
 
 /// One number to draw. `cpu` (percent of one core), `mem`, `net` and `size` compare with others like them; `share` is a percent of a whole
-fn bar(unit: &str, value: f64, label: String, rest: &str) -> Value { json!({ "unit": unit, "value": value.max(0.0), "label": label, "rest": clean(rest, 160) }) }
+pub(super) fn bar(unit: &str, value: f64, label: String, rest: &str) -> Value { json!({ "unit": unit, "value": value.max(0.0), "label": label, "rest": clean(rest, 160) }) }
 fn cpu_bar(cpu: f64, rest: &str) -> Value { bar("cpu", cpu, format!("{cpu:.0}%"), rest) }
 /// What a question is about: "mem", "net" or "cpu"
-pub fn measure(q: &str) -> &'static str {
+pub fn measure(q: &str) -> &'static str { measured(q).unwrap_or("cpu") }
+/// The same, or what the chat was about when the question doesn't say
+pub fn measure_in(q: &str, before: &str) -> &'static str { measured(q).unwrap_or_else(|| measure(before)) }
+fn measured(q: &str) -> Option<&'static str> {
     let w = words(&q.to_lowercase().replace("wi-fi", "wifi"));
     let has = |l: &[&str]| w.iter().any(|w| w == "ram" || l.iter().any(|x| w.starts_with(x))); // "program" isn't RAM
-    if has(&["memory", "leak", "swap"]) { "mem" } else if has(&["network", "wifi", "download", "upload"]) { "net" } else { "cpu" }
+    if has(&["memory", "leak", "swap"]) { Some("mem") } else if has(&["network", "wifi", "download", "upload"]) { Some("net") } else if has(&["cpu", "core", "busy", "processor"]) { Some("cpu") } else { None }
 }
 /// A process by what was asked about: its memory (MB), or else its CPU
 fn load(by: &str, cpu: f64, mem: f64, rest: Vec<String>) -> Value {
@@ -188,7 +201,7 @@ fn load(by: &str, cpu: f64, mem: f64, rest: Vec<String>) -> Value {
 fn busy(by: &str, cpu: f64, mem: f64, rest: Vec<String>) -> Vec<Value> { if by == "mem" || cpu >= 10.0 { vec![load(by, cpu, mem, rest)] } else { vec![] } }
 fn limit_bar(used: f64, l: &Value, more: &str) -> Value { bar("share", used, format!("{used:.0}%"), &format!("of its {} limit used{more}", l.str_of("label"))) }
 /// Which logo: an agent's or a runtime's name, or the app whose icon it is
-fn icon(s: &Value) -> Value { json!({ "agent": s["agent"], "runtime": s["runtime"], "color": s["runtimeColor"] }) }
+pub(super) fn icon(s: &Value) -> Value { json!({ "agent": s["agent"], "runtime": s["runtime"], "color": s["runtimeColor"] }) }
 
 struct Out { facts: Vec<Fact> }
 impl Out {
@@ -196,15 +209,16 @@ impl Out {
     fn unread(&mut self, area: &'static str, name: &str, tab: &str) { self.add(2, area, "not read yet", name, "Hunt hasn't finished reading these yet, so it can't say".into(), "", to(tab, ""), vec![]); }
     #[allow(clippy::too_many_arguments)]
     fn add(&mut self, rank: u8, area: &'static str, kind: &str, name: &str, text: String, sev: &'static str, show: Value, acts: Vec<Value>) {
-        self.facts.push(Fact { area, kind: kind.into(), name: clean(name, 70), text: clean(&text, 400), sev, show, acts, bars: vec![], icon: Value::Null, rank });
+        self.facts.push(Fact { area, kind: kind.into(), name: clean(name, 70), text: clean(&text, 400), sev, show, acts, bars: vec![], icon: Value::Null, trend: Value::Null, rank });
     }
     /// What the page draws for the fact just added. The same numbers as its line, never more than was sent
     fn draw(&mut self, bars: Vec<Value>, icon: Value) { if let Some(f) = self.facts.last_mut() { (f.bars, f.icon) = (bars, icon); } }
 }
 
-/// Everything the question needs, what it names and what Hunt already flagged first
-pub fn gather(q: &str, areas: &[&'static str], d: &Data, now: i64) -> Vec<Fact> {
-    let (low, w, asked) = (q.to_lowercase(), words(q), measure(q));
+/// Everything the question needs, what it names and what Hunt already flagged first. `before` is
+/// the last question and what its answer was about, so "it" finds the same thing again.
+pub fn gather(q: &str, before: &str, areas: &[&'static str], d: &Data, now: i64) -> Vec<Fact> {
+    let (low, w, asked) = (q.to_lowercase(), [words(q), words(before)].concat(), measure_in(q, before));
     let nth: Option<usize> = NTH.captures(&low).and_then(|c| c[1].parse().ok());
     let has = |a: &str| areas.contains(&a);
     let mut o = Out { facts: vec![] };
@@ -368,14 +382,14 @@ pub fn gather(q: &str, areas: &[&'static str], d: &Data, now: i64) -> Vec<Fact> 
     if has("mac") {
         let by = or(d.top.str_of("by"), "cpu"); // the ranking it came from
         let by = by.as_str();
-        for (i, g) in d.top["groups"].as_array().into_iter().flatten().filter(|g| !seen.contains(&pid(&g["pid"]))).take(10).enumerate() {
+        for (i, g) in d.top["groups"].as_array().into_iter().flatten().filter(|g| !seen.contains(&pid(&g["pid"]))).enumerate().filter(|(i, g)| *i < 10 || named(&w, basename(g.str_of("name")))) {
             let p = pid(&g["pid"]);
             let (area, kind, show) = match g.str_of("kind") { "server" => ("ports", "server", to("servers", format!("{p}:"))), "agent" => ("agents", "agent", to("coding", format!("g:{p}"))), "app" => ("mac", "app", to("apps", format!("a:{p}"))), "system" | "rest" => ("mac", "system process", to("home", by)), _ => ("mac", "process", to("home", by)) };
             let (cpu, mem, net) = (num(&g["cpu"]), if g["kind"] == "rest" { String::new() } else { mb(num(&g["mem"])) }, num(&g["rx"]) + num(&g["tx"]));
             let count = if num(&g["count"]) > 1.0 { format!("{} processes", num(&g["count"])) } else { String::new() };
             let split = format!("{} down, {} up", rate(num(&g["rx"])), rate(num(&g["tx"])));
             // the busiest few go before the long lists, which can fill what is sent
-            o.add(if i < 3 { 2 } else { 7 }, area, kind, basename(g.str_of("name")), join(vec![format!("CPU {cpu:.0}% of one core"), mem.clone(), if net > 0.0 { format!("network {} ({split})", rate(net)) } else { String::new() }, count.clone()]), "", show, vec![]);
+            o.add(if named(&w, basename(g.str_of("name"))) { 1 } else if i < 3 { 2 } else { 7 }, area, kind, basename(g.str_of("name")), join(vec![format!("CPU {cpu:.0}% of one core"), mem.clone(), if net > 0.0 { format!("network {} ({split})", rate(net)) } else { String::new() }, count.clone()]), "", show, vec![]);
             let b = match by {
                 "mem" if !mem.is_empty() => bar("mem", num(&g["mem"]), mem, &join(vec![format!("{cpu:.0}% CPU"), count])),
                 "net" => bar("net", net, rate(net), &split),
@@ -470,7 +484,7 @@ mod tests {
         let mut t = |k: &str| v[k].take();
         Data { home: t("home"), ports: t("ports"), coding: t("coding"), containers: t("containers"), machines: t("machines"), jobs: t("jobs"), storage: t("storage"), clean: t("storageClean"), ..Default::default() }
     }
-    fn ask(q: &str, d: &Data) -> (Vec<&'static str>, Vec<Fact>) { let a = areas(q, "", d); let f = gather(q, &a, d, NOW); (a, f) }
+    fn ask(q: &str, d: &Data) -> (Vec<&'static str>, Vec<Fact>) { let a = areas(q, &[], d); let f = gather(q, "", &a, d, NOW); (a, f) }
 
     #[test]
     fn a_question_only_takes_what_it_needs() {
@@ -480,13 +494,13 @@ mod tests {
         assert_eq!(ask("Which agents are waiting for me?", &d).0, ["agents"], "no machine is asked about");
         assert!(ask("why is my mac slow?", &d).1.iter().all(|f| matches!(f.area, "mac" | "ports" | "agents" | "storage")));
         assert_eq!(ask("anything wrong?", &d).0, ["mac", "ports", "agents", "containers"], "nothing says: the everyday ones");
-        assert_eq!(areas("and the other one?", "why did the backup job fail?", &d), ["jobs"], "a follow-up stays on the subject");
+        assert_eq!(areas("and the other one?", &["why did the backup job fail?"], &d), ["jobs"], "a follow-up stays on the subject");
     }
 
     #[test]
     fn a_machines_free_space_reads_as_on_its_page() {
         let d = Data { machines: json!({ "machines": [{ "id": "m", "name": "NAS", "status": "online", "snap": {}, "items": [{ "type": "disk", "severity": "warning", "value": 90.0, "free": 107_374_182_400_i64, "subject": { "mount": "/" } }] }] }), ..Default::default() };
-        assert!(gather("nas disk", &["machines"], &d, NOW).iter().any(|f| f.text == "disk 90% full, 100.0 GB left"));
+        assert!(gather("nas disk", "", &["machines"], &d, NOW).iter().any(|f| f.text == "disk 90% full, 100.0 GB left"));
     }
 
     #[test]
@@ -534,17 +548,17 @@ mod tests {
         d.jobs["jobs"][0]["program"] = json!("/bin/x --token abcdef123456 TOKEN=zzz");
         d.jobs["jobs"][10]["program"] = json!("sshpass -p qwertypw ssh h && FOO=barvalue /opt/x/run.sh zz; echo 'a;leakedpart'");
         d.jobs["jobs"][10]["name"] = d.jobs["jobs"][10]["program"].clone();
-        let all = gather("machine 4 gpu-box and jobs", &AREAS, &d, NOW).iter().enumerate().map(|(i, f)| f.line(i) + &f.json(i).to_string()).collect::<String>();
+        let all = gather("machine 4 gpu-box and jobs", "", &AREAS, &d, NOW).iter().enumerate().map(|(i, f)| f.line(i) + &f.json(i).to_string()).collect::<String>();
         assert!(all.contains("cron job: sshpass, run.sh, echo"));
         for s in ["k3x9Qe7LmPz2Vb", "abcdef123456", "zzz", "qwertypw", "barvalue", "leakedpart", "db-1.internal", "192.168.1.42"] { assert!(!all.contains(s), "{s}"); }
     }
 
     #[test]
     fn nothing_read_yet_is_not_nothing_there() {
-        let f = gather("agents ports disk jobs", &["ports", "agents", "jobs", "storage"], &Data { storage: json!({ "scan": { "at": 0 } }), ..Default::default() }, NOW);
+        let f = gather("agents ports disk jobs", "", &["ports", "agents", "jobs", "storage"], &Data { storage: json!({ "scan": { "at": 0 } }), ..Default::default() }, NOW);
         assert!(f.iter().all(|x| x.text.contains("yet")) && f.len() == 4, "{f:?}");
         let d = Data { jobs: json!({ "jobs": [{ "name": "a", "lastExit": -15, "loaded": null }, { "name": "b", "lastExit": 2, "loaded": true }] }), ..Default::default() };
-        let f = gather("jobs", &["jobs"], &d, NOW);
+        let f = gather("jobs", "", &["jobs"], &d, NOW);
         assert_eq!([45, 900, 5400, 7200, 129_600, 86_400].map(every), ["every 45 seconds", "every 15 min", "every 90 min", "every 2 h", "every 36 h", "every 1 d"]);
         assert_eq!(f.iter().map(|x| (x.name.as_str(), x.sev)).collect::<Vec<_>>(), [("b", "warning"), ("a", "")]);
         assert!(f[1].text.contains("state unknown") && f[1].text.contains("signal"));
@@ -555,7 +569,7 @@ mod tests {
         let d = Data { limits: json!({ "tools": [{ "tool": "Codex", "stale": true, "limits": [{ "label": "weekly", "used": 40 }] }] }),
             machines: json!({ "machines": [{ "id": "m", "name": "box", "status": "online", "snap": { "uptime": 0 } }] }),
             top: json!({ "by": "mem", "groups": [{ "pid": 1, "kind": "agent", "name": "claude", "cpu": 1, "mem": 9 }, { "pid": 2, "kind": "rest", "name": "x", "cpu": 1, "mem": 0, "rx": 2e6, "tx": 2e6 }] }), ..Default::default() };
-        let f = gather("agents and machines", &["mac", "agents", "machines"], &d, NOW);
+        let f = gather("agents and machines", "", &["mac", "agents", "machines"], &d, NOW);
         let one = |k: &str| f.iter().find(|x| x.kind == k).unwrap_or_else(|| panic!("no {k}: {f:?}"));
         assert!(one("plan limit").text.contains("not live"));
         assert!(!one("remote machine").text.contains("up "));
@@ -570,7 +584,7 @@ mod tests {
     fn what_is_drawn_is_what_was_sent() {
         let mut d = demo();
         d.top = json!({ "by": "mem", "groups": [{ "pid": "1", "kind": "app", "hasIcon": true, "name": "Chrome", "cpu": 21, "mem": 10752, "count": 60 }] });
-        let f = gather("why is my mac slow, which machine, container, disk and limit?", &AREAS, &d, NOW);
+        let f = gather("why is my mac slow, which machine, container, disk and limit?", "", &AREAS, &d, NOW);
         for x in &f { for b in &x.bars {
             let v = num(&b["value"]);
             assert!(v.is_finite() && (b["unit"] != "share" || v <= 100.0), "{x:?}");
@@ -583,7 +597,7 @@ mod tests {
         d.top = json!({ "by": "net", "groups": [{ "pid": "1", "kind": "process", "name": "curl", "cpu": 1, "mem": 9, "rx": 3e6, "tx": 2e6 }] });
         d.ports = json!([{ "pid": "9", "port": 4000, "procName": "api", "cpu": 40, "health": "failing: HTTP 500", "orphan": true }]);
         d.limits = json!({ "tools": [{ "tool": "Codex", "stale": true, "limits": [{ "label": "weekly", "used": 40 }] }] });
-        let f = gather("what uses my network, and is a server down?", &["mac", "ports", "agents"], &d, NOW);
+        let f = gather("what uses my network, and is a server down?", "", &["mac", "ports", "agents"], &d, NOW);
         let one = |n: &str| f.iter().find(|x| x.name.starts_with(n)).unwrap_or_else(|| panic!("no {n}"));
         assert!(one("Codex").bars[0].str_of("rest").contains("not live"), "an old reading says so");
         for n in ["curl", "api", "Codex"] { for part in one(n).bars[0].str_of("rest").split(", ") { assert!(one(n).text.contains(part), "{part} wasn't sent: {}", one(n).text); } }
@@ -596,7 +610,7 @@ mod tests {
         let mut d = demo();
         d.top = json!({ "by": "cpu", "groups": [{ "pid": "1", "kind": "app", "name": "Chrome", "cpu": 210, "mem": 10752 }] });
         d.ports = (0..80).map(|i| json!({ "pid": i.to_string(), "port": 4000 + i, "procName": "api", "health": "ok" })).collect();
-        let f = gather("why is my mac slow", &["mac", "ports"], &d, NOW);
+        let f = gather("why is my mac slow", "", &["mac", "ports"], &d, NOW);
         assert!(f.len() == MAX_FACTS && f.iter().any(|x| x.name == "Chrome"));
     }
 
@@ -607,7 +621,7 @@ mod tests {
         procs.push(p("postgres", 1.0, 22.0));
         let d = Data { machines: json!({ "machines": [{ "id": "m", "name": "Steve", "status": "online", "snap": { "processes": procs } }] }),
             containers: json!({ "containers": [{ "id": "a", "name": "pg", "state": "running", "stats": { "cpu": 3, "mem": 9000 } }] }), ..Default::default() };
-        let unit = |q: &str, n: &str| gather(q, &["machines", "containers"], &d, NOW).iter().find(|f| f.name.starts_with(n)).and_then(|f| f.bars.first().map(|b| b.str_of("unit").to_string()));
+        let unit = |q: &str, n: &str| gather(q, "", &["machines", "containers"], &d, NOW).iter().find(|f| f.name.starts_with(n)).and_then(|f| f.bars.first().map(|b| b.str_of("unit").to_string()));
         assert_eq!(unit("what uses the most memory on Steve?", "postgres"), Some("mem".into()), "sent though it's the quietest");
         assert_eq!(unit("which container uses the most memory?", "pg"), Some("mem".into()));
         assert_eq!(["Which program is slow?", "how much RAM?", "is my Wi-Fi busy"].map(measure), ["cpu", "mem", "net"]);

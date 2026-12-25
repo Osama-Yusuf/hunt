@@ -1,7 +1,7 @@
 {
   "identifier": "page",
-  "description": "Hunt's own page (served on localhost) may move its window by the title bar, and nothing else",
+  "description": "Hunt's own page (served on localhost) may move its window by the title bar and zoom it with a double click, and nothing else",
   "windows": ["main"],
   "remote": { "urls": ["http://localhost:*/*", "http://127.0.0.1:*/*"] },
-  "permissions": ["core:window:allow-start-dragging"]
+  "permissions": ["core:window:allow-start-dragging", "core:window:allow-internal-toggle-maximize"]
 }

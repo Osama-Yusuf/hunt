@@ -26,7 +26,7 @@
 
 .orb-panel {
   position: fixed; z-index: 98; right: var(--page-gutter); top: calc(var(--titlebar-height) + var(--nav-height, 60px) + 6px);
-  width: min(440px, calc(100vw - 2 * var(--page-gutter))); max-height: calc(100vh - var(--titlebar-height) - var(--nav-height, 60px) - 96px); /* clear of the selection bar and the dock */
+  width: min(452px, calc(100vw - 2 * var(--page-gutter))); max-height: calc(100vh - var(--titlebar-height) - var(--nav-height, 60px) - 96px); /* clear of the selection bar and the dock */
   display: flex; flex-direction: column; overflow: hidden; border-radius: 14px; border: 1px solid var(--border); background: var(--bg-modal);
   box-shadow: 0 18px 50px rgb(0 0 0 / .38); transform-origin: calc(100% - 18px) 0; animation: orbIn .18s cubic-bezier(.2,.8,.2,1);
 }
@@ -40,7 +40,8 @@ html[data-theme="light"] .orb-panel { box-shadow: 0 18px 50px rgb(0 0 0 / .16); 
 .orb-thread { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 14px; outline: none; }
 .orb-panel :is(h3, p, ul, ol) { margin: 0; }
 
-.orb-start h3 { font-size: .74rem; font-weight: 550; color: var(--text-dim); padding: 0 10px 6px; }
+.orb-start .orb-moons { margin: 4px 0 18px; }
+.orb-start h3 { font-size: .78rem; font-weight: 500; color: var(--text-dim); padding: 0 10px 6px; }
 .orb-ask { display: flex; align-items: center; gap: 10px; width: 100%; padding: 9px 10px; border: 0; border-radius: 9px; background: none; color: var(--text); font: inherit; font-size: .85rem; text-align: left; cursor: pointer; }
 .orb-ask:hover { background: var(--bg-hover); }
 .orb-ask span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
@@ -55,11 +56,44 @@ html[data-theme="light"] .orb-ask[data-sev="warning"] em { color: #b45309; }
 .orb-gate { flex: none; padding: 14px; border-top: 1px solid var(--border-row); }
 .orb-thread .ehero { margin: 0 auto 8px; }
 
-.orb-turn + .orb-turn { margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--border-row); }
-.orb-q { font-size: .8rem; font-weight: 550; line-height: 1.45; color: var(--text-muted); overflow-wrap: anywhere; }
-.orb-answer { margin-top: 6px; display: grid; gap: 9px; font-size: .86rem; line-height: 1.55; overflow-wrap: anywhere; }
+/* the chat: what you asked on the right, what Hunt says on the page itself. Older ones fold to a line */
+.orb-turn + .orb-turn { margin-top: 22px; }
+.orb-turn.is-folded + .orb-turn.is-folded { margin-top: 2px; }
+.orb-q { display: flex; justify-content: flex-end; }
+.orb-q button { display: grid; gap: 1px; max-width: 86%; min-width: 0; padding: 7px 13px; border: 0; border-radius: 15px 15px 4px 15px; background: var(--bg-hover); color: var(--text); font: inherit; font-size: .84rem; font-weight: 500; line-height: 1.45; text-align: left; overflow-wrap: anywhere; cursor: pointer; }
+.orb-q button:disabled { cursor: default; }
+.orb-q small { display: none; }
+.is-folded .orb-q button { width: 100%; max-width: none; margin: 0 -8px; width: calc(100% + 16px); padding: 7px 8px; border-radius: 9px; background: none; font-size: .8rem; font-weight: 400; color: var(--text-dim); }
+.is-folded .orb-q button:hover { background: var(--bg-hover); }
+.is-folded .orb-q :is(span, small) { display: block; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.is-folded .orb-q small { font-size: .84rem; color: var(--text-muted); }
+.is-folded > :is(.orb-looks, .orb-said) { display: none; }
+
+/* the trail: each check is a star, joined to the one before it */
+.orb-looks { margin-top: 12px; display: grid; grid-template-rows: auto 0fr; transition: grid-template-rows .34s cubic-bezier(.3,.7,.2,1); }
+.orb-looks.is-open { grid-template-rows: auto 1fr; }
+.orb-looks ol { list-style: none; min-height: 0; padding: 0; overflow: hidden; }
+.orb-looks li { position: relative; display: flex; align-items: center; gap: 10px; height: 28px; padding-left: 32px; font-size: .8rem; color: var(--text-muted); animation: orbStep .4s both; }
+.orb-looks li svg { position: absolute; left: 0; top: -14px; width: 26px; height: 28px; overflow: visible; }
+.orb-looks li line { stroke: color-mix(in srgb, var(--brand) 45%, transparent); stroke-width: 1; stroke-dasharray: 1; animation: orbDraw .45s ease-out both; }
+.orb-looks li.is-first svg { display: none; }
+.orb-looks li > i { position: absolute; left: var(--x); top: 50%; width: 7px; height: 7px; margin: -3.5px; border-radius: 50%; background: color-mix(in srgb, var(--brand) 62%, #fff3df); box-shadow: 0 0 0 3px var(--bg-modal); }
+html[data-theme="light"] .orb-looks li > i { background: var(--brand); }
+.orb-looks li.is-on > i::after { content: ''; position: absolute; inset: -4px; border-radius: 50%; border: 1px solid var(--brand); animation: orbRing 1.5s ease-out infinite; }
+.orb-looks li span { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.orb-looks li em { margin-left: auto; flex: none; max-width: 55%; font-style: normal; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; animation: orbStep .4s; }
+.orb-looks li em:empty { display: none; }
+.orb-looked { display: flex; align-items: center; gap: 8px; width: fit-content; padding: 2px 0; border: 0; background: none; color: var(--text-dim); font: inherit; font-size: .76rem; cursor: pointer; }
+.orb-looked:hover { color: var(--text); }
+.orb-looked span { display: flex; gap: 4px; } .orb-looked i { width: 4px; height: 4px; border-radius: 50%; background: color-mix(in srgb, var(--brand) 70%, transparent); }
+.orb-looked i:nth-child(even) { transform: translateY(-3px); } .orb-looked i:nth-child(3n) { transform: translateY(2px); }
+@keyframes orbStep { from { opacity: 0; } }
+@keyframes orbDraw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+@keyframes orbRing { from { transform: scale(.5); opacity: 1; } to { transform: scale(1.5); opacity: 0; } }
+
+.orb-answer { margin-top: 10px; display: grid; gap: 9px; font-size: .86rem; line-height: 1.55; overflow-wrap: anywhere; }
 .orb-answer { color: var(--text-muted); } .orb-answer b { color: var(--text); font-weight: 600; }
-.orb-lead { color: var(--text); font-size: 1.06rem; font-weight: 600; line-height: 1.4; letter-spacing: -.005em; text-wrap: pretty; } .orb-lead b { font-weight: 700; }
+.orb-lead { color: var(--text); font-size: 1.12rem; font-weight: 600; line-height: 1.38; letter-spacing: -.005em; text-wrap: pretty; } .orb-lead b { font-weight: 700; }
 .orb-answer ul { padding: 0; list-style: none; display: grid; gap: 6px; }
 .orb-answer li { position: relative; padding-left: 14px; }
 .orb-answer li::before { content: ''; position: absolute; left: 2px; top: .62em; width: 5px; height: 5px; border-radius: 50%; background: var(--text-dim); }
@@ -68,34 +102,68 @@ html[data-theme="light"] .orb-ask[data-sev="warning"] em { color: #b45309; }
 .orb-tip { margin-top: 8px !important; padding: 8px 11px; border-radius: 9px; font-size: .8rem; line-height: 1.5; background: color-mix(in srgb, var(--yellow) 10%, transparent); }
 .orb-wait { margin-top: 8px; font-size: .82rem; color: var(--text-dim); }
 
-.orb-facts { list-style: none; margin: 14px 0 0 !important; padding: 0; display: grid; gap: 2px; }
+/* shares of a whole: a moon with that much of its face lit */
+.orb-phase { flex: none; width: 58px; height: 58px; overflow: visible; }
+.orb-phase > circle { fill: color-mix(in srgb, var(--text) 9%, var(--bg-modal)); }
+.orb-phase path { fill: color-mix(in srgb, var(--brand) 55%, #fff1da); }
+.orb-phase g circle { fill: color-mix(in srgb, var(--brand) 60%, #50301c); opacity: .2; }
+.orb-phase.is-full path { fill: var(--red); }
+html[data-theme="light"] .orb-phase:not(.is-full) path { fill: color-mix(in srgb, var(--brand) 62%, #ffe3b8); }
+.orb-moons { display: flex; justify-content: space-around; gap: 8px; margin: 18px 0 4px; }
+.orb-dial { display: grid; justify-items: center; gap: 9px; min-width: 0; flex: 1 1 0; padding: 8px 4px; border: 0; border-radius: 12px; background: none; color: var(--text); font: inherit; text-align: center; }
+.orb-dial > span { display: grid; min-width: 0; max-width: 100%; }
+:is(.orb-dial, .orb-planet) strong { font-size: .92rem; font-weight: 600; line-height: 1.3; font-variant-numeric: tabular-nums; }
+:is(.orb-dial, .orb-planet) b { max-width: 100%; font-size: .76rem; font-weight: 400; color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+button:is(.orb-dial, .orb-planet, .orb-past) { cursor: pointer; }
+button.orb-dial .orb-phase { transition: transform .5s cubic-bezier(.2,.8,.2,1); }
+button.orb-dial:hover .orb-phase { transform: rotate(-14deg) scale(1.05); }
+
+/* amounts of one kind: planets on one arc, as big as their share of the biggest */
+.orb-planets { position: relative; display: grid; grid-template-columns: repeat(var(--n), minmax(0, 1fr)); margin: 18px 0 6px; }
+.orb-planets > svg { position: absolute; left: 0; top: 22px; width: 100%; height: 40px; }
+.orb-planets > svg path { fill: none; stroke: color-mix(in srgb, var(--text) 16%, transparent); stroke-width: 1; vector-effect: non-scaling-stroke; }
+.orb-planet { position: relative; display: grid; justify-items: center; align-content: start; min-width: 0; padding: 0 3px 4px; border: 0; background: none; color: var(--text); font: inherit; text-align: center; }
+.orb-globe { display: grid; place-items: center; height: 84px; margin-bottom: 8px; transform: translateY(var(--y)); }
+.orb-globe > i { display: grid; place-items: center; width: var(--d); height: var(--d); border-radius: 50%; --c: var(--accent); background: radial-gradient(circle at 32% 26%, color-mix(in srgb, var(--c) 62%, #fff), var(--c) 46%, color-mix(in srgb, var(--c) 62%, #10131c)); box-shadow: 0 0 0 4px var(--bg-modal); transition: transform .5s cubic-bezier(.2,.8,.2,1); }
+.orb-globe.is-red > i { --c: var(--red); }
+.orb-globe .orb-ico { width: 24px; height: 24px; } .orb-globe span.orb-ico { filter: brightness(0) invert(1); }
+button.orb-planet:hover .orb-globe > i { transform: scale(1.07); }
+
+/* the past: one line that ends where it is now */
+.orb-past { display: grid; gap: 4px; width: 100%; margin: 16px 0 4px; padding: 0; border: 0; background: none; color: var(--text); font: inherit; text-align: left; }
+.orb-past .orb-name em { font-style: normal; font-size: .76rem; color: var(--text-dim); }
+.orb-line { position: relative; display: block; height: 62px; margin-right: 5px; }
+.orb-line svg { display: block; width: 100%; height: 100%; overflow: visible; }
+.orb-line .is-under { fill: color-mix(in srgb, var(--accent) 11%, transparent); }
+.orb-line .is-over { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; vector-effect: non-scaling-stroke; }
+.orb-line > i { position: absolute; right: -4px; width: 9px; height: 9px; margin-top: -4.5px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 2px var(--bg-modal); }
+.orb-ends { display: flex; justify-content: space-between; font-size: .8rem; font-variant-numeric: tabular-nums; color: var(--text-muted); } .orb-ends strong { color: var(--text); font-weight: 600; }
+
+.orb-facts { list-style: none; margin: 12px 0 0 !important; padding: 0; display: grid; gap: 2px; }
 .orb-fact { min-width: 0; margin: 0 -8px; padding: 0 8px; border-radius: 9px; }
 .orb-fact:has(button.orb-what:hover) { background: var(--bg-hover); }
 .orb-what { width: 100%; display: flex; align-items: flex-start; gap: 10px; padding: 8px 0; border: 0; background: none; color: var(--text); font: inherit; text-align: left; }
 button.orb-what { cursor: pointer; }
-.orb-body { flex: 1; min-width: 0; display: grid; gap: 6px; }
+.orb-body { flex: 1; min-width: 0; display: grid; gap: 2px; }
 .orb-name { display: flex; align-items: baseline; gap: 8px; min-width: 0; line-height: 20px; }
 .orb-name b { min-width: 0; font-size: .85rem; font-weight: 550; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .orb-name strong { margin-left: auto; flex: none; font-size: .85rem; font-weight: 600; font-variant-numeric: tabular-nums; }
-.orb-what small { font-size: .76rem; line-height: 1.4; color: var(--text-muted); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
-.is-line .orb-body { gap: 2px; }
-/* the rest of the numbers wait for Details, except why something is flagged */
-.orb-turn:not(:has(> .orb-more[open])) :is(.is-extra, .is-bar:not([data-sev], .is-share) small) { display: none; }
+.orb-what small { font-size: .77rem; line-height: 1.4; color: var(--text-muted); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
 .orb-ico { flex: none; width: 20px; height: 20px; display: grid; place-items: center; color: var(--text-muted); object-fit: contain; }
+[data-sev="critical"] .orb-ico { color: var(--red); } [data-sev="warning"] .orb-ico { color: var(--yellow); }
 .orb-acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
 .orb-fact .orb-acts { margin: 0 0 8px 30px; }
-/* one hue for how much; red only for what Hunt itself flagged, or a whole that's nearly full */
-.orb-track { display: block; height: 4px; border-radius: 2px 4px 4px 2px; background: color-mix(in srgb, var(--text) 9%, transparent); overflow: hidden; }
-.orb-track i { display: block; height: 100%; border-radius: 0 4px 4px 0; background: var(--accent); }
-.orb-track.is-full i, [data-sev="critical"]:not(.is-line) .orb-track i { background: var(--red); }
-.is-line[data-sev="critical"] .orb-ico { color: var(--red); } .is-line[data-sev="warning"] .orb-ico { color: var(--yellow); }
-.orb-minis { display: grid; grid-template-columns: repeat(auto-fit, minmax(86px, 1fr)); gap: 6px 12px; padding: 2px 0; }
-.orb-minis > span { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 3px 6px; align-items: baseline; }
-.orb-minis small { -webkit-line-clamp: 1; font-size: .7rem; } .orb-minis em { font-style: normal; font-size: .72rem; font-weight: 600; font-variant-numeric: tabular-nums; }
-.orb-minis .orb-track { grid-column: 1 / -1; height: 4px; }
-/* the bars grow once, when the answer lands */
-.orb-turn:last-child .orb-facts .orb-track i { animation: orbGrow .5s cubic-bezier(.2,.8,.2,1); transform-origin: left; }
-@keyframes orbGrow { from { transform: scaleX(0); } }
+.orb-minis { display: flex; flex-wrap: wrap; gap: 8px 16px; padding: 6px 0 4px; }
+.orb-minis > span { display: flex; align-items: center; gap: 7px; } .orb-minis > span > span { display: grid; }
+.orb-minis .orb-phase { width: 26px; height: 26px; }
+.orb-minis small { -webkit-line-clamp: 1; font-size: .72rem; line-height: 1.2; } .orb-minis em { font-style: normal; font-size: .8rem; font-weight: 600; line-height: 1.2; font-variant-numeric: tabular-nums; }
+
+/* once, when the answer lands: planets come in along their arc, the line draws itself */
+.is-new .orb-planets > svg path { stroke-dasharray: 1; animation: orbDraw .8s ease-out both; }
+.is-new .orb-globe > i { animation: orbArrive .95s cubic-bezier(.16,.9,.25,1) both; animation-delay: calc(var(--i) * 90ms); }
+.is-new .orb-line .is-over { stroke-dasharray: 1; animation: orbDraw 1.1s cubic-bezier(.4,.1,.2,1) both; }
+.is-new .orb-line :is(.is-under) { animation: orbStep .7s .6s both; } .is-new .orb-line > i { animation: orbStep .3s 1s both; }
+@keyframes orbArrive { from { transform: translateX(70px) scale(.2); opacity: 0; } }
 
 .orb-error { margin-top: 10px; padding: 11px 13px; border-radius: 10px; border: 1px solid color-mix(in srgb, var(--red) 30%, transparent); background: color-mix(in srgb, var(--red) 6%, transparent); font-size: .82rem; line-height: 1.5; overflow-wrap: anywhere; }
 .orb-error p { color: var(--text-muted); }
@@ -106,9 +174,10 @@ button.orb-what { cursor: pointer; }
 .orb-more summary:hover { color: var(--text); }
 .orb-more p { margin: 6px 0 !important; }
 .orb-panel pre { max-height: 200px; margin: 6px 0; overflow: auto; padding: 9px 11px; border-radius: 8px; border: 1px solid var(--border-row); background: var(--bg-deep); color: var(--text-muted); font: .7rem/1.55 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
-.orb-next { margin: 12px -10px 0; }
-.orb-next .orb-ask { padding: 7px 10px; font-size: .82rem; color: var(--text-muted); } .orb-next .orb-ask:hover { color: var(--text); }
-.orb-next .orb-ask::after { content: '\203a'; font-size: 1.1rem; line-height: 1; color: var(--text-dim); }
+.orb-next { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 16px; }
+.orb-chip { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; padding: 5px 11px; border: 1px solid var(--border); border-radius: 14px; background: none; color: var(--text-muted); font: inherit; font-size: .78rem; line-height: 1.4; text-align: left; cursor: pointer; transition: color .15s, border-color .15s; }
+.orb-chip:hover { color: var(--text); border-color: color-mix(in srgb, var(--brand) 55%, transparent); }
+.orb-chip.is-dig { color: var(--text); } .orb-chip svg { flex: none; color: var(--brand); transition: transform .6s cubic-bezier(.2,.8,.2,1); } .orb-chip:hover svg { transform: rotate(90deg); }
 
 .orb-foot { padding: 4px 12px 12px; }
 .orb-foot .aw-bar textarea { padding-left: 9px; }
@@ -120,10 +189,11 @@ button.orb-what { cursor: pointer; }
 .orb-area svg { opacity: .25; }
 .orb-area[aria-pressed="true"] { color: var(--text); background: var(--bg-hover); }
 .orb-area[aria-pressed="true"] svg { opacity: 1; color: var(--accent); }
+.orb-review .orb-wait { margin-top: 10px; font-size: .76rem; }
 .orb-review pre { max-height: 170px; margin: 8px 0 10px; }
 .orb-panel :is(button, summary, pre):focus-visible { outline: 2px solid var(--brand); outline-offset: -2px; }
 .orb-live { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 @media (prefers-reduced-motion: reduce) {
-  .orb-panel, .orb-turn .orb-facts .orb-track i { animation: none !important; } .moon i { transition: none; }
+  .orb-panel, .orb-panel * { animation: none !important; transition: none !important; } .moon i { transition: none; }
   [data-moon="thinking"] .moon i { animation: none; transform: translateX(0) scaleX(.5); }
 }
