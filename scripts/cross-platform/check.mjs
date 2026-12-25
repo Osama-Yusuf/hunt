@@ -6,6 +6,7 @@ import { appendFileSync, mkdirSync, mkdtempSync, openSync, realpathSync, rmSync,
 import { homedir, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { openPage } from './browser.mjs';
+import { next } from './hunt.mjs';
 import { jobs } from './jobs.mjs';
 import { sessions } from './sessions.mjs';
 import * as windows from './windows.mjs';
@@ -19,7 +20,7 @@ const sh = c => (win ? execFileSync('powershell', ['-NoProfile', '-Command', c])
 const num = c => { const s = sh(c), n = parseFloat(s); if (Number.isNaN(n)) throw new Error(`${c}: ${s}`); return n; };
 
 const rows = [];
-const check = (what, hunt, theirs, tool, ok) => { rows.push([ok ? 'ok' : 'MISS', what, hunt, theirs, tool]); if (!ok) process.exitCode = 1; };
+const check = (what, hunt, theirs, tool, ok) => { rows.push([ok ? 'ok' : 'MISS', what, hunt, theirs, tool]); next(`${ok ? 'ok' : 'MISS'}: ${what}`); if (!ok) process.exitCode = 1; };
 const socket = headers => new Promise(r => { const w = new WebSocket(`ws://127.0.0.1:${PORT}/`, { headers }); w.onopen = () => { w.close(); r('open'); }; w.onerror = () => r('refused'); });
 const near = (what, hunt, theirs, tool, slack) => check(what, hunt == null ? 'nothing' : hunt.toFixed(1), theirs.toFixed(1), tool, hunt != null && Math.abs(hunt - theirs) <= slack);
 
@@ -38,8 +39,9 @@ const pid = child.pid;
 // what `ng serve` and webpack do: on Linux the title replaces the process's name
 const titled = spawn(process.execPath, ['-e', `process.title = 'ng serve'; require('http').createServer((q, r) => r.end()).listen(${TITLED}, '127.0.0.1')`], { cwd: project, stdio: 'ignore' });
 await sleep(1500);
-if (win) windows.prepare();
+if (win) { next('a tmux session in WSL'); windows.prepare(); }
 
+next('start Hunt');
 const hunt = spawn(bin, ['serve'], { env: { ...process.env, HUNT_DATA: data, HUNT_PORT: String(PORT) } });
 hunt.stderr.on('data', d => process.stderr.write(d));
 const link = await new Promise((ok, no) => {
@@ -54,6 +56,7 @@ try {
   const cookie = (await fetch(link, { redirect: 'manual' })).headers.getSetCookie().map(c => c.split(';')[0]).join('; ');
   const headers = { cookie, origin: base, 'content-type': 'application/json' };
   const api = async (path, body) => { const r = await fetch(base + path, { headers, ...(body && { method: 'POST', body: JSON.stringify(body) }) }); if (!r.ok) throw new Error(`${path}: ${r.status} ${await r.text()}`); return r.json(); };
+  next('the API and its key');
   const ping = JSON.stringify(await api('/api/ping'));
   check('answers', ping, '{"ok":true}', 'expected', ping === '{"ok":true}');
   // nothing on the API or the socket answers without the key, or with a wrong one (ping, which only says Hunt runs, is open)
@@ -67,6 +70,7 @@ try {
   check('WebSocket with the key', await socket(headers), 'open', 'expected', await socket(headers) === 'open');
 
   // a page on the socket is what makes Hunt scan
+  next('wait for the first scan');
   const home = [], source = {};
   const ws = new WebSocket(`ws://127.0.0.1:${PORT}/`, { headers });
   ws.onmessage = e => { const m = JSON.parse(e.data); if (m.type === 'source') source[m.id] = m.data; if (m.type === 'source' && m.id === 'home') home.push(m.data.vitals); };
@@ -76,6 +80,7 @@ try {
   await sleep(3000);
 
   // ports
+  next('ports');
   const renamed = (await api('/api/ports')).ports.find(p => p.port === TITLED);
   check('a Node server that renamed itself', renamed ? `${renamed.runtime}, ${renamed.pid}` : 'not listed', `node, ${titled.pid}`, 'how it was started', renamed?.runtime === 'node' && renamed.pid === String(titled.pid));
   const listed = win ? num(`(Get-NetTCPConnection -State Listen -LocalPort ${OURS}).OwningProcess`) : num(`ss -Hltnp 'sport = :${OURS}' | sed 's/.*pid=//;s/,.*//'`);
@@ -87,6 +92,7 @@ try {
     : sh(`ss -Hltnp | awk '{n=split($4,a,":"); while (match($0,/pid=[0-9]+/)) {print substr($0,RSTART+4,RLENGTH-4)":"a[n]; $0=substr($0,RSTART+RLENGTH)}}'`)).split(/\s+/));
   check('every port listed is open', `${mine.length} listed`, `${mine.filter(m => theirs.has(m)).length} found`, win ? 'Get-NetTCPConnection' : 'ss', mine.every(m => theirs.has(m)));
 
+  next('CPU');
   // CPU over the same seconds: the process, and the whole computer
   const cpuTime = () => win ? num(`(Get-Process -Id ${pid}).TotalProcessorTime.TotalMilliseconds`) : num(`awk '{print ($14+$15)*10}' /proc/${pid}/stat`);
   home.length = 0;
@@ -111,6 +117,7 @@ try {
   near('whole computer CPU, %', home.length ? mean(home.map(v => v.machine.cpu).filter(v => v != null)) : null, wholeCpu, win ? 'typeperf' : 'vmstat', 12);
 
   // memory
+  next('memory');
   const top = (await api('/api/sources/home/top', { by: 'mem' })).groups.find(g => g.pid == pid);
   const mem = win ? num(`(Get-CimInstance Win32_PerfRawData_PerfProc_Process -Filter 'IDProcess=${pid}').WorkingSetPrivate / 1MB`) : num(`awk '/^Anonymous:/{print $2/1024}' /proc/${pid}/smaps_rollup`);
   near('its memory, MB', top?.mem, mem, win ? 'WorkingSetPrivate counter' : 'smaps_rollup Anonymous', Math.max(8, mem * 0.08));
@@ -124,6 +131,7 @@ try {
   check('Storage, not ready', String(no.status), '404', 'expected', no.status === 404);
 
   mkdirSync(shots, { recursive: true });
+  next('the page');
   const page = await openPage(link, shots);
   const seen = await page.tour();
   const TABS = win ? 'home servers sessions containers apps coding jobs' : 'home servers sessions containers coding jobs';
@@ -132,11 +140,18 @@ try {
   check('script errors in the page', seen.errors.join(' | ') || 'none', 'none', 'expected', !seen.errors.length);
   check('our server on the page', seen.ports.some(p => p.includes(String(OURS))) ? 'listed' : 'missing', 'listed', 'expected', seen.ports.some(p => p.includes(String(OURS))));
   check('arrow keys in a row menu', seen.arrows ? 'move' : 'stuck', 'move', 'expected', seen.arrows);
+  if (!win) next('sessions');
   if (!win) await sessions({ api, check, project, url: `ws://127.0.0.1:${PORT}/`, headers, page });
-  if (win) { await windows.apps({ source, check, base, headers, data }); await windows.jobs({ source, check, base, headers, data, page }); await windows.sessions({ ws, source, check, base, headers, page }); }
+  if (win) {
+    next('apps'); await windows.apps({ source, check, base, headers, data });
+    next('jobs'); await windows.jobs({ source, check, base, headers, data, page });
+    next('sessions'); await windows.sessions({ ws, source, check, base, headers, page });
+  }
+  if (!win) next('jobs');
   if (!win) await jobs({ api, check, data, url: `ws://127.0.0.1:${PORT}/`, headers, page });
   await page.close();
 
+  next('stop');
   // stop: only the process that was picked
   const stale = await fetch(`${base}/api/kill/${pid}?started=1000`, { method: 'POST', headers });
   check('stop with another start time', `${stale.status}, running: ${!exited}`, 'refused, running: true', 'expected', !stale.ok && !exited);
@@ -145,6 +160,7 @@ try {
   check('stop', exited ? 'stopped' : 'still running', 'stopped', 'its own exit', exited);
   ws.close();
 } finally {
+  next('clean up');
   child.kill();
   titled.kill();
   hunt.removeAllListeners('exit');
