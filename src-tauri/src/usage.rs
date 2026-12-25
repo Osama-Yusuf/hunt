@@ -37,7 +37,7 @@ pub struct Usage { prev: Mutex<Option<Snap>>, keys: Mutex<Option<Map<String, Val
 struct Snap { at: i64, up: Instant, ps: Ps, ticks: Option<CpuTicks>, disk: HashMap<i32, (Option<i64>, (u64, u64))>, iface: Option<(String, (u64, u64))> }
 
 /// Who a group is, the same across restarts: servers and agents by their folder, not their pid
-fn hkey(g: &Value) -> String {
+pub(crate) fn hkey(g: &Value) -> String {
     match g.str_of("kind") {
         "server" => format!("srv:{}", Some(g.str_of("cwd")).filter(|c| !c.is_empty()).unwrap_or(g.str_of("name"))),
         "agent" => format!("agent:{}:{}", g.str_of("agent"), Some(g.str_of("cwd")).filter(|c| !c.is_empty()).unwrap_or(g.str_of("key"))),
@@ -241,6 +241,37 @@ pub(crate) fn prune_file(path: &Path, cutoff: i64, keys: Option<&mut Map<String,
     Ok(())
 }
 
+/// One group's own past: only the minutes it was recorded in, as the rest aren't zeros but unknown
+#[derive(Default)]
+pub(crate) struct Past { pub since: i64, pub minutes: usize, pub seen: usize, pub cpu: Vec<f64>, pub mem: Vec<f64>, pub peak: (f64, f64) }
+
+pub(crate) fn past(path: &Path, key: &str, mins: i64, now: i64) -> Past {
+    let from = now - mins * 60_000;
+    let mut p = Past::default();
+    let mut at: Vec<(i64, f64, f64)> = vec![];
+    for l in std::fs::File::open(path).into_iter().flat_map(|f| std::io::BufReader::new(f).lines().map_while(Result::ok)) {
+        let Some(t) = t_of(&l).filter(|t| *t > from) else { continue };
+        let Ok(v) = serde_json::from_str::<Value>(&l) else { continue };
+        if !at.is_empty() { p.minutes += 1; }
+        // two sessions in one folder share a key: their minute is the sum
+        let mine: Vec<&Value> = v["g"].as_array().into_iter().flatten().filter(|e| e[0] == key).collect();
+        if mine.is_empty() { continue; }
+        let sum = |i: usize| mine.iter().map(|e| e[i].as_f64().unwrap_or(0.0)).sum::<f64>();
+        if at.is_empty() { p.minutes = 1; }
+        at.push((t, sum(1), sum(2)));
+    }
+    let (Some(first), Some(last)) = (at.first().map(|x| x.0), at.last().map(|x| x.0)) else { return p };
+    (p.since, p.seen) = (first, at.len());
+    for m in &at { p.peak = (p.peak.0.max(m.1), p.peak.1.max(m.2)); }
+    let mut slots = [(0.0, 0.0, 0.0); SPARK];
+    for (t, cpu, mem) in &at {
+        let s = &mut slots[((t - first) * (SPARK as i64 - 1) / (last - first).max(1)) as usize];
+        *s = (s.0 + 1.0, s.1 + cpu, s.2 + mem);
+    }
+    for (n, cpu, mem) in slots.into_iter().filter(|s| s.0 > 0.0) { p.cpu.push(round1(cpu / n)); p.mem.push(round1(mem / n)); }
+    p
+}
+
 impl Usage {
     /// Who used the most `by` over the last `mins`: averages and the busiest minute.
     /// ponytail: reads the file each time (7 days is about 25 MB); an index if it gets slow.
@@ -345,6 +376,17 @@ fn history_files(dir: &Path) -> impl Iterator<Item = std::path::PathBuf> + '_ {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_minute_without_it_is_unknown_not_zero() {
+        let f = tempfile::NamedTempFile::new().unwrap();
+        let l: String = (0..720).map(|i| format!("{}\n", json!({ "t": i * 60_000 + 60_000, "s": 60.0, "g": if i % 2 == 0 { json!([["p:web", 10.0, 500.0, 0, 0, 0, 0]]) } else { json!([["p:other", 90.0, 9000.0, 0, 0, 0, 0]]) } }))).collect();
+        std::fs::write(f.path(), l).unwrap();
+        let p = past(f.path(), "p:web", 1440, 721 * 60_000);
+        assert!(p.mem.len() > 20 && p.mem.iter().all(|m| *m == 500.0), "{:?}", p.mem);
+        assert_eq!((p.seen, p.minutes, p.peak), (360, 720, (10.0, 500.0)));
+        assert_eq!(past(f.path(), "p:we", 1440, 721 * 60_000).seen, 0);
+    }
 
     fn ps(rows: &[(i32, u32, f64, &str)]) -> Ps { rows.iter().map(|&(p, u, t, c)| (p, (u, t, 10.0, c.to_string()))).collect() }
     static UP: std::sync::LazyLock<Instant> = std::sync::LazyLock::new(Instant::now);

@@ -3,10 +3,13 @@
 //! Every check only reads, and a name counts only if a running process has it.
 use super::facts::{self, bar, clean, dur, folder, join, mb, named, num, or, pid, rate, to, words, Data, Fact, AREAS};
 use crate::state::Ctx;
-use crate::util::{basename, now_ms, run, secs, Get};
+use crate::util::{basename, now_ms, secs, Get};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::time::Duration;
+
+/// One of the system's own tools, with its numbers written the same in every language
+async fn run(file: &str, args: &[&str], timeout: Duration) -> crate::util::Out { crate::util::run_env(file, args, timeout, &[("LC_ALL", "C")]).await }
 
 /// Told to the agent with its instructions
 pub const MENU: &str = "process NAME: what it is, how long it has run, who started it, its biggest parts
@@ -73,7 +76,7 @@ impl Look {
                 (f, format!("{n} read"))
             }
             what => {
-                let Some(g) = find(c, &self.name).await else { return none("nothing with that name is running now") };
+                let Some(g) = find(c, &self.name).await else { return none("Hunt found nothing running now that is clearly this one") };
                 match what {
                     "process" => process(c, &g).await,
                     "history" => history(c, d, &g).await,
@@ -86,17 +89,23 @@ impl Look {
     }
 }
 
-/// A group as Home ranks them: the exact name before one that only holds a word of it
+/// A group as Home ranks them. Not found is better than a neighbour measured under its name
 async fn find(c: &Ctx, name: &str) -> Option<Value> {
-    let top = c.sources.home.top.scan(c, "any").await;
+    let top = c.sources.home.top.scan_top(c, "any", usize::MAX).await;
     pick(top["groups"].as_array()?, name).cloned()
 }
 fn pick<'a>(groups: &'a [Value], name: &str) -> Option<&'a Value> {
     let low = name.to_lowercase();
-    let low = low.split(" :").next().unwrap_or("").trim(); // "web :3000" as Ports names it
+    // "node :3001" is whoever serves 3001, whatever else is called node
+    let (low, port) = low.split_once(" :").map_or((low.trim(), None), |(n, p)| (n.trim(), p.split(|c: char| !c.is_ascii_digit()).next().and_then(|p| p.parse::<u64>().ok())));
+    if let Some(p) = port {
+        if let Some(g) = groups.iter().find(|g| g["ports"].as_array().is_some_and(|l| l.iter().any(|x| x.as_u64() == Some(p)))) { return Some(g); }
+        return groups.iter().find(|g| g["kind"] == "app" && basename(g.str_of("name")).to_lowercase() == low); // an app that listens stays an app
+    }
+    if low.is_empty() { return None; }
     let is = |g: &Value| basename(g.str_of("name")).to_lowercase() == low;
     groups.iter().find(|g| is(g)).or_else(|| groups.iter().find(|g| g["procs"].as_array().into_iter().flatten().any(|p| p.str_of("name").to_lowercase() == low)))
-        .or_else(|| { let w = words(low); groups.iter().find(|g| named(&w, g.str_of("name"))) })
+        .or_else(|| { let w = words(low); groups.iter().find(|g| { let n = words(title(g)); !w.is_empty() && w.iter().all(|x| n.contains(x)) }) }) // "Chrome" for Google Chrome
 }
 fn title(g: &Value) -> &str { basename(g.str_of("name")) }
 fn pids(g: &Value) -> Vec<i32> { g["pids"].as_array().into_iter().flatten().filter_map(|p| pid(p).parse().ok()).collect() }
@@ -148,7 +157,7 @@ async fn process(c: &Ctx, g: &Value) -> (Vec<Fact>, String) {
     (vec![f], found)
 }
 
-/// The usage history Hunt keeps for Home's panels: a point for every 48 minutes of the last day
+/// The usage history Hunt keeps for Home's panels, for exactly this program over the last day
 async fn history(c: &'static Ctx, d: &Data, g: &Value) -> (Vec<Fact>, String) {
     let name = title(g);
     if c.demo {
@@ -157,22 +166,17 @@ async fn history(c: &'static Ctx, d: &Data, g: &Value) -> (Vec<Fact>, String) {
         return trend(g, if it["type"] == "mem" { "mem" } else { "cpu" }, &p, "the last 10 min");
     }
     if c.settings.get()["usageHistory"] == json!(false) { return (vec![fact(g, "history", "the usage history is off in Settings, so there is no record of it".into())], "history is off".into()); }
-    let read = |by: &'static str| tokio::task::spawn_blocking(move || c.usage.query(&c.data, by, 1440));
-    let (mem, cpu) = tokio::join!(read("mem"), read("cpu"));
-    let mut out = vec![];
-    let mut said = vec![];
-    for (by, v) in [("mem", mem), ("cpu", cpu)] {
-        let v = v.unwrap_or(Value::Null);
-        let Some(h) = v["groups"].as_array().and_then(|l| pick(l, name)) else { continue };
-        let points: Vec<f64> = h["spark"].as_array().into_iter().flatten().map(num).collect();
-        let span = format!("the last {}", dur(num(&v["covered"]) as i64 * 1000));
-        let (mut f, s) = trend(g, by, &points, &span);
-        f[0].text = format!("{}, busiest minute {}", f[0].text, amount(by, num(&h["peak"])));
-        out.append(&mut f);
-        said.push(s);
-    }
-    if out.is_empty() { return (vec![fact(g, "history", "not among the 25 biggest in any minute Hunt recorded in the last day".into())], "too small to be recorded".into()); }
-    (out, said.swap_remove(0))
+    let key = crate::usage::hkey(g);
+    let p = tokio::task::spawn_blocking(move || crate::usage::past(&c.data.join("usage.jsonl"), &key, 1440, now_ms())).await.unwrap_or_default();
+    if p.seen < 2 { return (vec![fact(g, "history", "never among the 25 biggest in a minute Hunt recorded in the last day, so there is no history of it".into())], "too small to be recorded".into()); }
+    let span = format!("the last {}", dur(now_ms() - p.since));
+    // it's recorded only while it's one of the biggest: say when that wasn't always
+    let gaps = if p.seen * 10 < p.minutes * 9 { format!(", known for only {} of those {} minutes, when it was among the 25 biggest", p.seen, p.minutes) } else { String::new() };
+    let (mut out, said) = trend(g, "mem", &p.mem, &span);
+    let (cpu, _) = trend(g, "cpu", &p.cpu, &span);
+    out.extend(cpu);
+    for (f, peak) in out.iter_mut().zip([amount("mem", p.peak.1), amount("cpu", p.peak.0)]) { f.text = format!("{}, busiest minute {peak}{gaps}", f.text); }
+    (out, said)
 }
 fn amount(by: &str, v: f64) -> String { if by == "mem" { mb(v) } else { format!("{v:.0}% of one core") } }
 
@@ -209,7 +213,7 @@ fn files(g: &Value) -> (Vec<Fact>, String) {
     if matches!(g.str_of("kind"), "system" | "rest") { return (vec![fact(g, "open files", "macOS doesn't let Hunt see the files of a process it runs itself".into())], "macOS keeps this private".into()); }
     let mut by: HashMap<String, usize> = HashMap::new();
     let mut total = 0;
-    for p in pids(g).into_iter().take(40) {
+    for p in pids(g) {
         for path in crate::fds::files(p) {
             total += 1;
             if let Some((dir, _)) = path.rsplit_once('/') { *by.entry(folder(dir)).or_default() += 1; }
@@ -301,7 +305,11 @@ mod tests {
     fn a_name_finds_its_own_group_first() {
         let g = [json!({ "name": "node watcher", "procs": [] }), json!({ "name": "/usr/libexec/fseventsd", "procs": [] }), json!({ "name": "node", "procs": [{ "name": "esbuild" }] })];
         let at = |n: &str| pick(&g, n).map(|x| x["name"].as_str().unwrap().to_string());
-        assert_eq!((at("Node").as_deref(), at("fseventsd").as_deref(), at("esbuild").as_deref(), at("node :3000").as_deref(), at("ghost")), (Some("node"), Some("/usr/libexec/fseventsd"), Some("node"), Some("node"), None));
+        assert_eq!((at("Node").as_deref(), at("fseventsd").as_deref(), at("esbuild").as_deref(), at("node :3000").as_deref(), at("ghost")), (Some("node"), Some("/usr/libexec/fseventsd"), Some("node"), None, None));
+        let g = [json!({ "name": "web", "kind": "server", "ports": [3000], "procs": [{ "name": "node" }] }), json!({ "name": "api", "kind": "server", "ports": [3001], "procs": [{ "name": "node" }] }), json!({ "name": "Google Chrome", "kind": "app" })];
+        let at = |n: &str| pick(&g, n).map(|x| x.str_of("name").to_string());
+        assert_eq!((at("node :3001").as_deref(), at("chrome").as_deref()), (Some("api"), Some("Google Chrome")));
+        assert_eq!([at("Google Drive"), at("node :9"), at(" ")], [None, None, None], "never a neighbour's numbers");
     }
 
     #[test]

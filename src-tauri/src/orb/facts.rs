@@ -113,10 +113,12 @@ pub(super) fn named(q: &[String], name: &str) -> bool {
         || n.iter().any(|w| w.chars().count() >= 4 && !COMMON.contains(&w.as_str()) && !w.chars().all(|c| c.is_ascii_digit()) && q.contains(w))
 }
 
-/// Which sources a question needs. `None` when nothing in it says.
-fn topics(q: &str, d: &Data) -> Vec<&'static str> {
+fn regex_topics(low: &str) -> Vec<&'static str> { TOPICS.iter().filter(|(_, re)| re.is_match(low)).map(|(a, _)| *a).collect() }
+
+/// Which sources a question needs. Empty when nothing in it says.
+pub(super) fn topics(q: &str, d: &Data) -> Vec<&'static str> {
     let (low, w) = (q.to_lowercase(), words(q));
-    let mut out: Vec<&'static str> = TOPICS.iter().filter(|(_, re)| re.is_match(&low)).map(|(a, _)| *a).collect();
+    let mut out = regex_topics(&low);
     let any = |v: &Value, k: &str| v.as_array().into_iter().flatten().any(|x| named(&w, x.str_of(k)));
     let machine = any(&d.machines["machines"], "name");
     for (a, hit) in [("machines", machine), ("agents", any(&d.coding["agents"], "name")), ("containers", any(&d.containers["containers"], "name")),
@@ -348,7 +350,11 @@ pub fn gather(q: &str, before: &str, areas: &[&'static str], d: &Data, now: i64)
 
     if has("machines") {
         let by = asked;
-        let list: Vec<(usize, &Value, bool)> = d.machines["machines"].as_array().into_iter().flatten().enumerate().map(|(i, m)| (i, m, named(&w, m.str_of("name")) || nth == Some(i + 1))).collect();
+        // the one just talked about, unless this names another or asks about machines in general
+        let own = words(q);
+        let new = regex_topics(&low).contains(&"machines") || d.machines["machines"].as_array().into_iter().flatten().any(|m| named(&own, m.str_of("name")));
+        let asks = if new { &own } else { &w };
+        let list: Vec<(usize, &Value, bool)> = d.machines["machines"].as_array().into_iter().flatten().enumerate().map(|(i, m)| (i, m, named(asks, m.str_of("name")) || nth == Some(i + 1))).collect();
         let one = list.iter().any(|x| x.2); // asked about by name: the others stay out of it
         for (i, m, asked) in list { if asked || !one { machine(&mut o, m, i, asked, by, now); } }
     }
@@ -495,6 +501,10 @@ mod tests {
         assert!(ask("why is my mac slow?", &d).1.iter().all(|f| matches!(f.area, "mac" | "ports" | "agents" | "storage")));
         assert_eq!(ask("anything wrong?", &d).0, ["mac", "ports", "agents", "containers"], "nothing says: the everyday ones");
         assert_eq!(areas("and the other one?", &["why did the backup job fail?"], &d), ["jobs"], "a follow-up stays on the subject");
+        let names = |q: &str, before: &str| gather(q, before, &["machines"], &d, NOW).iter().filter(|f| f.kind == "remote machine").map(|f| f.name.clone()).collect::<Vec<_>>();
+        let all = names("Which machines are offline?", "");
+        assert!(all.len() > 1 && names("Which machines are offline?", &all[0]) == all, "asking about all of them is about all of them");
+        assert_eq!(names("and why is it slow?", &all[0]), [all[0].clone()]);
     }
 
     #[test]

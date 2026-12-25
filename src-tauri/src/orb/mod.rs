@@ -261,11 +261,13 @@ impl Depth {
 }
 
 /// The checks Hunt does without being asked, so that "why" never gets an answer made in one glance
-fn first_looks(ask: &Ask, facts: &[Fact], areas: &[&'static str], depth: Depth) -> Vec<Look> {
+fn first_looks(ask: &Ask, facts: &[Fact], d: &Data, areas: &[&'static str], depth: Depth) -> Vec<Look> {
+    let own = facts::topics(&ask.q, d);
+    let elsewhere = !own.is_empty() && !own.contains(&"mac"); // a new subject: not the one before, and not this Mac
     let known = |about: &str| look::first(facts, about);
-    let mut l = Some(known(&ask.q)).filter(|l| !l[0].name.is_empty() || facts::this_mac(&ask.q)).unwrap_or_else(|| known(&ask.before()));
+    let mut l = Some(known(&ask.q)).filter(|l| !l[0].name.is_empty() || elsewhere || facts::this_mac(&ask.q)).unwrap_or_else(|| known(&ask.before()));
     // about a job, a container or another machine: this Mac's memory says nothing about that
-    if l[0].name.is_empty() && !areas.contains(&"mac") { l.clear(); }
+    if l[0].name.is_empty() && (elsewhere || !areas.contains(&"mac")) { l.clear(); }
     match depth { Depth::Dig => {} Depth::Why => l.retain(|x| !matches!(x.what, "watch" | "disk")), Depth::Quick => l.clear() }
     l
 }
@@ -489,7 +491,7 @@ async fn answer(c: &'static Ctx, tx: &Tx, ask: Ask) {
     let args = command(a.id, who.model.as_deref(), Some(&effort));
     let open = reviewed.is_none() && ask.areas.is_none();
     if open {
-        let mut l = first_looks(&ask, &x.facts, &areas, depth);
+        let mut l = first_looks(&ask, &x.facts, &d, &areas, depth);
         if c.demo { l.retain(|x| matches!(x.what, "process" | "history")); }
         run_looks(c, tx, &mut d, &mut x, &mut looked, l).await;
     }
@@ -498,6 +500,7 @@ async fn answer(c: &'static Ctx, tx: &Tx, ask: Ask) {
         return say(tx, demo_answer(&x.facts)).await; // nothing goes anywhere
     }
     let t = Instant::now();
+    let mut pressed = false;
     let mut left = if open { depth.rounds() } else { 0 };
     loop {
         // the yes can be taken back between rounds
@@ -519,6 +522,8 @@ async fn answer(c: &'static Ctx, tx: &Tx, ask: Ask) {
             run_looks(c, tx, &mut d, &mut x, &mut looked, new).await;
             continue;
         }
+        // a check that isn't on the list, or one too many: once more, for an answer
+        if visible(&full).is_empty() && full.contains("@@look") && !pressed && reviewed.is_none() { (pressed, left) = (true, 0); continue; }
         if visible(&full).is_empty() { return say(tx, explain(a, &who.provider, "")).await; }
         let (acts, next) = directives(&full, &x.facts);
         return say(tx, json!({ "t": "done", "text": visible(&full), "acts": acts, "next": next, "ms": t.elapsed().as_millis() as u64 })).await;
@@ -644,12 +649,14 @@ mod tests {
         let areas = picked(&ask, &d);
         assert!(areas.contains(&"mac") && !areas.contains(&"jobs"), "a job called check isn't what was meant: {areas:?}");
         let f = facts::gather(&ask.q, &ask.before(), &areas, &d, 0);
-        let l = first_looks(&ask, &f, &areas, Depth::of(&ask.q));
+        let l = first_looks(&ask, &f, &d, &areas, Depth::of(&ask.q));
         assert_eq!((l[0].what, l.iter().any(|x| x.what == "watch")), ("process", true));
         let own = asked("why is fseventsd so big?", json!([{ "q": "What about Chrome?", "a": "x", "about": ["Google Chrome"] }]));
-        assert_eq!(first_looks(&own, &f, &areas, Depth::Why).iter().map(Look::key).collect::<Vec<_>>(), ["process fseventsd", "history fseventsd", "memory"], "the new name wins, and why stays quick");
+        assert_eq!(first_looks(&own, &f, &d, &areas, Depth::Why).iter().map(Look::key).collect::<Vec<_>>(), ["process fseventsd", "history fseventsd", "memory"], "the new name wins, and why stays quick");
         let whole = asked("why is my Mac slow?", json!([{ "q": "What about Chrome?", "a": "x", "about": ["Google Chrome"] }]));
-        assert_eq!(first_looks(&whole, &f, &areas, Depth::Why).iter().map(Look::key).collect::<Vec<_>>(), ["memory", "heat"], "the whole Mac, not Chrome again");
+        assert_eq!(first_looks(&whole, &f, &d, &areas, Depth::Why).iter().map(Look::key).collect::<Vec<_>>(), ["memory", "heat"], "the whole Mac, not Chrome again");
+        let job = asked("why did the backup job fail?", json!([{ "q": "What about Chrome?", "a": "x", "about": ["Google Chrome"] }]));
+        assert!(first_looks(&job, &f, &d, &areas, Depth::Why).is_empty(), "a new subject doesn't look at the old one");
         assert!(prompt(&ask, &f, &[], 2).contains("(about: fseventsd)"));
     }
 
@@ -657,7 +664,7 @@ mod tests {
     fn how_hard_to_try_comes_from_the_words() {
         for (q, d) in [("deep check", Depth::Dig), ("Investigate it", Depth::Dig), ("Why is my Mac slow?", Depth::Why), ("How are my agents doing?", Depth::Quick), ("show me the digest job", Depth::Quick)] { assert_eq!(Depth::of(q), d, "{q}"); }
         let a = asked("why did the backup fail?", json!([]));
-        assert!(first_looks(&a, &[], &["jobs"], Depth::Why).is_empty(), "a job isn't explained by this Mac's memory");
+        assert!(first_looks(&a, &[], &Data::default(), &["jobs"], Depth::Why).is_empty(), "a job isn't explained by this Mac's memory");
         assert!(prompt(&a, &[], &[], 0).ends_with("answer now from these facts."));
     }
 

@@ -27,7 +27,10 @@ type Rates = HashMap<i32, (f64, f64)>;
 pub struct Top { last: Mutex<Vec<(Instant, Ps, Option<CpuTicks>)>>, pub net: Net }
 
 impl Top {
-    pub async fn scan(&self, c: &crate::state::Ctx, by: &str) -> Value {
+    pub async fn scan(&self, c: &crate::state::Ctx, by: &str) -> Value { self.scan_top(c, by, 40).await }
+
+    /// The same with more groups than a panel shows, to find a small one by name
+    pub async fn scan_top(&self, c: &crate::state::Ctx, by: &str, most: usize) -> Value {
         let me = unsafe { libc::getuid() };
         let mut rows = mine(&c.table(), me, &HashMap::new());
         if by == "net" && !c.demo { self.net.start(); } // its first rates take two samples: start before ps's warm-up
@@ -64,7 +67,7 @@ impl Top {
         let s = &c.sources;
         let mut groups = group(&rows, &c.ports(), &s.coding.last(), &s.apps.last(), by);
         let count = groups.len();
-        groups.truncate(40);
+        groups.truncate(most);
         let sum = |f: fn(&Row) -> f64| round1(rows.iter().map(f).sum());
         json!({ "by": by, "groups": groups, "count": count,
             "total": { "cpu": sum(|r| r.cpu), "mem": sum(|r| r.mem), "diskR": sum(|r| r.dr), "diskW": sum(|r| r.dw), "rx": sum(|r| r.rx), "tx": sum(|r| r.tx) } })

@@ -104,6 +104,7 @@ const HuntOrb = (() => {
   }
 
   // ── state ──────────────────────────────────────────────────────────
+  let dials = []; // the ones on the start screen, which has no turn
   let panel, thread, input, turns = [], agent, checked = false, review = null, ready = false, returnTo;
   const btn = () => $('orbBtn');
   const asking = () => turns.find(t => t.status === 'asking');
@@ -223,6 +224,7 @@ const HuntOrb = (() => {
     if (!m) return '';
     const share = (kind, name, value, text) => value >= 0 ? [{ id: kind, kind, name, text, show: kind === 'disk' ? { tab: 'storage' } : show(kind), bars: [{ unit: 'share', value }] }] : [];
     const now = [...share('cpu', 'CPU', m.cpu ?? -1, 'busy right now'), ...share('mem', 'Memory', v.totalMem ? m.mem / v.totalMem * 100 : -1, 'in use'), ...share('disk', 'Disk', m.disk?.total ? (1 - m.disk.free / m.disk.total) * 100 : -1, 'full')];
+    dials = now;
     return now.length ? moonsHTML(now) : '';
   }
 
@@ -446,7 +448,7 @@ const HuntOrb = (() => {
       const on = review.areas.includes(el.dataset.area);
       return void previewWith(Object.keys(AREAS).filter(a => a === el.dataset.area ? !on : review.areas.includes(a)));
     }
-    const f = t?.facts?.find(x => x.id === el.closest('[data-fact]')?.dataset.fact);
+    const f = (t ? t.facts : dials)?.find(x => x.id === el.closest('[data-fact]')?.dataset.fact);
     switch (el.dataset.do) {
       case 'close': return close();
       case 'fold': t.open = !t.open; return paint();
