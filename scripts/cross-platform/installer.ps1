@@ -52,9 +52,14 @@ $p.Refresh(); [void]$p.CloseMainWindow()
 Check 'and ends' (Until { $p.HasExited })
 Remove-Item Env:WEBVIEW2_BROWSER_EXECUTABLE_FOLDER
 
+# from here on Hunt keeps its data where it does by itself. The installers are told of another folder, which is never theirs to touch
+$own = "$env:APPDATA\Hunt"; $web = "$env:LOCALAPPDATA\com.hunt.desktop"
+if (Test-Path $own) { throw "$own is already there" }
 function Start-Hunt {
+  Remove-Item Env:HUNT_DATA
   $script:p = Start-Process $exe -PassThru -RedirectStandardOutput "$data\out.txt"
   Check 'the page in its window connects' (Until { (Get-Content "$data\out.txt" -Raw) -match 'the page is connected' })
+  $env:HUNT_DATA = $data
 }
 # to the tray, where nothing but its icon shows that it runs
 function Hide-Hunt {
@@ -63,6 +68,8 @@ function Hide-Hunt {
   Check 'its window closes and Hunt runs on' ((Until { (Get-Process -Id $p.Id).MainWindowTitle -ne 'Hunt' }) -and -not $p.HasExited)
 }
 Start-Hunt
+'mine' | Set-Content "$own\mine.txt"
+function Check-Kept { Check 'the data stays' ((Test-Path "$own\mine.txt") -and (Test-Path $web) -and (Test-Path "$data\hunt-settings.json")) }
 Check "it answers and is named Hunt" ((Invoke-RestMethod 'http://127.0.0.1:4605/api/ping').ok -and (Get-Process -Id $p.Id).MainWindowTitle -eq 'Hunt')
 Check 'no console window' (-not (Get-CimInstance Win32_Process -Filter "Name='conhost.exe' AND ParentProcessId=$($p.Id)"))
 Check 'its notifications have a name' ((Get-ItemProperty $toasts).DisplayName -eq 'Hunt')
@@ -74,7 +81,7 @@ $u = Start-Process $Setup '/S' -PassThru -Wait
 Check "installing over it ends with $($u.ExitCode)" ($u.ExitCode -eq 0)
 Check 'Hunt was ended first' ($p.HasExited)
 Check 'its files are new' ((Get-Item "$dir\public\index.html").Length -gt 1000)
-Check 'your settings stay' (Test-Path "$data\hunt-settings.json")
+Check-Kept
 Start-Hunt
 
 # uninstalled while it runs. The uninstaller goes on in a copy of itself, so wait for the folder
@@ -87,41 +94,53 @@ function Check-Gone {
 Hide-Hunt
 Start-Process "$dir\uninstall.exe" '/S' -Wait
 Check-Gone
-Check 'your settings stay' (Test-Path "$data\hunt-settings.json")
+Check-Kept
 
-# where Hunt keeps its data by itself, and the uninstaller's own page. Only on a profile that never had Hunt
-$own = "$env:APPDATA\Hunt"; $web = "$env:LOCALAPPDATA\com.hunt.desktop"
-if (Test-Path $own) { throw "$own is already there" }
+# the uninstaller's own page
 function Click($window, $name, $type, $pattern) {
   $all = [Windows.Automation.Condition]::TrueCondition
   $find = { [Windows.Automation.AutomationElement]::RootElement.FindAll('Children', $all) | Where-Object { $_.Current.Name -like $window } |
     ForEach-Object { $_.FindAll('Descendants', $all) } | Where-Object { $_.Current.Name -match $name -and $_.Current.ControlType -eq [Windows.Automation.ControlType]::$type -and $_.Current.IsEnabled } | Select-Object -First 1 }
   [void](Until { $script:hit = & $find; $script:hit })
   Check "'$name' is there" ([bool]$script:hit)
-  if ($script:hit) { $o = $script:hit.GetCurrentPattern($pattern); if ($type -eq 'CheckBox') { $o.Toggle() } else { $o.Invoke() } }
+  if (-not $script:hit -or $type -eq 'Text') { return }
+  $o = $script:hit.GetCurrentPattern($pattern)
+  if ($type -eq 'CheckBox') { Check 'and not ticked' ($o.Current.ToggleState -eq 'Off'); $o.Toggle() } elseif ($type -eq 'Button') { $o.Invoke() }
 }
 $push = [Windows.Automation.InvokePattern]::Pattern
-foreach ($round in 'keep the data', 'delete it', 'delete it when its folder is a link') {
+foreach ($round in 'keep the data', 'delete it', 'delete it with a file in use', 'delete it when its folder is a link') {
   "uninstalling by hand, $round"
-  $remove = $round -ne 'keep the data'
   # what a link leads to is someone else's
   $kept = "$data\$round"
   New-Item -ItemType Directory $kept | Out-Null
   'yours' | Set-Content "$kept\file.txt"
   if ($round -like '*link') { New-Item -ItemType Junction $own -Target $kept | Out-Null }
   Start-Process $Setup '/S' -Wait
-  Remove-Item Env:HUNT_DATA
   Start-Hunt
-  $env:HUNT_DATA = $data
-  if ($round -notlike '*link') { New-Item -ItemType Junction "$own\$round" -Target $kept | Out-Null }
+  if ($round -notlike '*link') {
+    New-Item -ItemType Directory "$own\deep $round" | Out-Null
+    New-Item -ItemType Junction "$own\deep $round\junction" -Target $kept | Out-Null
+    New-Item -ItemType SymbolicLink "$own\deep $round\folder" -Target $kept | Out-Null
+    New-Item -ItemType SymbolicLink "$own\deep $round\file" -Target "$kept\file.txt" | Out-Null
+  }
   Hide-Hunt
+  $held = if ($round -like '*in use') { [IO.File]::Open("$own\held.txt", 'Create', 'Write', 'None') }
   Start-Process "$dir\uninstall.exe"
-  if ($remove) { Click '*Hunt*' 'application data' CheckBox ([Windows.Automation.TogglePattern]::Pattern) }
+  if ($round -ne 'keep the data') { Click '*Hunt*' 'application data' CheckBox ([Windows.Automation.TogglePattern]::Pattern) }
   Click '*Hunt*' '^&?Uninstall$' Button $push
+  Click '*Hunt*' 'is running' Text
   Click '*Hunt*' '^&?OK$' Button $push
+  if ($round -like '*in use') { Click '*Hunt*' "couldn't be deleted.*\\Hunt$" Text; Click '*Hunt*' '^&?OK$' Button $push }
+  if ($round -like '*link') { Click '*Hunt*' 'was a link' Text; Click '*Hunt*' '^&?OK$' Button $push }
   Check-Gone
   Click '*Hunt*' '^&?(Close|Finish)$' Button $push
-  if ($remove) { Check 'the data goes when you ask' ((Until { -not (Test-Path $own) } 20) -and -not (Test-Path $web)) } else { Check 'the data stays' ((Test-Path "$own\told-tray") -and (Test-Path $web)) }
-  Check 'what a link leads to stays' (Test-Path "$kept\file.txt")
+  if ($round -eq 'keep the data') { Check-Kept }
+  elseif ($held) {
+    $held.Close()
+    Check "only what is in use is left: $(Get-ChildItem $own -Recurse -Force -Name)" ("$(Get-ChildItem $own -Recurse -Force -Name)" -eq 'held.txt')
+    Remove-Item $own -Recurse
+  } else { Check 'the data goes when you ask' (-not (Test-Path $own) -and -not (Test-Path $web)) }
+  Check 'another folder in HUNT_DATA stays' (Test-Path "$data\hunt-settings.json")
+  Check 'what a link leads to stays' ((Get-Content "$kept\file.txt") -eq 'yours')
 }
 exit $script:bad
