@@ -74,7 +74,6 @@ not_yet! {
         }
         pub fn owner<'a>(_: i32, _: &crate::table::Table, _: &'a [(i32, String)]) -> Option<&'a str> { None }
     }
-    k8s K8s { impl K8s { pub fn terminal(&self, _: &Ctx, _: &Value) -> ApiResult<Option<TermSpec>> { Ok(None) } } }
 }
 
 pub mod dupes {

@@ -14,9 +14,9 @@ const DROP: Drops = &[
     ("public/index.html", &[
         r#"data-tab="apps""#, r#"data-tab="coding""#, r#"data-tab="machines""#, r#"data-tab="storage""#,
         r#"<button data-pane="disk">"#, r#"<button data-pane="alerts">"#, r#"src="/js/alerts.js""#, r#"<button data-pane="editor">"#, r#"<button data-pane="agents">"#,
-        r#"src="/js/views/app-market.js""#, "document.documentElement.classList.add('app')", // room for the Mac's window buttons
+        r#"src="/js/views/app-market.js""#, r#"src="/js/views/clusters.js""#, "document.documentElement.classList.add('app')", // room for the Mac's window buttons
         "0.05% CPU", // measured on a Mac
-        "Ask Hunt about this Mac", "Turn a discovered pattern", "Kubernetes: ", "Ask an agent about the selection",
+        "Ask Hunt about this Mac", "Turn a discovered pattern", "Ask an agent about the selection",
     ]),
     ("js/tabprefs.js", &["{ id: 'apps'", "{ id: 'coding'", "{ id: 'machines'", "{ id: 'storage'"]),
     ("js/shortcuts.js", &["cmd: 'ask'"]),
@@ -32,6 +32,7 @@ const NO_SESSIONS: Drops = &[("public/index.html", &[r#"data-tab="sessions""#, "
 const SWAP: Swaps = &[
     ("public/index.html", &[
         ("Switch within a tab: grouping, multiplexer, Containers/Images, app kind, agent state", "Switch within a tab: grouping, Containers/Images"),
+        ("(also &#8997;[ &#8997;], or &#8963;1 &ndash; &#8963;<span data-k8s-n>9</span>)", "(also Alt [ Alt ])"),
         ("Hold &#8984; &#8997; &#8963;", "Hold Ctrl or Alt"),
         ("to copy it, right-click to open a terminal there.", "to copy it."),
         ("before, with restart<", "before<"),
@@ -45,12 +46,14 @@ const SWAP: Swaps = &[
     ]),
     ("js/keys.js", &[("{ Meta: 'meta', Alt: 'alt', Control: 'ctrl' }", "{ Control: 'meta', Alt: 'alt' }")]),
     ("js/onboarding.js", &[(", ['coding', 'coding agents']", ""), (", ['apps', 'apps open']", "")]),
-    ("js/tabprefs.js", &[("Docker containers and Kubernetes", "Docker and Podman containers")]),
+    ("js/tabprefs.js", &[("Docker containers and Kubernetes", "Docker and Podman containers, and Kubernetes")]),
     ("js/views/containers.js", &[
         (", act: ['Browse apps', 'AppMarket.open()']", ""),
         ("tools.html = appsBtn + ", "tools.html = "),
         ("Looking for Docker", "Looking for Docker and Podman"),
-        ("volumes and Kubernetes pods show up", "and volumes show up"),
+        // without kubectl that side only offers to make a cluster
+        ("kubectl() || Hunt.sourceData.k8s?.kubectl === false && !!Hunt.sourceData.containers?.available", "kubectl()"),
+        ("Resource group  ⌃1–${KGROUPS.length}  ", "Resource group  "),
         ("docker compose pull && up -d`", "docker compose up -d --pull always`"),
     ]),
     ("js/history.js", &[(r#" oncontextmenu="event.preventDefault();openTerminal(this.dataset.path)""#, ""), (" · Right-click to open terminal", "")]),
