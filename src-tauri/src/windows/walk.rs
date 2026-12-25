@@ -111,6 +111,7 @@ pub(super) fn read_dir(path: &str, _: i32, buf: &mut [u8], sh: &Shared, prog: &P
     Some(d)
 }
 
+static KIND: [(std::sync::atomic::AtomicU64, std::sync::atomic::AtomicU64); 4] = [const { (std::sync::atomic::AtomicU64::new(0), std::sync::atomic::AtomicU64::new(0)) }; 4];
 fn entry(path: &str, name: String, e: &FILE_ID_BOTH_DIR_INFO, d: &mut Dir) {
     if name == "." || name == ".." { return; }
     if let Some(i) = MARKERS.iter().position(|m| *m == name) { d.markers |= 1 << i; }
@@ -126,6 +127,8 @@ fn entry(path: &str, name: String, e: &FILE_ID_BOTH_DIR_INFO, d: &mut Dir) {
     if alloc < e.EndOfFile.max(0) as u64 || has(FILE_ATTRIBUTE_COMPRESSED | FILE_ATTRIBUTE_SPARSE_FILE) { alloc = packed(&format!("{}/{name}", path.trim_end_matches('/'))).unwrap_or(alloc); }
     d.files += 1;
     d.size += alloc;
+    let k = if has(FILE_ATTRIBUTE_COMPRESSED | FILE_ATTRIBUTE_SPARSE_FILE) { 0 } else if (e.AllocationSize as u64) < e.EndOfFile as u64 { 1 } else if alloc % 4096 != 0 { 2 } else { 3 };
+    KIND[k].0.fetch_add(1, Ordering::Relaxed); KIND[k].1.fetch_add(alloc, Ordering::Relaxed);
     let big = (alloc >= BIG && !has(FILE_ATTRIBUTE_REPARSE_POINT)).then(|| (name.into(), mtime));
     d.met.push(File { id: if e.FileId == -1 { 0 } else { e.FileId as u64 }, alloc, big });
 }
@@ -209,5 +212,19 @@ mod tests {
         cmd(&format!("icacls \"{}\" /remove:d *S-1-1-0", shut.display()));
         assert!(tree.nodes[1].closed);
         assert_eq!(tree.denied.unwrap(), [Denied { path: format!("{root}/shut"), estimate: 0 }]);
+    }
+
+    #[test]
+    #[ignore]
+    fn whole_drive() {
+        let fs = || println!("{}", String::from_utf8_lossy(&std::process::Command::new("fsutil").args(["volume", "allocationreport", "C:"]).output().unwrap().stdout));
+        fs();
+        for _ in 0..2 {
+            for k in &super::KIND { k.0.store(0, Ordering::Relaxed); k.1.store(0, Ordering::Relaxed); }
+            let t = walk("C:/", &[], &Progress::default());
+            println!("HUNT total {} files {} denied {}", t.nodes[0].size, t.nodes[0].files, t.denied.as_ref().map_or(0, Vec::len));
+            for (n, k) in ["compressed or sparse", "listed smaller than its length", "not whole clusters", "whole clusters"].iter().zip(&super::KIND) { println!("HUNT {n}: {} names, {} bytes", k.0.load(Ordering::Relaxed), k.1.load(Ordering::Relaxed)); }
+            fs();
+        }
     }
 }
