@@ -23,11 +23,6 @@ macro_rules! not_yet {
     )*};
 }
 
-#[cfg(windows)]
-not_yet! {
-    sessions Sessions { impl Sessions { pub async fn terminal(&self, _: &Ctx, _: &Value) -> ApiResult<Option<TermSpec>> { Ok(None) } } }
-}
-
 not_yet! {
     apps Apps {
         impl Apps {
