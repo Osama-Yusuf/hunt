@@ -362,11 +362,13 @@ async fn a_taken_port_says_by_what_and_stops_only_that() {
     assert!(other.try_wait().unwrap().is_none());
     // told to go ahead: it crashes, and the row says which port
     let id = p.act("start", ask(json!({ "anyway": true }))).await.unwrap()["id"].as_str().unwrap().to_string();
-    assert_eq!(p.status(&id, "crashed").await["taken"], port);
+    // the port is read from the log once the keeper lets go, a moment after it says "crashed"
+    p.until(&id, |r| r["status"] == "crashed" && r["taken"] == port).await;
     let reap = std::thread::spawn(move || other.wait().unwrap());
     assert_eq!(p.act("start", ask(json!({ "stop": held }))).await.unwrap()["id"], id.as_str());
     reap.join().unwrap();
-    for _ in 0..200 { if holder(port).is_some() { break; } std::thread::sleep(Duration::from_millis(20)); }
+    // it listens a moment before its keeper has noted which process it is
+    for _ in 0..200 { if holder(port).is_some_and(|h| p.c.sources.servers.describe(&p.c, h)["run"].is_string()) { break; } std::thread::sleep(Duration::from_millis(20)); }
     // and now it is Hunt's own: another server that wants the port is offered to stop that one
     let held = p.act("start", json!({ "dir": p.project, "command": format!("echo PORT={port}") })).await.unwrap()["conflict"].clone();
     assert_eq!(held["run"], id.as_str(), "{held}\n{}", p.log(&id));
