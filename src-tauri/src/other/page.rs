@@ -202,7 +202,13 @@ fn change(path: &str, text: &str, windows: bool) -> String {
     out
 }
 
-pub fn html(path: &str, text: &str) -> String { change(path, text, cfg!(windows)) }
+pub fn html(path: &str, text: &str) -> String {
+    let out = change(path, text, cfg!(windows));
+    // the switch for notifications, where something shows them
+    #[cfg(target_os = "linux")]
+    if path.ends_with("index.html") && crate::desktop::notifies() { return out.replacen(", .settings-row:has(#notificationsToggle)", "", 1); }
+    out
+}
 
 /// A file as this system should get it: Hunt's own pages and scripts change, the rest passes through
 pub fn rewrite(path: &Path, bytes: Vec<u8>) -> Vec<u8> {
@@ -228,6 +234,7 @@ mod tests {
         for (f, swaps) in SWAP.iter().chain(LINUX).chain(WINDOWS) {
             for (from, _) in *swaps { assert!(file(f).contains(from), "{f} doesn't have {from}"); }
         }
+        assert!(HIDE.contains(", .settings-row:has(#notificationsToggle)"), "html() takes it out");
         for id in ["orbBtn", "usageReveal", "updateCheck", "autoUpdateRow", "rexHintToggle", "netAlwaysToggle", "notificationsToggle"] {
             assert!(file("public/index.html").contains(&format!("id=\"{id}\"")), "{id}");
         }
