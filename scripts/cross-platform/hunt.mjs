@@ -2,11 +2,11 @@
 import { spawn, execFileSync } from 'node:child_process';
 import { appendFileSync, mkdtempSync, rmSync } from 'node:fs';
 import { freemem, tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 
 export const win = process.platform === 'win32';
 export const sleep = ms => new Promise(r => setTimeout(r, ms));
-export const sh = (file, ...args) => execFileSync(file, args, { stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 1 << 26 }).toString().trim();
+export const sh = (file, ...args) => execFileSync(file, args, { stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 1 << 26, timeout: 300_000, killSignal: 'SIGKILL' }).toString().trim();
 /// Asks again until the answer is truthy
 export async function until(what, ask, seconds = 60) {
   for (const end = Date.now() + seconds * 1000; Date.now() < end; await sleep(500)) { const x = await ask(); if (x) return x; }
@@ -25,9 +25,10 @@ export function report(title) {
   if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `### ${title} on ${process.platform}\n\n${table}\n`);
 }
 
+/// Hunt with the files the build put beside it, as the app has them, not the repo's
 export async function start(bin, port, env = {}) {
   const data = mkdtempSync(join(tmpdir(), 'hunt-data-'));
-  const hunt = spawn(bin, ['serve'], { env: { ...process.env, HUNT_DATA: data, HUNT_PORT: String(port), ...env } });
+  const hunt = spawn(bin, ['serve'], { env: { ...process.env, HUNT_DATA: data, HUNT_PORT: String(port), HUNT_RES: dirname(bin), ...env } });
   hunt.stderr.on('data', d => process.stderr.write(d));
   const link = await new Promise((ok, no) => {
     let s = '';
@@ -60,7 +61,7 @@ export async function start(bin, port, env = {}) {
     },
     /// a terminal inside Hunt: its text so far, how it ended, and a way to type
     terminal(source, params) {
-      term = { out: '', exit: null, type: data => ws.send(JSON.stringify({ type: 'term-in', data })) };
+      term = { out: '', exit: null, type: data => ws.send(JSON.stringify({ type: 'term-in', data })), close: () => ws.send(JSON.stringify({ type: 'term-close' })) };
       ws.send(JSON.stringify({ type: 'term-open', source, params, cols: 120, rows: 30 }));
       return term;
     },

@@ -12,17 +12,19 @@ type Swaps = &'static [(&'static str, &'static [(&'static str, &'static str)])];
 /// Lines left out of a file: every line that holds the text
 const DROP: Drops = &[
     ("public/index.html", &[
-        r#"data-tab="machines""#, r#"data-tab="storage""#,
+        r#"data-tab="storage""#,
         r#"<button data-pane="disk">"#, r#"<button data-pane="alerts">"#, r#"src="/js/alerts.js""#, r#"<button data-pane="editor">"#, r#"<button data-pane="agents">"#,
         r#"src="/js/views/app-market.js""#, r#"src="/js/views/clusters.js""#, "document.documentElement.classList.add('app')", // room for the Mac's window buttons
         "0.05% CPU", // measured on a Mac
         "Ask Hunt about this Mac", "Turn a discovered pattern", "Ask an agent about the selection",
     ]),
-    ("js/tabprefs.js", &["{ id: 'machines'", "{ id: 'storage'"]),
+    ("js/tabprefs.js", &["{ id: 'storage'"]),
     ("js/shortcuts.js", &["cmd: 'ask'"]),
     ("js/settings.js", &["  loadAgentModels();"]),
     ("js/views/containers.js", &["act: ['Browse apps', 'AppMarket.open()'],"]),
     ("js/views/vitals.js", &["net: { label: 'Network'"]),
+    // nothing here can sign an action yet: that key lives in a Mac's Secure Enclave
+    ("js/views/machines.js", &["['actions', 'Actions',", "['control', ICON.hand,"]),
     ("js/views/coding.js", &[r#"'<div class="actions-divider"></div>',"#]), // what's above it is hidden
 ];
 
@@ -56,7 +58,7 @@ const SWAP: Swaps = &[
     ]),
     ("js/keys.js", &[("{ Meta: 'meta', Alt: 'alt', Control: 'ctrl' }", "{ Control: 'meta', Alt: 'alt' }")]),
     ("js/onboarding.js", &[(", ['apps', 'apps open']", "")]),
-    ("js/tabprefs.js", &[("Docker containers and Kubernetes", "Docker and Podman containers, and Kubernetes")]),
+    ("js/tabprefs.js", &[("Docker containers and Kubernetes", "Docker and Podman containers, and Kubernetes"), ("Other Macs and servers", "Other computers and servers")]),
     ("js/views/containers.js", &[
         (", act: ['Browse apps', 'AppMarket.open()']", ""),
         ("tools.html = appsBtn + ", "tools.html = "),
@@ -65,6 +67,11 @@ const SWAP: Swaps = &[
         ("kubectl() || Hunt.sourceData.k8s?.kubectl === false && !!Hunt.sourceData.containers?.available", "kubectl()"),
         ("Resource group  ⌃1–${KGROUPS.length}  ", "Resource group  "),
         ("docker compose pull && up -d`", "docker compose up -d --pull always`"),
+    ]),
+    ("js/views/machines.js", &[
+        ("key gets in, and every action asks for Touch ID.", "key gets in, and it can only look."),
+        ("Touch ID", "a signature"), // of the actions left out above: never shown
+        ("press Return", "press Enter"),
     ]),
     ("js/views/coding.js", &[
         (", ['worktrees', 'Worktrees']", ""),
@@ -174,6 +181,13 @@ const WINDOWS: Swaps = &[
     ("js/views/containers.js", &[("hints: [['OrbStack', 'open -a OrbStack'], ['Docker Desktop', 'open -a Docker'], ['Colima', 'colima start']]",
         "hints: [['Docker Desktop', 'docker desktop start'], ['Podman', 'podman machine start']]")]),
     ("js/tabprefs.js", &[("tmux, Zellij, screen, Herdr, Rex · in Ghostty, iTerm2 and more", "tmux sessions inside WSL"), ("Scheduled jobs: launchd and cron", "What Task Scheduler runs, and when")]),
+    // cut answers of Windows' terminal over ssh get typed into tmux, so a machine's sessions are only listed
+    ("js/views/machines.js", &[
+        (r#"<button class="mrowbtn" data-id="${m.id}" data-mux="${esc(t.mux)}" data-s="${esc(t.name)}" onclick="HuntViews.machines.attach(this.dataset.id, this.dataset.mux, this.dataset.s)">"#,
+         r#"<div class="mrowbtn" style="pointer-events:none">"#),
+        (r#"<span class="link">Attach ›</span></button>"#, "</div>"),
+        ("(shellHint(m))}</div></section>", r#"(shellHint(m))}</div><p class="hcap mnote">Hunt can't attach to a machine's sessions from Windows yet, so it only lists them.</p></section>"#),
+    ]),
     ("js/view-registry.js", &[("Search sessions, folders, branches, agents", "Search sessions, folders, agents")]),
     ("js/terminal.js", &[("DETACH_KEYS[params.mux] ?", "DETACH_KEYS[params.mux?.split(':')[0]] ?"), ("esc(DETACH_KEYS[params.mux])", "esc(DETACH_KEYS[params.mux.split(':')[0]])")]),
     // Task Scheduler's tasks in the Mac's form: one program instead of a shell's line, no log or variables of its own
@@ -336,11 +350,11 @@ mod tests {
     fn no_mac_words_are_left_where_people_look() {
         for windows in [false, true] {
             for f in ["public/index.html", "views/history.html", "views/lock.html", "js/tabprefs.js", "js/onboarding.js", "js/keys.js", "js/history.js", "js/menus.js", "js/view-helpers.js",
-                "js/view-registry.js", "js/settings.js", "js/views/home.js", "js/views/servers.js", "js/views/vitals.js", "js/views/containers.js", "js/views/sessions.js", "js/views/coding.js", "js/terminal.js", "js/views/jobs.js", "js/views/apps.js"] {
+                "js/view-registry.js", "js/settings.js", "js/views/home.js", "js/views/servers.js", "js/views/vitals.js", "js/views/containers.js", "js/views/sessions.js", "js/views/coding.js", "js/views/machines.js", "js/terminal.js", "js/views/jobs.js", "js/views/apps.js"] {
                 if f == "js/views/apps.js" && !windows { continue; }
                 for (n, l) in change(f, &file(f), windows).lines().enumerate() {
                     if l.trim_start().starts_with("//") { continue; } // and the notes at the end of a line
-                    let l = l.split(" // ").next().unwrap().replace("BlinkMacSystemFont", "");
+                    let l = l.split(" // ").next().unwrap().replace("BlinkMacSystemFont", "").replace("Machine", "");
                     // the panes with no button to open them, and the word as a variable
                     if ["The moon in the header", "Keeps macOS's nettop", "Show in Finder", "const macOS", "&& macOS("].iter().any(|ok| l.contains(ok)) { continue; }
                     for w in ["Mac", "macOS", "Finder", "Touch ID", "Activity Monitor", "⌘", "⌥", r"\u2318", r"\u2325", "&#8984;", "launchd"] {
