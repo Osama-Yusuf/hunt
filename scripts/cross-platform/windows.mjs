@@ -1,6 +1,6 @@
 // What check.mjs checks on Windows only. The CI job sets up a WSL distribution named hunt-test with tmux in it.
-import { execFileSync } from 'node:child_process';
-import { readdirSync } from 'node:fs';
+import { execFileSync, spawn } from 'node:child_process';
+import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 const DISTRO = 'hunt-test', MUX = `tmux:${DISTRO}`, ONE = 'hunt one';
@@ -142,4 +142,52 @@ export async function jobs({ source, check, base, headers, data }) {
   same('delete', JSON.stringify(await act('bulk', { op: 'delete', ids: [PATH, '\\Hunt\\check-hours', '\\hunt check'] })), '{"status":200,"ok":true,"done":3,"failed":[]}', 'expected');
   same('what is left', ps(`(Get-ScheduledTask | Where-Object { $_.TaskPath -eq '\\Hunt\\' -or $_.TaskName -like 'hunt check*' } | ForEach-Object TaskName | Sort-Object) -join ','`), 'hunt check back,hunt check system', 'Get-ScheduledTask');
   ps(`'hunt check back', 'hunt check system' | ForEach-Object { Unregister-ScheduledTask -TaskName $_ -Confirm:$false }`);
+}
+
+/** Windows of this check's own: one that closes, one that refuses to, one with a question open, and a folder */
+export async function apps({ source, check, base, headers, data }) {
+  const all = () => source.apps?.apps ?? [];
+  const app = pid => all().find(a => a.pid === String(pid));
+  const act = async (action, body) => { const r = await fetch(`${base}/api/sources/apps/${action}`, { method: 'POST', headers, body: JSON.stringify(body) }); return { status: r.status, ...await r.json().catch(() => ({})) }; };
+  const same = (what, hunt, theirs, tool = 'expected') => check(what, String(hunt), String(theirs), tool, String(hunt) === String(theirs));
+  const alive = pid => { try { process.kill(pid, 0); return true; } catch { return false; } };
+  const read = f => { try { return readFileSync(join(data, f), 'utf8').trim(); } catch { return ''; } };
+  const form = (title, more) => spawn('powershell', ['-NoProfile', '-Command', `Add-Type -AssemblyName System.Windows.Forms; $f = New-Object Windows.Forms.Form; $f.Text = '${title}'; ${more}; [Windows.Forms.Application]::Run($f)`], { stdio: 'ignore' });
+  const polite = form('hunt polite', `$b = [byte[]]::new(100MB); for ($i = 0; $i -lt $b.Length; $i += 4096) { $b[$i] = 1 }; $f.add_FormClosing({ Set-Content '${join(data, 'closed')}' $_.CloseReason })`);
+  const stubborn = form('hunt stubborn', `$p = Start-Process ping '-n 300 127.0.0.1' -NoNewWindow -PassThru; Set-Content '${join(data, 'ping')}' $p.Id; $f.add_FormClosing({ $_.Cancel = $true })`);
+  const asking = form('hunt asking', `$f.add_Shown({ [void][Windows.Forms.MessageBox]::Show($f, 'Save?', 'hunt question') })`);
+  ps(`(New-Object -ComObject Shell.Application).Open('${data}')`);
+  await until(() => [polite, stubborn, asking].every(p => app(p.pid)) && all().some(a => /\/explorer\.exe$/i.test(a.path)), 60000);
+  await sleep(6000);
+
+  const theirs = JSON.parse(ps(`ConvertTo-Json -Compress @(Get-Process | Where-Object { $_.MainWindowHandle -ne 0 -and $_.MainWindowTitle } | ForEach-Object { @{ pid = "$($_.Id)"; title = $_.MainWindowTitle; name = $_.MainModule.FileVersionInfo.FileDescription; version = $_.MainModule.FileVersionInfo.ProductVersion } })`));
+  console.log('windows:', theirs, all().map(a => [a.pid, a.name, a.path, a.processes.length]));
+  const pids = a => a.map(x => x.pid).sort().join(' ');
+  same('programs with a window', pids(all()), pids(theirs), 'Get-Process, MainWindowTitle');
+  const mine = app(polite.pid), t = theirs.find(x => x.pid === String(polite.pid));
+  same('its name and version', `${mine?.name} ${mine?.version}`, `${t?.name} ${t?.version}`, 'FileVersionInfo');
+  const mem = +ps(`(Get-CimInstance Win32_PerfRawData_PerfProc_Process -Filter 'IDProcess=${polite.pid}').WorkingSetPrivate / 1MB`);
+  check('an app’s memory, MB', mine?.memMB, mem.toFixed(1), 'WorkingSetPrivate counter', Math.abs(mine?.memMB - mem) < 10 && mem > 100);
+  const icon = await fetch(`${base}/api/app-icon/${polite.pid}`, { headers }), bytes = Buffer.from(await icon.arrayBuffer());
+  writeFileSync(join(data, '..', 'hunt-icon.png'), bytes);
+  same('its icon', ps(`Add-Type -AssemblyName System.Drawing; $i = [Drawing.Image]::FromFile('${join(data, '..', 'hunt-icon.png')}'); "$($i.Width)x$($i.Height)"`), '64x64', 'System.Drawing');
+  const ping = +read('ping');
+  same('what an app started', app(stubborn.pid)?.processes.map(p => `${p.pid} ${p.own}`).join(), `${stubborn.pid} true,${ping} false`, 'how it was started');
+
+  const quit = p => act('quit', { pid: String(p.pid), started: app(p.pid)?.startedAt });
+  same('quit with another start time', (await act('quit', { pid: String(polite.pid), started: 1000 })).status !== 200 && alive(polite.pid), true);
+  same('quit', `${(await quit(polite)).status} ${await until(() => read('closed'))} ${await until(() => !alive(polite.pid))}`, '200 UserClosing true', 'the window’s own closing event');
+  const no = await quit(stubborn);
+  same('quit one that stays open', `${no.status} ${alive(stubborn.pid)}`, '409 true');
+  const busy = await quit(asking);
+  same('quit one that is asking', `${busy.status} ${/asking/.test(busy.error)} ${alive(asking.pid)}`, '409 true true');
+  same('force quit', `${(await act('forceQuit', { pid: String(stubborn.pid), started: app(stubborn.pid)?.startedAt })).status} ${await until(() => !alive(stubborn.pid))} ${alive(ping)}`, '200 true true', 'gone, and what it started runs on');
+  same('end a process', `${(await act('kill', { pid: String(asking.pid), started: app(asking.pid)?.startedAt })).status} ${await until(() => !alive(asking.pid))}`, '200 true');
+  process.kill(ping);
+
+  const shell = all().find(a => /\/explorer\.exe$/i.test(a.path));
+  same('the desktop is never ended', `${(await act('forceQuit', { pid: shell?.pid, started: shell?.startedAt })).status} ${(await act('kill', { pid: shell?.pid, started: shell?.startedAt })).status} ${alive(+shell?.pid)}`, '400 400 true');
+  same('its folder windows close', `${(await act('quit', { pid: shell?.pid, started: shell?.startedAt })).status} ${ps('@((New-Object -ComObject Shell.Application).Windows()).Count')} ${alive(+shell?.pid)}`, '200 0 true', 'Shell.Application');
+  const other = +ps('(Get-Process lsass).Id');
+  same('one with no window', (await act('forceQuit', { pid: String(other), started: 1 })).status, 404);
 }
