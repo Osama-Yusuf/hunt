@@ -31,7 +31,8 @@ mod focus;
 #[cfg(target_os = "macos")]
 pub mod containers;
 pub mod home;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
+#[cfg_attr(windows, path = "../windows/jobs.rs")]
 pub mod jobs;
 #[cfg(target_os = "macos")]
 pub mod k8s;
