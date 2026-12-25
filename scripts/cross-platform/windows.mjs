@@ -358,7 +358,10 @@ static class P { [STAThread] static void Main(string[] a) {
       check(`${name}`, `${rows().length} row, ${now?.name}, ${now?.processes.length} processes, ${now?.memMB} MB`, `1 row, ${name}, ${count} processes, ${mb.toFixed(1)} MB`, 'Win32_Process and WorkingSetPrivate', ok);
       const its = now?.processes.map(p => +p.pid) ?? [];
       const r = await act(how, { pid: a?.pid, started: a?.startedAt });
-      same(`${name}: ${how}`, `${r.status} ${r.error ?? ''} ${its.filter(alive).length} left`, '200  0 left');
+      // now and then a browser stays a while after its last window. Then Hunt has to say so
+      const left = its.filter(alive).length, stays = how === 'quit' && alive(+a?.pid);
+      same(`${name}: ${how}`, `${r.status} ${r.error ?? ''} ${left} left`, stays ? `409 ${name} closed its windows but is still running ${left} left` : '200  0 left');
+      if (stays) process.kill(+a.pid);
     }
   }
 }
