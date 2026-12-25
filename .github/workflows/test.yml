@@ -110,6 +110,11 @@ jobs:
           if ($LASTEXITCODE) { wsl --import hunt-test "$env:RUNNER_TEMP\hunt-wsl" alpine.tar.gz --version 1 }
           wsl -d hunt-test --exec /sbin/apk add --no-cache tmux
           if ($LASTEXITCODE) { throw 'No tmux in WSL' }
+      - name: A login session's systemd, for the Jobs tab
+        if: runner.os == 'Linux'
+        run: |
+          sudo loginctl enable-linger "$USER"
+          echo "XDG_RUNTIME_DIR=/run/user/$(id -u)" >> "$GITHUB_ENV"
       - name: Prepare
         run: |
           npm ci

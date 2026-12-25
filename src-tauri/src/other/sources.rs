@@ -64,7 +64,6 @@ not_yet! {
         }
         pub fn full_disk_access() -> bool { true }
     }
-    jobs Jobs {}
     servers Servers {
         impl Servers {
             pub fn refresh(&self, _: &Ctx) -> (Vec<(i32, String)>, Vec<(String, String)>) { Default::default() }
