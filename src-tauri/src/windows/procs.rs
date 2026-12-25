@@ -21,7 +21,7 @@ use windows_sys::Win32::System::Diagnostics::Debug::ReadProcessMemory;
 use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcess, OpenProcessToken, QueryFullProcessImageNameW, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_VM_READ};
 use windows_sys::Win32::UI::Shell::CommandLineToArgvW;
 
-pub use crate::other::identity::{ps, signal_selected, Proc};
+pub use crate::other::identity::{check_selected, ps, signal_selected, Proc};
 
 /// The uid of the signed-in user's processes. Windows has no uids: every other process gets 0.
 pub const ME: u32 = 1;
