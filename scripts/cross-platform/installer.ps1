@@ -118,14 +118,16 @@ function Click($window, $name, $type, $pattern) {
   if ($type -eq 'CheckBox') { Check 'and not ticked' ($o.Current.ToggleState -eq 'Off'); $o.Toggle() } elseif ($type -eq 'Button') { $o.Invoke() }
 }
 $push = [Windows.Automation.InvokePattern]::Pattern
+# the uninstaller runs from a copy of itself in a folder like ~nsu.tmp
+function Check-Ended { Check 'it ends' (Until { -not (Get-Process | Where-Object Path -like '*\~ns*') }) }
 
 'uninstalling as an update does, with the box ticked'
 Start-Process $Setup '/S' -Wait
 Start-Process "$dir\uninstall.exe" '/UPDATE'
 Click '*Hunt*' 'application data' CheckBox ([Windows.Automation.TogglePattern]::Pattern)
 Click '*Hunt*' '^&?Uninstall$' Button $push
-Click '*Hunt*' '^&?(Close|Finish)$' Button $push
-Check 'the program is gone' (Until { -not (Test-Path $dir) } 10)
+Check-Ended
+Check 'the program is gone' (-not (Test-Path $dir))
 Check-Kept
 
 foreach ($round in 'keep the data', 'delete it', 'delete it with a file in use', 'delete it when its folder is a link') {
@@ -200,7 +202,7 @@ Click '*Hunt*' 'application data' CheckBox ([Windows.Automation.TogglePattern]::
 Click '*Hunt*' '^&?Uninstall$' Button $push
 Click '*Hunt*' 'another Windows account' Text
 Click '*Hunt*' '^&?OK$' Button $push
-Check 'it ends' (Until { -not (Get-Process | Where-Object Path -like '*\~ns*') } 10)
+Check-Ended
 Check 'their program stays, and so does this one in Installed apps' ((Test-Path "$theirs\Local\Hunt\Hunt.exe") -and (Test-Path "$dir\Hunt.exe") -and (Get-ItemProperty $entry).InstallLocation -eq "`"$dir`"")
 Check-Kept
 
