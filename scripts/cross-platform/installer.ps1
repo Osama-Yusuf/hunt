@@ -24,7 +24,18 @@ Check "it fetched WebView2 $(Runtime)" ([bool](Runtime))
 Check 'the program and its pages are there' ((Test-Path $exe) -and (Test-Path "$dir\public\index.html") -and (Test-Path "$dir\views") -and (Test-Path "$dir\build.json"))
 Check "Installed apps lists $((Get-ItemProperty $entry).DisplayVersion)" ((Get-ItemProperty $entry).DisplayVersion -eq $Version)
 Check 'the Start menu has it' (Test-Path $link)
-Check 'no Mac files came along' (-not (Get-ChildItem $dir -Recurse | Where-Object { $_.Name -in 'hunt-key', 'hunt-media', 'install-agent.sh' }))
+# every file the two configurations bundle, and nothing else
+$bundled = (Get-Content src-tauri\tauri.conf.json -Raw | ConvertFrom-Json).bundle.resources
+$out = @((Get-Content src-tauri\tauri.windows.conf.json -Raw | ConvertFrom-Json).bundle.resources.PSObject.Properties | Where-Object { $null -eq $_.Value } | ForEach-Object Name)
+$expected = @($bundled.PSObject.Properties | Where-Object { $_.Name -notin $out } | ForEach-Object {
+  $from = (Resolve-Path "src-tauri\$($_.Name)").Path.TrimEnd('\'); $to = $_.Value.TrimEnd('/').Replace('/', '\')
+  if (Test-Path $from -PathType Container) { Get-ChildItem $from -Recurse -File -Force | ForEach-Object { $to + $_.FullName.Substring($from.Length) } } else { $to }
+}) + 'Hunt.exe', 'uninstall.exe'
+$installed = @(Get-ChildItem $dir -Recurse -File -Force | ForEach-Object { $_.FullName.Substring($dir.Length + 1) })
+$installed | Group-Object { if ($_ -like '*\*') { Split-Path $_ } else { '.' } } | ForEach-Object { "  $($_.Name): $(($_.Group | Split-Path -Leaf) -join ' ')" }
+"left out on Windows: $($out -join ' ')"
+$differ = @(Compare-Object $expected $installed | ForEach-Object { "$($_.InputObject) $(if ($_.SideIndicator -eq '<=') { 'is missing' } else { 'is extra' })" })
+Check "$($installed.Count) files, as the configuration says $($differ -join ', ')" ($differ.Count -eq 0)
 
 # a PC without WebView2: say so, don't open an empty window
 $data = Join-Path $env:RUNNER_TEMP 'hunt installed'
@@ -41,17 +52,76 @@ $p.Refresh(); [void]$p.CloseMainWindow()
 Check 'and ends' (Until { $p.HasExited })
 Remove-Item Env:WEBVIEW2_BROWSER_EXECUTABLE_FOLDER
 
-$p = Start-Process $exe -PassThru -RedirectStandardOutput "$data\out.txt"
-Check 'the page in its window connects' (Until { (Get-Content "$data\out.txt" -Raw) -match 'the page is connected' })
+function Start-Hunt {
+  $script:p = Start-Process $exe -PassThru -RedirectStandardOutput "$data\out.txt"
+  Check 'the page in its window connects' (Until { (Get-Content "$data\out.txt" -Raw) -match 'the page is connected' })
+}
+# to the tray, where nothing but its icon shows that it runs
+function Hide-Hunt {
+  Start-Sleep 3
+  [void](Get-Process -Id $p.Id).CloseMainWindow()
+  Check 'its window closes and Hunt runs on' ((Until { (Get-Process -Id $p.Id).MainWindowTitle -ne 'Hunt' }) -and -not $p.HasExited)
+}
+Start-Hunt
 Check "it answers and is named Hunt" ((Invoke-RestMethod 'http://127.0.0.1:4605/api/ping').ok -and (Get-Process -Id $p.Id).MainWindowTitle -eq 'Hunt')
 Check 'no console window' (-not (Get-CimInstance Win32_Process -Filter "Name='conhost.exe' AND ParentProcessId=$($p.Id)"))
 Check 'its notifications have a name' ((Get-ItemProperty $toasts).DisplayName -eq 'Hunt')
 
-# uninstalled while it runs. The uninstaller goes on in a copy of itself, so wait for the folder
-Start-Process "$dir\uninstall.exe" '/S' -Wait
-Check 'uninstalling removes the folder' (Until { -not (Test-Path $dir) })
-if (Test-Path $dir) { Get-ChildItem $dir -Recurse | Select-Object -First 20 FullName }
-Check 'and ends Hunt' ($p.HasExited)
-Check 'and leaves nothing listed' (-not (Test-Path $entry) -and -not (Test-Path $link) -and -not (Test-Path $toasts))
+# an update while it runs: the program is in use until Hunt ends
+Hide-Hunt
+'old' | Set-Content "$dir\public\index.html"
+$u = Start-Process $Setup '/S' -PassThru -Wait
+Check "installing over it ends with $($u.ExitCode)" ($u.ExitCode -eq 0)
+Check 'Hunt was ended first' ($p.HasExited)
+Check 'its files are new' ((Get-Item "$dir\public\index.html").Length -gt 1000)
 Check 'your settings stay' (Test-Path "$data\hunt-settings.json")
+Start-Hunt
+
+# uninstalled while it runs. The uninstaller goes on in a copy of itself, so wait for the folder
+function Check-Gone {
+  Check 'uninstalling removes the folder' (Until { -not (Test-Path $dir) })
+  if (Test-Path $dir) { Get-ChildItem $dir -Recurse | Select-Object -First 20 FullName }
+  Check 'and ends Hunt' ($p.HasExited)
+  Check 'and leaves nothing listed' (Until { -not (Test-Path $entry) -and -not (Test-Path $link) -and -not (Test-Path $toasts) } 10)
+}
+Hide-Hunt
+Start-Process "$dir\uninstall.exe" '/S' -Wait
+Check-Gone
+Check 'your settings stay' (Test-Path "$data\hunt-settings.json")
+
+# where Hunt keeps its data by itself, and the uninstaller's own page. Only on a profile that never had Hunt
+$own = "$env:APPDATA\Hunt"; $web = "$env:LOCALAPPDATA\com.hunt.desktop"
+if (Test-Path $own) { throw "$own is already there" }
+function Click($window, $name, $type, $pattern) {
+  $all = [Windows.Automation.Condition]::TrueCondition
+  $find = { [Windows.Automation.AutomationElement]::RootElement.FindAll('Children', $all) | Where-Object { $_.Current.Name -like $window } |
+    ForEach-Object { $_.FindAll('Descendants', $all) } | Where-Object { $_.Current.Name -match $name -and $_.Current.ControlType -eq [Windows.Automation.ControlType]::$type -and $_.Current.IsEnabled } | Select-Object -First 1 }
+  [void](Until { $script:hit = & $find; $script:hit })
+  Check "'$name' is there" ([bool]$script:hit)
+  if ($script:hit) { $o = $script:hit.GetCurrentPattern($pattern); if ($type -eq 'CheckBox') { $o.Toggle() } else { $o.Invoke() } }
+}
+$push = [Windows.Automation.InvokePattern]::Pattern
+foreach ($round in 'keep the data', 'delete it', 'delete it when its folder is a link') {
+  "uninstalling by hand, $round"
+  $remove = $round -ne 'keep the data'
+  # what a link leads to is someone else's
+  $kept = "$data\$round"
+  New-Item -ItemType Directory $kept | Out-Null
+  'yours' | Set-Content "$kept\file.txt"
+  if ($round -like '*link') { New-Item -ItemType Junction $own -Target $kept | Out-Null }
+  Start-Process $Setup '/S' -Wait
+  Remove-Item Env:HUNT_DATA
+  Start-Hunt
+  $env:HUNT_DATA = $data
+  if ($round -notlike '*link') { New-Item -ItemType Junction "$own\$round" -Target $kept | Out-Null }
+  Hide-Hunt
+  Start-Process "$dir\uninstall.exe"
+  if ($remove) { Click '*Hunt*' 'application data' CheckBox ([Windows.Automation.TogglePattern]::Pattern) }
+  Click '*Hunt*' '^&?Uninstall$' Button $push
+  Click '*Hunt*' '^&?OK$' Button $push
+  Check-Gone
+  Click '*Hunt*' '^&?(Close|Finish)$' Button $push
+  if ($remove) { Check 'the data goes when you ask' ((Until { -not (Test-Path $own) } 20) -and -not (Test-Path $web)) } else { Check 'the data stays' ((Test-Path "$own\told-tray") -and (Test-Path $web)) }
+  Check 'what a link leads to stays' (Test-Path "$kept\file.txt")
+}
 exit $script:bad
