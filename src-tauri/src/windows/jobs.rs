@@ -127,7 +127,8 @@ enum When { Keys(Map<String, Value>), Words(String) }
 fn when(t: &ITrigger, me: &Me) -> When {
     let start = text!(t, StartBoundary);
     let (h, m) = (start.get(11..13).and_then(|x| x.parse::<u64>().ok()), start.get(14..16).and_then(|x| x.parse::<u64>().ok()));
-    let at = start.get(11..16).unwrap_or("").to_string();
+    // one with an offset keeps to that zone wherever the computer is, so its clock time says which
+    let at = format!("{}{}", start.get(11..16).unwrap_or(""), match start.get(19..).filter(|z| !z.is_empty()) { Some("Z") => " UTC".into(), Some(z) => format!(" ({z})"), None => String::new() });
     let rep = unsafe { t.Repetition() }.ok();
     let every = rep.as_ref().and_then(|r| seconds(&text!(r, Interval))).filter(|n| *n > 0);
     let lasts = rep.as_ref().and_then(|r| seconds(&text!(r, Duration))).filter(|n| *n > 0);

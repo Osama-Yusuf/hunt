@@ -78,19 +78,21 @@ export async function jobs({ source, check, base, headers, data }) {
   const task = (path, get) => { const i = path.lastIndexOf('\\') + 1; return ps(`$t = Get-ScheduledTask -TaskPath '${path.slice(0, i)}' -TaskName '${path.slice(i)}'; $i = $t | Get-ScheduledTaskInfo; ${get}`).replaceAll('\r', ''); };
 
   // someone's own task, with a condition and a description that an edit must leave alone
-  ps(`$s = New-ScheduledTaskSettingsSet -WakeToRun; Register-ScheduledTask -TaskName 'hunt check' -Description 'kept' -Settings $s -Action (New-ScheduledTaskAction -Execute 'cmd.exe' -Argument '/c exit 0') -Trigger (New-ScheduledTaskTrigger -Weekly -DaysOfWeek Monday,Friday -At 07:15) | Out-Null
+  ps(`$s = New-ScheduledTaskSettingsSet -WakeToRun; $g = New-ScheduledTaskTrigger -Weekly -DaysOfWeek Monday,Friday -At 07:15; $g.StartBoundary = '2026-01-05T07:15:00'
+    Register-ScheduledTask -TaskName 'hunt check' -Description 'kept' -Settings $s -Action (New-ScheduledTaskAction -Execute 'cmd.exe' -Argument '/c exit 0') -Trigger $g | Out-Null
     Register-ScheduledTask -TaskName 'hunt check system' -User SYSTEM -Action (New-ScheduledTaskAction -Execute 'cmd.exe') | Out-Null`);
   await fetch(`${base}/api/settings`, { method: 'PUT', headers, body: JSON.stringify({ hiddenTabs: [] }) });
   await until(() => find('\\hunt check'), 90000);
 
-  const theirs = JSON.parse(ps(`ConvertTo-Json -Compress @(Get-ScheduledTask | ForEach-Object { $i = $_ | Get-ScheduledTaskInfo; @{ p = $_.TaskPath + $_.TaskName; on = [string]$_.State -ne 'Disabled'; r = $i.LastTaskResult; n = "$(if ($i.NextRunTime) { $i.NextRunTime.ToString('s') })" } })`));
+  const theirs = JSON.parse(ps(`ConvertTo-Json -Compress @(Get-ScheduledTask | ForEach-Object { $i = $_ | Get-ScheduledTaskInfo; $again = $_ | Get-ScheduledTaskInfo; @{ p = $_.TaskPath + $_.TaskName; on = [string]$_.State -ne 'Disabled'; r = $i.LastTaskResult; n = "$(if ($i.NextRunTime) { $i.NextRunTime.ToString('s') })"; any = $i.NextRunTime -ne $again.NextRunTime -or [bool]($_.Triggers | Where-Object { $_.RandomDelay }) -or [bool]$_.Settings.MaintenanceSettings } })`));
   const missing = theirs.filter(t => !find(t.p)).length, extra = all().filter(j => !theirs.some(t => t.p === j.path)).length;
   check('scheduled tasks', `${all().length} listed`, `${theirs.length}, ${missing} missing, ${extra} extra`, 'Get-ScheduledTask', missing + extra === 0);
   // Windows' own tasks run and move on while this reads them one by one
   const off = (what, bad) => { const n = theirs.filter(t => find(t.p) && bad(find(t.p), t)); check(what, `${theirs.length - n.length} agree`, `${theirs.length}, 4 may have moved on`, 'Get-ScheduledTaskInfo', n.length <= 4); if (n.length) console.log(what, n.map(t => [t, find(t.p).lastExit, find(t.p).nextRun, find(t.p).loaded])); };
   off('on or off', (j, t) => j.loaded !== t.on);
   off('last result', (j, t) => j.lastExit != null && j.lastExit !== t.r);
-  off('next run', (j, t) => (j.nextRun ?? '').slice(0, 16) !== (t.on && t.n || '').slice(0, 16));
+  // Windows picks a new moment each time it's asked about a task with a random delay
+  off('next run', (j, t) => !t.any && (j.nextRun ?? '').slice(0, 16) !== (t.on && t.n || '').slice(0, 16));
   const mine = find('\\hunt check');
   same('a weekly task', JSON.stringify([mine.schedule, mine.program, mine.scope, mine.app]), JSON.stringify([{ calendar: [1, 5].map(Weekday => ({ Weekday, Hour: 7, Minute: 15 })) }, 'cmd.exe /c exit 0', 'user', true]), 'as it was made');
 
@@ -98,7 +100,7 @@ export async function jobs({ source, check, base, headers, data }) {
   const PATH = '\\Hunt\\check-job', made = { scheduler: 'task', label: 'check-job', command: 'cmd /c "echo a b & exit 3"', schedule: { StartCalendarInterval: [1, 2, 3, 4, 5].map(Weekday => ({ Weekday, Hour: 9, Minute: 30 })) }, advanced: { cwd: '~/', timeout: 60 } };
   same('new job', JSON.stringify(await act('create', made)), '{"status":200,"ok":true}', 'expected');
   same('as Windows has it', task(PATH, `$a = $t.Actions[0]; $g = $t.Triggers[0]; ($a.Execute.ToLower(), $a.Arguments, $a.WorkingDirectory.ToLower().TrimEnd('\\'), $g.DaysOfWeek, $g.StartBoundary.Substring(11), $t.Settings.ExecutionTimeLimit, $t.Principal.LogonType, $t.Principal.RunLevel, $i.LastTaskResult) -join '|'`),
-    [`${process.env.SystemRoot}\\system32\\cmd.exe`.toLowerCase(), '/c "echo a b & exit 3"', process.env.USERPROFILE.toLowerCase(), 62, '09:30:00', 'PT60S', 'Interactive', 'Limited', 267011].join('|'), 'Get-ScheduledTask');
+    [`${process.env.SystemRoot}\\system32\\cmd.exe`.toLowerCase(), '/c "echo a b & exit 3"', process.env.USERPROFILE.toLowerCase(), 62, '09:30:00', 'PT1M', 'Interactive', 'Limited', 267011].join('|'), 'Get-ScheduledTask');
   await until(() => find(PATH));
   same('not run yet', `${find(PATH)?.lastExit} ${find(PATH)?.lastRun}`, 'null null', 'expected');
   same('the same label again', (await act('create', made)).status, 400, 'expected');
