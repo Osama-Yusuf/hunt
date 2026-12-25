@@ -12,17 +12,20 @@ type Swaps = &'static [(&'static str, &'static [(&'static str, &'static str)])];
 /// Lines left out of a file: every line that holds the text
 const DROP: Drops = &[
     ("public/index.html", &[
-        r#"data-tab="containers""#, r#"data-tab="apps""#, r#"data-tab="coding""#, r#"data-tab="machines""#, r#"data-tab="storage""#, r#"data-tab="jobs""#,
+        r#"data-tab="containers""#, r#"data-tab="apps""#, r#"data-tab="coding""#, r#"data-tab="machines""#, r#"data-tab="storage""#,
         r#"<button data-pane="disk">"#, r#"<button data-pane="alerts">"#, r#"src="/js/alerts.js""#, r#"<button data-pane="editor">"#, r#"<button data-pane="agents">"#,
         "document.documentElement.classList.add('app')", // room for the Mac's window buttons
         "0.05% CPU", // measured on a Mac
         "Ask Hunt about this Mac", "Turn a discovered pattern", "Kubernetes: ", "Ask an agent about the selection",
     ]),
-    ("js/tabprefs.js", &["{ id: 'containers'", "{ id: 'apps'", "{ id: 'coding'", "{ id: 'machines'", "{ id: 'storage'", "{ id: 'jobs'"]),
+    ("js/tabprefs.js", &["{ id: 'containers'", "{ id: 'apps'", "{ id: 'coding'", "{ id: 'machines'", "{ id: 'storage'"]),
     ("js/shortcuts.js", &["cmd: 'ask'"]),
     ("js/settings.js", &["  loadAgentModels();"]),
     ("js/views/vitals.js", &["net: { label: 'Network'"]),
 ];
+
+/// Ready on Windows only
+const LINUX_DROP: Drops = &[("public/index.html", &[r#"data-tab="jobs""#]), ("js/tabprefs.js", &["{ id: 'jobs'"])];
 
 /// Sessions: not on Linux yet, and on Windows they are tmux's inside WSL, so only with a distribution
 const NO_SESSIONS: Drops = &[("public/index.html", &[r#"data-tab="sessions""#, "Click a <b>session</b>"]), ("js/tabprefs.js", &["{ id: 'sessions'"])];
@@ -89,18 +92,51 @@ const WINDOWS_DROP: Drops = &[
     ("public/index.html", &[r#"data-g="session""#]),
     ("js/views/vitals.js", &["disk: { label: 'Disk'", "disk: 'Reads and writes"]),
     ("js/views/sessions.js", &["<td>${s.ports.map("]),
+    ("js/views/jobs.js", &["['Show plist in Finder'", "['View log'"]),
 ];
 
 const WINDOWS: Swaps = &[
-    ("js/tabprefs.js", &[("tmux, Zellij, screen, Herdr, Rex · in Ghostty, iTerm2 and more", "tmux sessions inside WSL")]),
+    ("js/tabprefs.js", &[("tmux, Zellij, screen, Herdr, Rex · in Ghostty, iTerm2 and more", "tmux sessions inside WSL"), ("Scheduled jobs: launchd and cron", "What Task Scheduler runs, and when")]),
     ("js/view-registry.js", &[("Search sessions, folders, branches, agents", "Search sessions, folders, agents")]),
     ("js/terminal.js", &[("DETACH_KEYS[params.mux] ?", "DETACH_KEYS[params.mux?.split(':')[0]] ?"), ("esc(DETACH_KEYS[params.mux])", "esc(DETACH_KEYS[params.mux.split(':')[0]])")]),
+    // Task Scheduler's tasks in the Mac's form: one program instead of a shell's line, no log or variables of its own
+    ("js/views/jobs.js", &[
+        ("keepalive: 'launchd', boot", "keepalive: 'cron', boot"),
+        ("if (s.cron) return cron(s.cron);", "if (s.text) return s.text;"),
+        ("<td>${esc(schedule(j.schedule, j.scope))}</td>", "<td>${esc(schedule(j.schedule, j.scope))}${j.nextRun ? `<span class=\"trunc job-sub\">next ${esc(fmtRun(new Date(j.nextRun)))}</span>` : ''}</td>"),
+        (" title=\"PID ${j.pid}\"", ""), ("j.pid", "j.running"),
+        ("It last exited with status ${j.lastExit}", "How its last run ended"),
+        ("exit ${esc(String(j.lastExit))}", "${j.lastExit > 65535 ? 'error 0x' + j.lastExit.toString(16) : 'exit ' + j.lastExit}"),
+        ("Not in launchctl list\">not loaded<", "Turned off in Task Scheduler\">disabled<"),
+        ("<span class=\"code\">loaded</span>", "<span class=\"code\">ready</span>"),
+        ("fact('Plist', j.path)", "fact('Task', j.path)"),
+        ("${fact('Stdout', j.stdout)}${fact('Stderr', j.stderr)}", "${fact('Folder', j.cwd)}${fact('Runs as', j.user)}${fact('Last run', j.lastRun && fmtRun(new Date(j.lastRun)))}${fact('Last result', j.lastExit != null && (j.lastExit > 65535 ? '0x' + j.lastExit.toString(16) : String(j.lastExit)) + (d?.result ? ': ' + d.result : ''))}${fact('Next run', j.nextRun && fmtRun(new Date(j.nextRun)))}"),
+        ("pre('launchctl print'", "pre('Task definition'"),
+        ("${log('stdout', 'Output (tail)')}${log('stderr', 'Errors (tail)')}", ""),
+        ("['system-agent', 'System agents'], ['daemon', 'Daemons'], ['cron', 'Cron']", "['system-agent', 'System'], ['daemon', 'Windows']"),
+        ("'system-agent': 'System agent', daemon: 'Daemon'", "'system-agent': 'System', daemon: 'Windows'"),
+        ("launchd agents and daemons and your crontab show up here, with when they run and their logs.", "Tasks from Task Scheduler show up here, with when they run and how the last run ended."),
+        ("['Browse recipes', 'HuntRecipes.open()']", "['New job', 'HuntViews.jobs.create()']"),
+        ("Nothing changes in launchd or cron", "Nothing changes in Task Scheduler"),
+        ("It stops and won\\'t run until you enable it.", "It won\\'t run until you enable it. A run already going finishes."),
+        ("if (!j || j.kind === 'cron') return { text: j?.program || '', editable: true };", "if (!j) return { text: '', editable: true }; return { text: j.program, editable: j.oneCommand, timeout: j.timeout };"),
+        ("Only a /bin/sh -c job\\'s command can be edited here", "This task runs something other than one program"),
+        ("while the Mac slept", "while the computer slept"),
+        ("Start from a template. Everything stays editable.", "Jobs run while you’re signed in. A console program shows its window while it runs."),
+        ("Anything your shell can run", "A program and what to pass to it"), ("A file of yours, on a schedule", "A .bat, .cmd or .exe of yours"),
+        ("return 'dev.hunt.' + (parts", "return (parts"), ("placeholder=\"dev.hunt.backup\"", "placeholder=\"backup\""),
+        (".split('/').pop()).filter(Boolean)", ".split(/[\\\\/]/).pop().replace(/\\.(exe|cmd|bat)$/i, '')).filter(Boolean)"),
+        ("~/bin/backup.sh --quiet", "C:\\\\Tools\\\\backup.exe --quiet"),
+        ("|| 0, 0, 86400", "|| 0, 0, 31536000"), ("max=\"86400\"", "max=\"31536000\""), ("Timeout: 0 to 86400 seconds", "Timeout: 0 to 31536000 seconds"),
+        ("doesn’t fit ${s.scheduler}", "doesn’t fit Task Scheduler"),
+        ("launchd", "task"),
+    ]),
     // which ports a session serves isn't known from outside WSL
     ("js/views/sessions.js", &[("<th>Ports</th>", ""),
         ("[['Get tmux', 'brew install tmux'], ['Or Zellij', 'brew install zellij']]", "[['Start one inside WSL', 'tmux new -s dev']]"),
         ("Install a terminal multiplexer and its sessions show up here, attached or not.", "tmux sessions inside WSL show up here, attached or not, while their distribution runs. Hunt never starts one that is stopped."),
     ]),
-    ("public/index.html", &[("Type <b>orphan</b> or <b>idle</b> in search", "Type <b>idle</b> in search"), ("CPU, memory, disk and", "CPU, memory and")]),
+    ("public/index.html", &[("Scheduled jobs: launchd and cron", "Scheduled tasks"), ("Type <b>orphan</b> or <b>idle</b> in search", "Type <b>idle</b> in search"), ("CPU, memory, disk and", "CPU, memory and")]),
     ("js/views/servers.js", &[("['none', 'project', 'session']", "['none', 'project']")]),
     ("js/views/home.js", &[
         ("The whole Mac, like Activity Monitor's CPU load.", "The whole computer, all cores together."),
@@ -132,7 +168,8 @@ const WORDS: &[(&str, &str)] = &[
 const HIDE: &str = "#orbBtn, #usageReveal, #updateCheck, #autoUpdateRow, .settings-row:has(#rexHintToggle), .settings-row:has(#netAlwaysToggle), .settings-row:has(#notificationsToggle), \
     .ob-tile[data-free], #homeView .hagents, [onclick^=\"openEditor(\"], .actions-menu [onclick^=\"openTerminal(\"], [onclick^=\"startServer(\"], [onclick^=\"HuntRuns.\"]";
 /// Windows has no SIGHUP, can't show where a process writes, and has one way to end it
-const HIDE_WINDOWS: &str = ", [onclick^=\"restartProcess(\"], [onclick^=\"openLogs(\"], .tp-proc button.danger, .actions-menu [onclick^=\"HuntViews.vitals.killGroup\"][onclick$=\",true)\"]";
+const HIDE_WINDOWS: &str = ", [onclick^=\"restartProcess(\"], [onclick^=\"openLogs(\"], .tp-proc button.danger, .actions-menu [onclick^=\"HuntViews.vitals.killGroup\"][onclick$=\",true)\"], \
+    .jobs-recipes, .jc-card:not([data-tpl=\"custom\"]):not([data-tpl=\"script\"]), .jc-browse, .jc-envbox, .jc-logbox, [data-try], [data-preview]";
 
 fn is(path: &str, file: &str) -> bool { path == file || path.ends_with(&format!("/{file}")) }
 
@@ -144,7 +181,8 @@ fn without(path: &str, text: &str, drops: Drops) -> String {
 fn change(path: &str, text: &str, windows: bool) -> String {
     let path = path.replace('\\', "/");
     let of = |file: &str| is(&path, file);
-    let mut out = without(&path, &without(&path, text, DROP), if windows { WINDOWS_DROP } else { NO_SESSIONS });
+    let more: &[Drops] = if windows { &[WINDOWS_DROP] } else { &[LINUX_DROP, NO_SESSIONS] };
+    let mut out = more.iter().fold(without(&path, text, DROP), |t, d| without(&path, &t, d));
     for (_, swaps) in SWAP.iter().chain(if windows { WINDOWS } else { LINUX }).filter(|r| of(r.0)) {
         for (from, to) in *swaps { out = out.replace(from, to); }
     }
@@ -181,7 +219,7 @@ mod tests {
 
     #[test]
     fn every_rule_still_matches_the_page() {
-        for (f, drops) in DROP.iter().chain(WINDOWS_DROP).chain(NO_SESSIONS) {
+        for (f, drops) in DROP.iter().chain(LINUX_DROP).chain(WINDOWS_DROP).chain(NO_SESSIONS) {
             for d in *drops { assert!(file(f).lines().any(|l| l.contains(d)), "{f} has no line with {d}"); }
         }
         for (f, swaps) in SWAP.iter().chain(LINUX).chain(WINDOWS) {
@@ -196,7 +234,8 @@ mod tests {
     fn no_mac_words_are_left_where_people_look() {
         for windows in [false, true] {
             for f in ["public/index.html", "views/history.html", "views/lock.html", "js/tabprefs.js", "js/onboarding.js", "js/keys.js", "js/history.js", "js/menus.js", "js/view-helpers.js",
-                "js/view-registry.js", "js/settings.js", "js/views/home.js", "js/views/servers.js", "js/views/vitals.js", "js/views/sessions.js", "js/terminal.js"] {
+                "js/view-registry.js", "js/settings.js", "js/views/home.js", "js/views/servers.js", "js/views/vitals.js", "js/views/sessions.js", "js/terminal.js", "js/views/jobs.js"] {
+                if f == "js/views/jobs.js" && !windows { continue; }
                 for (n, l) in change(f, &file(f), windows).lines().enumerate() {
                     if l.trim_start().starts_with("//") { continue; } // and the notes at the end of a line
                     let l = l.split(" // ").next().unwrap().replace("BlinkMacSystemFont", "");

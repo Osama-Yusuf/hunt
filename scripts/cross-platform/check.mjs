@@ -124,14 +124,14 @@ try {
   mkdirSync(shots, { recursive: true });
   const page = await openPage(link, shots);
   const seen = await page.tour();
-  const tabs = win ? 'home servers sessions' : 'home servers';
+  const tabs = win ? 'home servers sessions jobs' : 'home servers';
   check('tabs in the page', seen.tabs.join(' '), tabs, 'expected', seen.tabs.join(' ') === tabs);
   if (win) check('the session on its tab', seen.text.sessions.includes('hunt one') ? 'listed' : seen.text.sessions, 'listed', 'expected', seen.text.sessions.includes('hunt one'));
   check('script errors in the page', seen.errors.join(' | ') || 'none', 'none', 'expected', !seen.errors.length);
   check('our server on the page', seen.ports.some(p => p.includes(String(OURS))) ? 'listed' : 'missing', 'listed', 'expected', seen.ports.some(p => p.includes(String(OURS))));
   check('arrow keys in a row menu', seen.arrows ? 'move' : 'stuck', 'move', 'expected', seen.arrows);
   await page.close();
-  if (win) await windows.sessions({ ws, source, check, base, headers });
+  if (win) { await windows.jobs({ source, check, base, headers, data }); await windows.sessions({ ws, source, check, base, headers }); }
 
   // stop: only the process that was picked
   const stale = await fetch(`${base}/api/kill/${pid}?started=1000`, { method: 'POST', headers });
