@@ -1,6 +1,6 @@
 // The Containers tab against the docker and podman commands. For CI's throwaway machines only: it stops, removes and prunes.
 //   node scripts/cross-platform/containers.mjs <hunt binary> [folder for screenshots]
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { cpus, homedir, release, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -124,6 +124,52 @@ async function tour(cli, port, env, page) {
   }
 }
 
+/// Docker stopped the way people stop it: its socket stays open, and systemd starts Docker for whoever connects
+async function stopped() {
+  const docker = () => spawnSync('systemctl', ['is-active', 'docker.service'], { encoding: 'utf8' }).stdout.trim();
+  const says = 'Neither Docker nor Podman is running';
+  const kept = sh('docker', 'run', '-d', '--restart', 'always', image, ...quiet);
+  const hunt = await start(bin, 4607);
+  try {
+    await until('Docker', () => hunt.latest.containers?.available);
+    sh('sudo', 'systemctl', 'stop', 'docker.service');
+    await sleep(15000);
+    check('Docker stopped while Hunt looks', `${docker()}, ${hunt.latest.containers.reason}`, `inactive, ${says}`, 'systemctl is-active docker.service, its socket still on');
+  } finally { await hunt.stop(); }
+  const again = await start(bin, 4607);
+  try {
+    const seen = await until('an answer', () => again.latest.containers);
+    await sleep(12000);
+    check('opening Hunt while Docker is stopped', `${docker()}, ${seen.reason}`, `inactive, ${says}`, 'systemctl is-active docker.service');
+    check('its socket all that time', sh('systemctl', 'is-active', 'docker.socket'), 'active', 'systemctl');
+    sh('docker', 'ps'); // one call, as Hunt would have made
+    check('and a call would have started it', docker(), 'active', 'docker ps, then systemctl');
+    check('Hunt sees it start', await until('Docker', () => again.latest.containers.available, 30).catch(() => false), true, 'expected');
+  } finally { await again.stop(); sh('docker', 'rm', '-f', kept); }
+}
+
+/// Podman's own socket unit: its service runs only while someone asks, so asking is how anyone sees its containers
+async function podmanUnit() {
+  const mine = { XDG_RUNTIME_DIR: `/run/user/${process.getuid()}` }, user = (...a) => spawnSync('systemctl', ['--user', ...a], { encoding: 'utf8', env: { ...process.env, ...mine } });
+  sh('sudo', 'loginctl', 'enable-linger', String(process.getuid()));
+  await sleep(2000);
+  const on = user('start', 'podman.socket');
+  if (on.status) return console.log(`No podman.socket for a user here, so it isn't checked: ${on.stderr}`);
+  const kept = sh('podman', 'run', '-d', '--restart', 'always', image, ...quiet);
+  sh('podman', 'stop', '-t', '1', kept);
+  check('Podman, before Hunt: its service', user('is-active', 'podman.service').stdout.trim(), 'inactive', 'systemctl --user is-active');
+  const hunt = await start(bin, 4608, mine);
+  try {
+    const state = () => hunt.latest.containers?.containers?.find(c => c.id.startsWith(kept.slice(0, 12)))?.state;
+    check("Podman's containers through its socket unit", await until('the list', state, 30).catch(e => e.message), 'exited', 'podman ps -a');
+    await sleep(12000);
+    check('and looking starts none', `${state()} ${sh('podman', 'inspect', '-f', '{{.State.Status}}', kept)}`, 'exited exited', 'podman inspect');
+  } finally { await hunt.stop(); sh('podman', 'rm', '-f', kept); }
+  await sleep(8000);
+  check('Podman, after Hunt: its service', user('is-active', 'podman.service').stdout.trim(), 'inactive', 'systemctl --user is-active');
+  user('stop', 'podman.socket');
+}
+
 /// What the tab says when there is nothing to talk to
 async function without(what, expected) {
   const hunt = await start(bin, 4606);
@@ -140,7 +186,9 @@ try {
     sh('sudo', 'chmod', '600', '/var/run/docker.sock'); // as it is for someone outside the docker group
     await without('a user Docker turns away', "Your user isn't allowed to use Docker");
     sh('sudo', 'chmod', '660', '/var/run/docker.sock');
+    await stopped();
     sh('sudo', 'systemctl', 'stop', 'docker.socket', 'docker');
+    await podmanUnit();
   } else sh('powershell', '-NoProfile', '-Command', 'Stop-Service docker -Force');
   await without('Docker stopped', 'Neither Docker nor Podman is running');
 } catch (e) {

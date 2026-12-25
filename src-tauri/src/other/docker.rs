@@ -23,9 +23,46 @@ pub(super) fn cli() -> Option<String> { find_bin("docker").or_else(|| find_bin("
 
 /// Why there is nothing to list. Someone who isn't in the docker group sees a socket that turns them away
 pub(super) fn reason() -> &'static str {
-    #[cfg(target_os = "linux")]
-    if std::os::unix::net::UnixStream::connect("/var/run/docker.sock").is_err_and(|e| e.kind() == std::io::ErrorKind::PermissionDenied) { return "Your user isn't allowed to use Docker"; }
+    #[cfg(target_os = "linux")] // asked without connecting: see asleep
+    if unsafe { libc::access(DOCKER.as_ptr(), libc::W_OK) } != 0 && std::io::Error::last_os_error().kind() == std::io::ErrorKind::PermissionDenied { return "Your user isn't allowed to use Docker"; }
     "Neither Docker nor Podman is running"
+}
+
+#[cfg(target_os = "linux")]
+const DOCKER: &std::ffi::CStr = c"/var/run/docker.sock";
+
+/// systemd keeps Docker's socket open while Docker is stopped, and starts it for whoever connects. Looking
+/// must not start it, so this asks systemd first. Podman is left alone: its service comes and goes with each
+/// caller by design, and starting it starts no containers
+#[cfg(target_os = "linux")]
+async fn asleep(socket: &str) -> bool {
+    let real = |p: &str| std::fs::canonicalize(p).ok();
+    if real(socket).is_none_or(|s| Some(s) != real(&DOCKER.to_string_lossy())) { return false; }
+    match unit("docker_2eservice").await.as_deref() {
+        Some("deactivating") => {} // it still runs, but a call it no longer takes would start it again
+        Some("inactive" | "failed") => {
+            // someone may run it by hand instead
+            let pid = std::fs::read_to_string("/var/run/docker.pid").unwrap_or_default();
+            if !pid.trim().is_empty() && std::fs::read_to_string(format!("/proc/{}/comm", pid.trim())).is_ok_and(|c| c.trim() == "dockerd") { return false; }
+        }
+        _ => return false, // running, or no systemd
+    }
+    unit("docker_2esocket").await.as_deref() == Some("active")
+}
+#[cfg(windows)]
+async fn asleep(_: &str) -> bool { false }
+
+/// What systemd says of a unit: active, inactive, deactivating... over D-Bus, so no program starts every few seconds
+#[cfg(target_os = "linux")]
+async fn unit(name: &str) -> Option<String> {
+    static BUS: tokio::sync::OnceCell<zbus::Connection> = tokio::sync::OnceCell::const_new();
+    let ask = async {
+        let bus = BUS.get_or_try_init(zbus::Connection::system).await.ok()?;
+        let path = format!("/org/freedesktop/systemd1/unit/{name}");
+        let m = bus.call_method(Some("org.freedesktop.systemd1"), path.as_str(), Some("org.freedesktop.DBus.Properties"), "Get", &("org.freedesktop.systemd1.Unit", "ActiveState")).await.ok()?;
+        m.body().deserialize::<zbus::zvariant::OwnedValue>().ok()?.try_into().ok()
+    };
+    tokio::time::timeout(secs(2), ask).await.ok()?
 }
 
 fn client(socket: &str) -> Option<reqwest::Client> {
@@ -84,14 +121,15 @@ impl Containers {
     /// DOCKER_HOST, then the active docker context, then the usual places: the first that answers.
     /// ponytail: sockets and pipes only, as on a Mac; a tcp:// or ssh:// host is passed over.
     pub(super) async fn connect(&self) -> Option<Conn> {
-        if let Some(c) = self.conn.lock().unwrap().clone().filter(|c| cfg!(windows) || Path::new(&c.socket).exists()) { return Some(c); }
+        let known = self.conn.lock().unwrap().clone().filter(|c| cfg!(windows) || Path::new(&c.socket).exists());
+        if let Some(c) = known { if !asleep(&c.socket).await { return Some(c); } }
         *self.conn.lock().unwrap() = None;
         let mut host = std::env::var("DOCKER_HOST").unwrap_or_default();
         if host.is_empty() {
             if let Some(d) = find_bin("docker") { host = run(&d, &["context", "inspect", "--format", "{{.Endpoints.docker.Host}}"], secs(10)).await.stdout.trim().to_string(); }
         }
         for socket in host.strip_prefix(SCHEME).map(String::from).into_iter().chain(sockets()) {
-            if !cfg!(windows) && !Path::new(&socket).exists() { continue; }
+            if !cfg!(windows) && !Path::new(&socket).exists() || asleep(&socket).await { continue; }
             let Some(http) = client(&socket) else { continue };
             let mut conn = Conn { socket, prefix: String::new(), http, podman: false };
             let (status, v) = request(&conn, "GET", "/version", 10).await;
