@@ -121,13 +121,13 @@ export async function apps({ api, check, project, url, base, headers, page }) {
     const listed = a?.processes.filter(p => exe(p.pid).startsWith('/opt/google/chrome/') && tree(a.pid).includes(p.pid)).map(p => p.pid).sort().join(' ');
     check('Chrome: its processes', listed ?? 'missing', theirs, '/proc', !!a && listed === theirs);
     // its start script leaves two cats for its output. A tab's exe is closed to others, its command line isn't
-    const chrome = a ? tree(a.pid).filter(p => read(`/proc/${p}/cmdline`).startsWith('/opt/google/chrome/')).sort().join(' ') : '';
+    const chrome = a ? tree(a.pid).filter(p => exe(p).startsWith('/opt/google/chrome/') || read(`/proc/${p}/cmdline`).startsWith('/opt/google/chrome/')).sort().join(' ') : '';
     const extra = a?.processes.filter(p => !p.own).map(p => p.name) ?? [];
     check('Chrome: those of its own', `${a ? own(a) : 'missing'}, not ${extra.join(' ') || 'any'}`, chrome, 'command lines in /proc', !!a && own(a) === chrome && extra.every(n => n === 'cat'));
     const version = run('google-chrome', '--version').match(/[\d.]+/)?.[0];
     check('its version', a?.version ?? 'unknown', version, 'google-chrome --version', a?.version === version);
-    const mb = a.processes.reduce((n, p) => n + +(read(`/proc/${p.pid}/smaps_rollup`).match(/^Anonymous:\s+(\d+)/m)?.[1] ?? 0) / 1024, 0);
-    check('its memory, MB', String(a.memMB), mb.toFixed(1), 'smaps_rollup Anonymous, all of them', Math.abs(a.memMB - mb) < Math.max(30, mb * 0.15));
+    const mb = a.processes.filter(p => p.own).reduce((n, p) => n + +(read(`/proc/${p.pid}/smaps_rollup`).match(/^Anonymous:\s+(\d+)/m)?.[1] ?? 0) / 1024, 0);
+    check('its memory, MB', String(a.memMB), mb.toFixed(1), 'smaps_rollup Anonymous, all its own', Math.abs(a.memMB - mb) < Math.max(30, mb * 0.15));
     const icon = await fetch(`${base}/api/app-icon/${a.pid}`, { headers });
     const real = readFileSync(logo), got = Buffer.from(await icon.arrayBuffer());
     check('its icon', `${icon.headers.get('content-type')}, ${got.equals(real) ? 'the same picture' : 'another'}`, 'image/png, the same picture', 'the icon theme', icon.headers.get('content-type') === 'image/png' && got.equals(real));

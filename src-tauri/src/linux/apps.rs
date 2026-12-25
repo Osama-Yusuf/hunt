@@ -444,7 +444,8 @@ fn group(known: &Known, seen: &BTreeMap<i32, Seen>) -> Vec<Group> {
         let inside = |skip: fn(&str) -> bool| pids.iter().copied().find(|p| !skip(seen[p].called()) && seen[p].tty == seen[&start].tty
             && (known.part(&seen[p], app) || seen[p].flatpak.as_deref() == Some(known.list[app].id.as_str())));
         let main = if !wrapper(seen[&start].called()) { start } else { inside(wrapper).or_else(|| inside(sandbox)).unwrap_or(start) };
-        if seen[&main].called().contains("crashpad") { return None; } // left by an app that's gone
+        // left by an app that's gone: its crash reporter, or the sandbox it drew an icon in
+        if seen[&main].called().contains("crashpad") || sandbox(seen[&main].called()) { return None; }
         let folder = seen[&main].path().filter(|p| !launcher(basename(p))).and_then(|p| install(Path::new(p)));
         let own = |pid: i32| std::iter::once(pid).chain(above(seen, pid)).take_while(|p| pids.contains(p)).collect::<Vec<_>>().split_inclusive(|p| *p == main).next().unwrap_or_default().iter().all(|p| {
             let s = &seen[p];
@@ -788,7 +789,9 @@ mod tests {
             (22, 2, "/usr/bin/tmux", &["tmux", "new"], 0, "app.slice/app-org.gnome.Terminal.slice/vte-spawn-1.scope"), (23, 2, "/usr/bin/node", &["node", "server.js"], 0, "app.slice/app-org.gnome.Terminal.slice/vte-spawn-1.scope"),
         ]);
         assert_eq!(rows(&list, &seen), [("kitty".to_string(), 10, vec![10], vec![11, 12, 13]), ("org.gnome.Terminal".to_string(), 20, vec![20], vec![21])]);
-        seen.remove(&10); // closed: tmux doesn't become it
+        // closed: neither tmux nor the sandbox GTK draws icons in becomes it
+        seen.remove(&10);
+        seen.insert(14, Seen { cgroup: seen[&12].cgroup.clone(), ..table(&[(14, 2, "/usr/bin/bwrap", &[], 0, "")]).remove(&14).unwrap() });
         assert_eq!(rows(&list, &seen).iter().map(|r| r.1).collect::<Vec<_>>(), [20]);
     }
 
