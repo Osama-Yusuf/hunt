@@ -68,6 +68,7 @@ export async function sessions({ api, check, project, url, headers, page }) {
     check('closed terminal', left ? 'detached, session still there' : 'still attached', 'detached, session still there', 'tmux list-clients', !!left);
 
     // the page: open it from the list, type, interrupt with Ctrl C, copy
+    await page.run('closeSettings()');
     await page.click('#tabs [data-tab="sessions"]', 1500);
     await page.picture('sessions');
     await page.run(`[...document.querySelectorAll('#sessionsView .link-btn')].find(b => b.textContent === ${JSON.stringify(NAME)})?.click()`);
