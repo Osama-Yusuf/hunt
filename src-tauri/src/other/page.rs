@@ -319,7 +319,7 @@ const WORDS: &[(&str, &str)] = &[
 const HIDE: &str = "#orbBtn, #usageReveal, #updateCheck, #autoUpdateRow, .settings-row:has(#rexHintToggle), .settings-row:has(#netAlwaysToggle), \
     .ob-tile[data-free], [onclick^=\"openEditor(\"], .actions-menu [onclick^=\"openTerminal(\"], [onclick^=\"startServer(\"], [onclick^=\"HuntRuns.\"], \
     [onclick^=\"HuntViews.containers.locate(\"], [onclick^=\"HuntViews.containers.openCompose(\"]";
-/// No notifications on Linux yet
+/// Taken out again by html() where something shows notifications
 const HIDE_LINUX: &str = ", .settings-row:has(#notificationsToggle)";
 /// Windows has no SIGHUP, can't show where a process writes, and has one way to end it
 const HIDE_WINDOWS: &str = ", [onclick^=\"restartProcess(\"], [onclick^=\"openLogs(\"], .tp-proc button.danger, .actions-menu [onclick^=\"HuntViews.vitals.killGroup\"][onclick$=\",true)\"], \
@@ -355,6 +355,9 @@ pub fn html(path: &str, text: &str) -> String {
         let path = path.replace('\\', "/");
         return if crate::sources::sessions::distributions().is_empty() { without(&path, &out, NO_SESSIONS) } else { swapped(&path, &out, WSL) };
     }
+    // the switch for notifications
+    #[cfg(target_os = "linux")]
+    if path.ends_with("index.html") && crate::desktop::notifies() { return out.replacen(", .settings-row:has(#notificationsToggle)", "", 1); }
     #[cfg(not(windows))]
     out
 }
@@ -383,6 +386,7 @@ mod tests {
         for (f, swaps) in SWAP.iter().chain(LINUX).chain(WINDOWS).chain(WSL) {
             for (from, _) in *swaps { assert!(file(f).contains(from), "{f} doesn't have {from}"); }
         }
+        assert!(HIDE_LINUX.contains(", .settings-row:has(#notificationsToggle)"), "html() takes it out");
         for id in ["orbBtn", "usageReveal", "updateCheck", "autoUpdateRow", "rexHintToggle", "netAlwaysToggle", "notificationsToggle"] {
             assert!(file("public/index.html").contains(&format!("id=\"{id}\"")), "{id}");
         }
