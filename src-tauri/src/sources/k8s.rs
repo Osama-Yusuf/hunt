@@ -9,7 +9,9 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 use std::time::{Duration, SystemTime};
 
+#[cfg_attr(not(target_os = "macos"), path = "../other/clusters.rs")]
 mod clusters;
+#[cfg(target_os = "macos")]
 mod kubeconfig;
 
 const T: Duration = Duration::from_secs(8);
@@ -35,7 +37,7 @@ pub struct K8s {
 
 fn kubeconfigs() -> Vec<PathBuf> {
     match std::env::var("KUBECONFIG") {
-        Ok(v) if !v.is_empty() => v.split(':').filter(|p| !p.is_empty()).map(PathBuf::from).collect(),
+        Ok(v) if !v.is_empty() => std::env::split_paths(&v).filter(|p| !p.as_os_str().is_empty()).collect(),
         _ => vec![home().join(".kube/config")],
     }
 }
@@ -239,7 +241,7 @@ fn classify(o: &crate::util::Out) -> Option<Fail> {
         || (has(&["context \""]) && has(&["\" does not exist"])) { Some(Fail::Config) }
     else if has(&["Unauthorized", "token", "provide credentials", "You must be logged in"]) { Some(Fail::Auth) }
     else if has(&["context deadline exceeded", "Client.Timeout exceeded", "TLS handshake timeout"]) { Some(Fail::Timeout) }
-    else if has(&["i/o timeout", "connection refused", "was refused - did you specify"]) { Some(Fail::Unreachable) }
+    else if has(&["i/o timeout", "connection refused", "was refused - did you specify"]) || cfg!(windows) && has(&["actively refused"]) { Some(Fail::Unreachable) }
     else if has(&["Unable to connect", "x509", "no such host", "proxyconnect", "proxy"]) { Some(Fail::Network) }
     else if has(&["(NotFound)", "doesn't have a resource type", "not found", "is not valid for pod"]) { Some(Fail::NotFound) }
     else if o.code == -1 { Some(Fail::Timeout) } else { None }
@@ -261,7 +263,7 @@ fn fail(o: &crate::util::Out, on: &str) -> Value {
     let plugin = if has("exec:") { said.iter().rev().find(|l| !l.contains("getting credentials") && !l.contains("Unable to connect")).copied() } else { None };
     let detail = plugin.or(said.last().copied()).or(lines.last().copied()).filter(|l| *l != "timed out").unwrap_or(if class == Some(Fail::Timeout) { "kubectl timed out" } else { "" });
     let (kind, title, hint) = match class {
-        Some(Fail::Missing) => ("kubectl_missing", "kubectl isn't installed".into(), "Install it with brew install kubectl, then Retry.".into()),
+        Some(Fail::Missing) => ("kubectl_missing", "kubectl isn't installed".into(), if cfg!(target_os = "macos") { "Install it with brew install kubectl, then Retry." } else { "Install it, then Retry." }.into()),
         Some(Fail::Forbidden) => ("forbidden", "No access".into(), "Your user can't list this here. Ask for RBAC access, or pick another namespace.".into()),
         Some(Fail::Config) => ("config", "Kubeconfig problem".into(), "Check ~/.kube/config (or KUBECONFIG) for this context.".into()),
         Some(Fail::Auth) => ("auth", format!("Couldn't sign in to {on}"), if has("exec") { "The credentials plugin failed. Sign in again, then Retry." } else { "Your token was rejected or has expired. Sign in again, then Retry." }.into()),

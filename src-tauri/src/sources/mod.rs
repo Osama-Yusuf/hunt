@@ -33,7 +33,6 @@ pub mod home;
 #[cfg(any(target_os = "macos", windows))]
 #[cfg_attr(windows, path = "../windows/jobs.rs")]
 pub mod jobs;
-#[cfg(target_os = "macos")]
 pub mod k8s;
 #[cfg(target_os = "macos")]
 pub mod limits;

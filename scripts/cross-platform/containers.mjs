@@ -108,7 +108,7 @@ async function tour(cli, port, env, page) {
       await p.click('.cleanup-btn', 500);
       await p.picture('containers-cleanup');
       const seen = await p.run(`document.querySelector('#containersView').innerText + document.querySelector('#viewTools').innerText`);
-      check('nothing on it that is not ready', /Browse apps|Kubernetes|OrbStack|\bMac\b/.exec(seen)?.[0] ?? 'nothing', 'nothing', 'expected');
+      check('nothing on it that is not ready', /Browse apps|OrbStack|\bMac\b/.exec(seen)?.[0] ?? 'nothing', 'nothing', 'expected');
       check('script errors on it', p.errors.join(' ; ') || 'none', 'none', 'expected');
       await p.close();
     }
@@ -177,6 +177,10 @@ async function without(what, expected) {
 }
 
 try {
+  if (win) { // now and then the runner's Docker isn't up
+    sh('powershell', '-NoProfile', '-Command', 'Start-Service docker');
+    await until("the runner's Docker", () => { try { return sh('docker', 'version'); } catch {} }, 60);
+  }
   await tour('docker', 4604, {}, true);
   if (!win) {
     const socket = join(tmpdir(), 'hc-podman.sock');
