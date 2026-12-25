@@ -45,7 +45,7 @@ export async function openPage(link, out) {
     await sleep(300);
   };
   return {
-    run, click, picture, key, type: text => send('Input.insertText', { text }),
+    run, click, picture, key, errors: () => errors, type: text => send('Input.insertText', { text }),
     async tour() {
       for (const n of ['welcome', 'tabs', 'done']) { await picture(`onboarding-${n}`); await click('.ob-next', 1500); }
       await click('#tabs [data-tab="home"]', 3000);

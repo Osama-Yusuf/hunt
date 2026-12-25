@@ -26,6 +26,7 @@ macro_rules! not_yet {
 #[cfg(windows)]
 not_yet! {
     sessions Sessions { impl Sessions { pub async fn terminal(&self, _: &Ctx, _: &Value) -> ApiResult<Option<TermSpec>> { Ok(None) } } }
+    jobs Jobs {}
 }
 
 not_yet! {
@@ -73,7 +74,6 @@ not_yet! {
         }
         pub fn full_disk_access() -> bool { true }
     }
-    jobs Jobs {}
     servers Servers {
         impl Servers {
             pub fn refresh(&self, _: &Ctx) -> (Vec<(i32, String)>, Vec<(String, String)>) { Default::default() }

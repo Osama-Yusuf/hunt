@@ -96,6 +96,11 @@ jobs:
           curl -fsSLo "$RUNNER_TEMP/zellij.tar.gz" https://github.com/zellij-org/zellij/releases/download/v0.46.2/zellij-x86_64-unknown-linux-musl.tar.gz
           echo "f2b958c18cbb44dd05b6bc470e49fa96e1e20954de2b7c6436f9e8f2afc0e838  $RUNNER_TEMP/zellij.tar.gz" | sha256sum -c
           sudo tar -xzf "$RUNNER_TEMP/zellij.tar.gz" -C /usr/local/bin zellij
+      - name: A login session's systemd, for the Jobs tab
+        if: runner.os == 'Linux'
+        run: |
+          sudo loginctl enable-linger "$USER"
+          echo "XDG_RUNTIME_DIR=/run/user/$(id -u)" >> "$GITHUB_ENV"
       - name: Prepare
         run: |
           npm ci
