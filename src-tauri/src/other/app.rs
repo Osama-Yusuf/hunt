@@ -1,6 +1,6 @@
 //! The app around the page on Linux and Windows: one window with the system's own title bar.
-//! Closing it quits: there's no tray icon yet to bring it back from. There's no Touch ID to ask
-//! either, so the window opens unlocked; the API's key still goes to this window alone (auth.rs).
+//! On Windows Hunt stays in the tray when it's closed; on Linux closing it quits, for want of a tray
+//! icon to bring it back from. There's no Touch ID to ask, so the window opens unlocked; the API's key still goes to this window alone (auth.rs).
 use std::path::PathBuf;
 use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder};
 
@@ -80,7 +80,8 @@ fn start(res: PathBuf) {
     let c = crate::state::init(res, data, settings, demo_mode());
     tauri::async_runtime::spawn(c.ports_loop());
     tauri::async_runtime::spawn(c.housekeeping());
-    tauri::async_runtime::spawn(c.sources.run(c, "home"));
+    // only the sources this system has
+    for id in if cfg!(windows) { &["home", "sessions", "apps", "jobs", "storage"][..] } else { &["home"] } { tauri::async_runtime::spawn(c.sources.run(c, id)); }
 }
 
 fn bind() -> std::net::TcpListener {
@@ -100,9 +101,13 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _, _| show(app)))
         .setup(|app| {
+            // Windows 11 comes with it and the installer fetches it, but a copied or cleaned-up PC can lack it
+            if cfg!(windows) && tauri::webview_version().is_err() { stop("Hunt shows its window with Microsoft Edge WebView2, which this PC doesn't have. Get it from https://go.microsoft.com/fwlink/p/?LinkId=2124703, then open Hunt again."); }
             let listener = bind();
             start(resources(Some(app.handle())));
             tauri::async_runtime::spawn(crate::server::serve(listener));
+            #[cfg(windows)]
+            if let Err(e) = crate::tray::start(app.handle(), show) { eprintln!("No icon by the clock: {e}"); }
             show(app.handle());
             // only this window has the key, so the first socket is its page's (scripts/cross-platform/window.sh waits for this)
             tauri::async_runtime::spawn(async {
@@ -111,6 +116,14 @@ pub fn run() {
             });
             Ok(())
         })
-        .run(tauri::generate_context!())
-        .unwrap_or_else(|e| stop(&format!("Hunt couldn't start: {e}")));
+        .build(tauri::generate_context!())
+        .unwrap_or_else(|e| stop(&format!("Hunt couldn't start: {e}")))
+        .run(|_app, _e| {
+            #[cfg(windows)]
+            match _e {
+                tauri::RunEvent::WindowEvent { event: tauri::WindowEvent::Destroyed, .. } => crate::tray::closed(),
+                tauri::RunEvent::ExitRequested { api, code: None, .. } if crate::tray::stays() => api.prevent_exit(),
+                _ => {}
+            }
+        });
 }

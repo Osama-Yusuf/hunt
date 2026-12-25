@@ -21,7 +21,7 @@ use windows_sys::Win32::System::Diagnostics::Debug::ReadProcessMemory;
 use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcess, OpenProcessToken, QueryFullProcessImageNameW, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_VM_READ};
 use windows_sys::Win32::UI::Shell::CommandLineToArgvW;
 
-pub use crate::other::identity::{ps, signal_selected, Proc};
+pub use crate::other::identity::{check_selected, ps, signal_selected, Proc};
 
 /// The uid of the signed-in user's processes. Windows has no uids: every other process gets 0.
 pub const ME: u32 = 1;
@@ -106,6 +106,19 @@ fn uid(pid: i32) -> u32 {
     let (Some(a), Some(b)) = (mine, &theirs) else { return 0 };
     let sid = |v: &Vec<u64>| unsafe { (*v.as_ptr().cast::<TOKEN_USER>()).User.Sid };
     if unsafe { EqualSid(sid(a), sid(b)) } != 0 { ME } else { 0 }
+}
+
+/// The signed-in user's SID, as text
+pub fn my_sid() -> String {
+    use windows_sys::Win32::Security::Authorization::ConvertSidToStringSidW;
+    let Some(o) = owner(unsafe { GetCurrentProcess() }) else { return String::new() };
+    let mut s = null_mut();
+    unsafe {
+        if ConvertSidToStringSidW((*o.as_ptr().cast::<TOKEN_USER>()).User.Sid, &mut s) == 0 { return String::new(); }
+        let out = wide(s, (0..).take_while(|&i| *s.add(i) != 0).count());
+        LocalFree(s.cast());
+        out
+    }
 }
 
 /// Every argument, split the way the C runtime does
