@@ -43,7 +43,7 @@ async function tour(cli, port, env, page) {
     near(`${cli}: CPU of a busy one, % of one core`, mean(cpu), mean(theirs.map(t => parseFloat(t[0]))) * (win ? cpus().length : 1), by('stats'), 20);
     near(`${cli}: its memory, MB`, named('hc-busy').stats.mem, inMB(theirs.at(-1)[1]), by('stats'), 6);
     const im = now().images.find(i => i.tags.some(t => t.endsWith(image.split('/').pop())));
-    const listed = run('images', '--format', '{{.Size}}', image); // three digits of it
+    const listed = run('images', '--format', '{{.Size}}', win ? image : 'alpine:3.20'); // three digits of it
     check(`${cli}: the image's size, MB`, im && +(im.size / 1e6).toPrecision(3), parseFloat(listed) * (/G/.test(listed) ? 1e3 : 1), by('images'));
     check(`${cli}: containers using the image`, im?.containers, run('ps', '-aq').split('\n').length, by('ps -a'));
     check(`${cli}: volumes`, now().volumes.map(v => v.name).sort().join(' '), run('volume', 'ls', '-q').split(/\s+/).sort().join(' '), by('volume ls'));

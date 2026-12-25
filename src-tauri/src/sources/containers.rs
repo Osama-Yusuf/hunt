@@ -39,7 +39,11 @@ const DF_EVERY_MS: i64 = 60_000;
 
 /// The daemon we talk to: its socket, the API version prefix, and a client bound to the socket
 #[derive(Clone)]
-struct Conn { socket: String, prefix: String, http: reqwest::Client }
+struct Conn {
+    socket: String, prefix: String, http: reqwest::Client,
+    #[cfg(not(target_os = "macos"))]
+    podman: bool,
+}
 
 /// One stats reading; CPU and network are rates, so each comes from this one and the one before
 #[derive(Clone, Copy, Default, Debug, PartialEq)]
@@ -408,7 +412,7 @@ impl Containers {
         for (i, body) in live.into_iter().zip(bodies) {
             let id = containers[i].str_of("id").to_string();
             #[cfg(not(target_os = "macos"))]
-            let body = elsewhere::stats(body);
+            let body = elsewhere::stats(body, conn.podman);
             let (cur, u) = rate(&body, raw.get(&id).copied(), now);
             if let Some(cur) = cur { raw.insert(id.clone(), cur); }
             let Some(u) = u else { continue };

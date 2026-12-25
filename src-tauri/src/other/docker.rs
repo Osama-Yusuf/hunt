@@ -53,14 +53,14 @@ pub(super) async fn send(req: reqwest::RequestBuilder) -> reqwest::Result<reqwes
 
 /// A Windows container reports no system CPU time and counts its own in 100 ns steps. In the shape of a
 /// Linux one, against the clock: 100% is one busy core, and memory is what it holds alone, like `docker stats`.
-/// Podman gives the clock itself as the system's CPU time, so there it isn't shared between the cores
-pub(super) fn stats(mut s: Value) -> Value {
-    if num(&s["cpu_stats"]["system_cpu_usage"]) > 1e18 { s["cpu_stats"]["online_cpus"] = json!(1); return s; } // 30 years of CPU otherwise
+/// Podman gives the CPU time every program used as the system's, not the time there was: the clock there too
+pub(super) fn stats(mut s: Value, podman: bool) -> Value {
     let mem = s["memory_stats"]["privateworkingset"].clone();
-    let Some(read) = s["read"].as_str().and_then(parse_time).filter(|_| mem.is_number()) else { return s };
-    s["cpu_stats"]["cpu_usage"]["total_usage"] = json!(num(&s["cpu_stats"]["cpu_usage"]["total_usage"]) * 100.0);
+    let Some(read) = s["read"].as_str().and_then(parse_time).filter(|_| podman || mem.is_number()) else { return s };
     s["cpu_stats"]["system_cpu_usage"] = json!(read as f64 * 1e6);
     s["cpu_stats"]["online_cpus"] = json!(1);
+    if podman { return s; }
+    s["cpu_stats"]["cpu_usage"]["total_usage"] = json!(num(&s["cpu_stats"]["cpu_usage"]["total_usage"]) * 100.0);
     s["memory_stats"]["usage"] = mem;
     s
 }
@@ -93,9 +93,10 @@ impl Containers {
         for socket in host.strip_prefix(SCHEME).map(String::from).into_iter().chain(sockets()) {
             if !cfg!(windows) && !Path::new(&socket).exists() { continue; }
             let Some(http) = client(&socket) else { continue };
-            let mut conn = Conn { socket, prefix: String::new(), http };
+            let mut conn = Conn { socket, prefix: String::new(), http, podman: false };
             let (status, v) = request(&conn, "GET", "/version", 10).await;
             if status != 200 { continue; }
+            conn.podman = v["Components"].as_array().into_iter().flatten().any(|c| c.str_of("Name").contains("Podman"));
             conn.prefix = prefix(v.str_of("ApiVersion"));
             *self.conn.lock().unwrap() = Some(conn.clone());
             return Some(conn);
@@ -108,13 +109,13 @@ impl Containers {
 #[test]
 fn a_windows_container_reads_like_a_linux_one() {
     let body = |at: &str, cpu: u64| stats(json!({ "read": at, "num_procs": 4, "cpu_stats": { "cpu_usage": { "total_usage": cpu } },
-        "memory_stats": { "commitbytes": 9e9, "privateworkingset": 3 * 1048576 }, "networks": { "nat": { "rx_bytes": 0, "tx_bytes": 0 } } }));
+        "memory_stats": { "commitbytes": 9e9, "privateworkingset": 3 * 1048576 }, "networks": { "nat": { "rx_bytes": 0, "tx_bytes": 0 } } }), false);
     let first = rate(&body("2026-11-26T16:21:36.000000000Z", 10_000_000), None, 0).0;
     let u = rate(&body("2026-11-26T16:21:38.0000000Z", 25_000_000), first, 2000).1.unwrap(); // 1.5 s of CPU in 2 s
     assert!((u.cpu - 75.0).abs() < 0.01 && u.mem == 3.0 && u.limit == 0.0, "{u:?}");
     let linux = json!({ "read": "2026-11-26T16:21:36Z", "cpu_stats": { "system_cpu_usage": 5 }, "memory_stats": { "usage": 7 } });
-    assert_eq!(stats(linux.clone()), linux);
-    let podman = |ns: u64, cpu: u64| stats(json!({ "cpu_stats": { "cpu_usage": { "total_usage": cpu }, "system_cpu_usage": 1_795_000_000_000_000_000u64 + ns, "online_cpus": 4 } }));
-    let first = rate(&podman(0, 0), None, 0).0;
-    assert!((rate(&podman(2_000_000_000, 1_000_000_000), first, 2000).1.unwrap().cpu - 50.0).abs() < 0.01);
+    assert_eq!(stats(linux.clone(), false), linux);
+    let podman = |at: &str, cpu: u64| stats(json!({ "read": at, "cpu_stats": { "cpu_usage": { "total_usage": cpu }, "system_cpu_usage": cpu, "online_cpus": 4 } }), true);
+    let first = rate(&podman("2026-11-26T16:21:36Z", 1), None, 0).0;
+    assert!((rate(&podman("2026-11-26T16:21:38Z", 1_000_000_001), first, 2000).1.unwrap().cpu - 50.0).abs() < 0.01);
 }
