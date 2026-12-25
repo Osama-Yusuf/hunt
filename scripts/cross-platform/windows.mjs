@@ -2,6 +2,7 @@
 import { execFileSync, spawn } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { next } from './hunt.mjs';
 import { copies } from './sessions.mjs';
 
 const DISTRO = 'hunt-test', MUX = `tmux:${DISTRO}`, ONE = 'hunt one';
@@ -51,6 +52,7 @@ export async function sessions({ ws, source, check, base, headers, page }) {
   check('its own detach key', exit?.reason, 'Detached', 'expected', exit?.reason === 'Detached' && exit.code === 0);
   send('term-close');
 
+  next('a terminal that prints nonstop');
   // closed while it prints nonstop, the page's connection goes on: the next one opens and answers
   open();
   await until(() => out.includes('h42i'));
@@ -79,6 +81,7 @@ export async function sessions({ ws, source, check, base, headers, page }) {
   await copies(page, check);
   await page.key('.', 190, 'ctrl');
 
+  next('rename and close');
   const names = () => tmux('list-sessions', '-F', '#{session_name}');
   const NEW = 'hunt; $(id);'; // one name begins the other, and tmux ends a command at a last ; so only the one that was picked may change
   tmux('new-session', '-d', '-s', 'hunt; $(id)', '-c', '/');
@@ -91,6 +94,7 @@ export async function sessions({ ws, source, check, base, headers, page }) {
   await post('kill', { id: 'hunt; $(id)' });
   check('none left', await until(() => source.sessions?.sessions.length === 0) ? '0' : 'some', '0', 'expected', source.sessions?.sessions.length === 0);
   // without tmux, the page says so rather than that there are no sessions
+  next('WSL without tmux');
   const at = tmux('-V') && wsl('-d', DISTRO, '--exec', 'which', 'tmux');
   wsl('-d', DISTRO, '--exec', 'mv', at, `${at}.off`);
   await post('kill', { id: 'none' }); // makes it look again
@@ -100,6 +104,7 @@ export async function sessions({ ws, source, check, base, headers, page }) {
   check('a distribution without tmux', told ? why : JSON.stringify(source.sessions?.muxes), why, 'the page', !!told);
   wsl('-d', DISTRO, '--exec', 'mv', `${at}.off`, at);
   // with nothing in it, WSL may put the distribution to sleep though Hunt is open
+  next('let WSL go to sleep');
   const running = () => wsl('--list', '--running', '--quiet').includes(DISTRO);
   const t = Date.now(), stopped = await until(() => !running(), 150000);
   check('WSL can sleep while Hunt runs', stopped ? `after ${Math.round((Date.now() - t) / 1000)} s` : 'kept awake', 'stops', 'wsl --list --running', !!stopped);

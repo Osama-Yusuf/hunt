@@ -6,11 +6,19 @@
 //! its ancestors: a multiplexer pane Hunt already lists (tmux pane, Herdr terminal),
 //! else the terminal app it runs in (Ghostty, iTerm...). Claude Code's state is its own:
 //! ~/.claude/sessions/<pid>.json (see detect::ClaudeStates).
+#[cfg_attr(not(target_os = "macos"), allow(unused_imports))]
 use crate::detect::{agent_of, app_from_path, git_branch};
 use crate::state::Ctx;
 use crate::table::Table;
+#[cfg_attr(not(target_os = "macos"), allow(unused_imports))]
 use crate::util::{basename, now_ms, pid_of, round1, run, secs, ApiErr, ApiResult};
+#[cfg(not(target_os = "macos"))]
+use crate::other::libc;
+#[cfg(target_os = "macos")]
 use super::worktrees;
+#[cfg(not(target_os = "macos"))]
+#[path = "../other/coding.rs"]
+mod elsewhere;
 use regex_lite::Regex;
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -32,8 +40,13 @@ fn bundled(comm: &str) -> bool {
     comm.contains(".app/") && !R.get_or_init(|| Regex::new(r"/claude-code/[^/]+/|/Codex\.app/Contents/Resources/").unwrap()).is_match(comm)
 }
 
+#[cfg(target_os = "macos")]
+fn agent(p: &crate::table::Proc) -> Option<&'static str> { agent_of(&p.comm) }
+#[cfg(not(target_os = "macos"))]
+use elsewhere::agent;
+
 fn is_agent(t: &Table, pid: i32) -> bool {
-    t.get(&pid).is_some_and(|p| !bundled(&p.comm) && !p.comm.contains(" bg-") && agent_of(&p.comm).is_some())
+    t.get(&pid).is_some_and(|p| !bundled(&p.comm) && !p.comm.contains(" bg-") && agent(p).is_some())
 }
 
 /// Agents: agent processes whose parent isn't one, by pid
@@ -87,6 +100,7 @@ pub fn where_of(t: &Table, pid: i32, panes: &HashMap<i32, Value>) -> Value {
     })
 }
 
+#[cfg(target_os = "macos")]
 fn agent_location(t: &Table, pid: i32, panes: &HashMap<i32, Value>, sessions: &[super::sessions::Session]) -> Value {
     let location = where_of(t, pid, panes);
     if location["mux"].is_string() { return location; }
@@ -100,6 +114,7 @@ fn bad(msg: impl Into<String>) -> ApiErr { ApiErr::bad(msg) }
 
 impl Coding {
     /// Folders something is working in now: agents' and dev servers'
+    #[cfg(target_os = "macos")]
     fn busy(&self, c: &Ctx) -> Vec<String> {
         let mut v: Vec<String> = self.last().iter().filter_map(|a| a["cwd"].as_str().map(String::from)).collect();
         v.extend(c.ports().iter().filter_map(|p| p["scriptPath"].as_str().map(String::from)));
@@ -112,6 +127,10 @@ impl Coding {
         if c.demo { return Ok(c.demo_data.get("coding")); }
         let t = c.table();
         let kids = children(&t);
+        #[cfg(not(target_os = "macos"))]
+        let kids = elsewhere::apart(&t, kids);
+        #[cfg(target_os = "macos")]
+        let (panes, sessions) = {
         // shell pid of each multiplexer pane Hunt lists -> the session (and tmux pane)
         let mut panes: HashMap<i32, Value> = HashMap::new();
         let sessions = c.sources.sessions.last();
@@ -120,19 +139,25 @@ impl Coding {
                 panes.insert(*pid, json!({ "mux": s.public["mux"], "id": s.public["id"], "name": s.public["name"], "target": s.raw.targets.get(i) }));
             }
         }
+        (panes, sessions)
+        };
         let mut by_pid: HashMap<String, Vec<u64>> = HashMap::new();
         for p in c.ports() { if let (Some(pid), Some(port)) = (p["pid"].as_str(), p["port"].as_u64()) { by_pid.entry(pid.into()).or_default().push(port); } }
         let last: Vec<Value> = crate::util::aside(|| agent_pids(&t).into_iter().map(|pid| {
             let p = &t[&pid];
             // everything it started: servers, shells, MCP servers
             let tree = crate::table::tree(pid, &kids);
-            let agent = agent_of(&p.comm).unwrap();
+            let agent = agent(p).unwrap_or("Agent");
             let claude = agent == "Claude Code";
             let state = if claude { c.claude.state(pid) } else { Value::Null };
             let state = if state.is_object() { state } else { Value::Null };
             let cwd = crate::procs::cwd(pid).map(|d| d.to_string_lossy().into_owned());
             let name = state["name"].as_str().filter(|n| !n.is_empty()).map(String::from)
                 .unwrap_or_else(|| cwd.as_deref().map(|d| basename(d).to_string()).unwrap_or_else(|| agent.to_string()));
+            #[cfg(target_os = "macos")]
+            let place = agent_location(&t, pid, &panes, &sessions);
+            #[cfg(not(target_os = "macos"))]
+            let place = elsewhere::where_of(&t, pid);
             let mut ports: Vec<u64> = tree.iter().flat_map(|x| by_pid.get(&x.to_string()).cloned().unwrap_or_default()).collect();
             ports.sort();
             ports.dedup();
@@ -141,7 +166,7 @@ impl Coding {
                 "pid": pid.to_string(), "agent": agent, "name": name, "state": state,
                 "branch": cwd.as_deref().and_then(git_branch), "cwd": cwd,
                 "sessionId": if claude { c.claude.session_id(pid) } else { None },
-                "where": agent_location(&t, pid, &panes, &sessions), "startedAt": p.started_at,
+                "where": place, "startedAt": p.started_at,
                 "cpu": sum(|p| p.cpu), "memMB": sum(|p| p.mem_mb),
                 "processes": tree.len(),
                 "pids": tree.iter().map(|x| x.to_string()).collect::<Vec<_>>(),
@@ -164,8 +189,10 @@ impl Coding {
     }
 
     pub async fn action(&self, c: &Ctx, name: &str, p: &Value) -> ApiResult<Value> {
+        #[cfg(target_os = "macos")]
         let here = || Ok(json!({ "here": true }));
         source_action! { name;
+            #[cfg(target_os = "macos")]
             // Jump: the terminal tab it lives in. { here: true } when there's none to go to (Hunt opens it itself)
             "focus" => {
                 let a = self.find(c, p).await?;
@@ -187,6 +214,7 @@ impl Coding {
                 super::focus::app(app, a["cwd"].as_str(), a["name"].as_str().unwrap_or(""), tty.as_deref()).await?;
                 Ok(json!({}))
             }
+            #[cfg(target_os = "macos")]
             "worktrees" => {
                 if c.demo { return Ok(json!({ "worktrees": [] })); }
                 let mut prs = self.prs.lock().await;
@@ -201,6 +229,7 @@ impl Coding {
                 drop(prs);
                 Ok(json!({ "worktrees": self.wt.lock().unwrap().1 }))
             }
+            #[cfg(target_os = "macos")]
             "worktreeRemove" => {
                 if c.demo { return Err(bad("Not in the demo")); }
                 let w = self.wt.lock().unwrap().1.iter().find(|w| w["path"] == p["path"]).cloned().ok_or_else(|| ApiErr::gone("List the worktrees again"))?;
@@ -220,9 +249,12 @@ impl Coding {
     }
 }
 
+#[cfg(target_os = "macos")]
 fn process_exited(pid: i32) -> bool {
     unsafe { libc::kill(pid, 0) == -1 && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH) }
 }
+#[cfg(not(target_os = "macos"))]
+fn process_exited(pid: i32) -> bool { crate::procs::read(pid).is_none() }
 
 fn stop_agent(a: &Value, p: &Value) -> ApiResult<()> {
     let pid = pid_of(&a["pid"]).ok_or_else(|| bad("Invalid PID"))?;
@@ -232,7 +264,13 @@ fn stop_agent(a: &Value, p: &Value) -> ApiResult<()> {
         Value::String(s) => s.parse().ok(),
         value => value.as_i64(),
     };
-    crate::procs::with_selected(pid, started, || super::apps::signal(pid, sig))
+    #[cfg(target_os = "macos")]
+    let sent = crate::procs::with_selected(pid, started, || super::apps::signal(pid, sig));
+    #[cfg(target_os = "linux")]
+    let sent = crate::procs::signal_selected(pid, started, sig);
+    #[cfg(windows)]
+    let sent = elsewhere::stop(pid, started, sig);
+    sent
         .or_else(|e| if process_exited(pid) { Ok(()) } else { Err(e) })
 }
 
@@ -250,6 +288,7 @@ mod tests {
 
     use super::*;
     use crate::table::Proc;
+    #[cfg(target_os = "macos")]
     #[test]
     fn stop_rejects_reused_agent_pid() {
         let mut child = std::process::Command::new("/bin/sleep").arg("60").spawn().unwrap();
@@ -260,6 +299,7 @@ mod tests {
         assert!(result.is_err());
     }
 
+    #[cfg(target_os = "macos")]
     #[test]
     fn round3_home_string_rejects_reused_agent_pid() {
         let mut child = std::process::Command::new("/bin/sleep").arg("60").spawn().unwrap();
@@ -272,6 +312,7 @@ mod tests {
         assert!(result.is_err());
     }
 
+    #[cfg(target_os = "macos")]
     #[test]
     fn round3_exited_agent_is_already_stopped() {
         let mut child = std::process::Command::new("/usr/bin/true").spawn().unwrap();
@@ -314,6 +355,7 @@ mod tests {
         assert_eq!(where_of(&t, 41, &panes), json!({ "detached": true, "parent": null }));
         assert_eq!(where_of(&table(&[(5, 4, "codex"), (4, 1, "/usr/bin/make")]), 5, &panes), json!({ "detached": false, "parent": "make" }));
     }
+    #[cfg(target_os = "macos")]
     #[test]
     fn ghostty_titles() {
         use super::super::focus::title_score;
