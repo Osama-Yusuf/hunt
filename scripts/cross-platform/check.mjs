@@ -6,6 +6,7 @@ import { appendFileSync, mkdirSync, mkdtempSync, openSync, realpathSync, rmSync,
 import { homedir, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { openPage } from './browser.mjs';
+import { apps } from './apps.mjs';
 import { jobs } from './jobs.mjs';
 import { sessions } from './sessions.mjs';
 import * as windows from './windows.mjs';
@@ -40,7 +41,8 @@ const titled = spawn(process.execPath, ['-e', `process.title = 'ng serve'; requi
 await sleep(1500);
 if (win) windows.prepare();
 
-const hunt = spawn(bin, ['serve'], { env: { ...process.env, HUNT_DATA: data, HUNT_PORT: String(PORT) } });
+// apps it opens again need a screen, as Hunt has on a desktop: the one apps.mjs starts
+const hunt = spawn(bin, ['serve'], { env: { ...process.env, ...(!win && { DISPLAY: ':97' }), HUNT_DATA: data, HUNT_PORT: String(PORT) } });
 hunt.stderr.on('data', d => process.stderr.write(d));
 const link = await new Promise((ok, no) => {
   let s = '';
@@ -126,7 +128,7 @@ try {
   mkdirSync(shots, { recursive: true });
   const page = await openPage(link, shots);
   const seen = await page.tour();
-  const TABS = win ? 'home servers sessions containers apps jobs' : 'home servers sessions containers jobs';
+  const TABS = 'home servers sessions containers apps jobs';
   check('tabs in the page', seen.tabs.join(' '), TABS, 'expected', seen.tabs.join(' ') === TABS);
   if (win) check('the session on its tab', seen.text.sessions.includes('hunt one') ? 'listed' : seen.text.sessions, 'listed', 'expected', seen.text.sessions.includes('hunt one'));
   check('script errors in the page', seen.errors.join(' | ') || 'none', 'none', 'expected', !seen.errors.length);
@@ -135,6 +137,7 @@ try {
   if (!win) await sessions({ api, check, project, url: `ws://127.0.0.1:${PORT}/`, headers, page });
   if (win) { await windows.apps({ source, check, base, headers, data }); await windows.jobs({ source, check, base, headers, data, page }); await windows.sessions({ ws, source, check, base, headers, page }); }
   if (!win) await jobs({ api, check, data, url: `ws://127.0.0.1:${PORT}/`, headers, page });
+  if (!win) await apps({ api, check, project, url: `ws://127.0.0.1:${PORT}/`, base, headers, page });
   await page.close();
 
   // stop: only the process that was picked

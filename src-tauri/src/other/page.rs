@@ -45,7 +45,7 @@ const SWAP: Swaps = &[
         ("menu.querySelector('button')?.focus()", "shownIn(menu, 'button')[0]?.focus()"),
     ]),
     ("js/keys.js", &[("{ Meta: 'meta', Alt: 'alt', Control: 'ctrl' }", "{ Control: 'meta', Alt: 'alt' }")]),
-    ("js/onboarding.js", &[(", ['coding', 'coding agents']", ""), (", ['apps', 'apps open']", "")]),
+    ("js/onboarding.js", &[(", ['coding', 'coding agents']", "")]),
     ("js/tabprefs.js", &[("Docker containers and Kubernetes", "Docker and Podman containers, and Kubernetes")]),
     ("js/views/containers.js", &[
         (", act: ['Browse apps', 'AppMarket.open()']", ""),
@@ -88,7 +88,8 @@ const SWAP: Swaps = &[
 const LINUX_DROP: Drops = &[
     ("public/index.html", &[r#"src="/js/views/recipes.js""#]), // written for the Mac's tools and folders
     ("js/views/jobs.js", &["{ id: 'brew'", "{ id: 'xcode'"]),
-    ("public/index.html", &[r#"data-tab="apps""#]), ("js/tabprefs.js", &["{ id: 'apps'"]),
+    // nothing raises another program's window, and nothing tells which is in front
+    ("js/views/apps.js", &["btn('show', a.pid", "['Architecture'", "menu bar</span>", "Live.text(menus", "menu: ['No menu bar apps'"]),
     ("js/views/sessions.js", &["HuntViews.sessions.show(this.dataset.key)"]), // nothing raises another program's window on every desktop
 ];
 
@@ -101,6 +102,22 @@ const LINUX: Swaps = &[
     ]),
     ("js/views/containers.js", &[("hints: [['OrbStack', 'open -a OrbStack'], ['Docker Desktop', 'open -a Docker'], ['Colima', 'colima start']]",
         "hints: [['Docker', 'sudo systemctl start docker'], ['Podman', 'systemctl --user start podman.socket'], ['Let your user use Docker, then sign in again', 'sudo usermod -aG docker $USER']]")]),
+    ("js/view-registry.js", &[("Search apps, bundle IDs, processes", "Search apps, app IDs, processes")]),
+    ("js/views/apps.js", &[
+        ("'Your apps, menu bar apps and background agents'], ['app', 'Apps', 'Apps with a Dock icon'], ['menu', 'Menu bar', 'Menu bar apps and agents without a Dock icon'], ['background', 'Background', 'Background-only processes macOS tracks as apps'], ['system', 'System', \"macOS's own menu bar items and background helpers\"]",
+         "'Your apps and what they leave running'], ['app', 'Apps', 'Apps in your menu'], ['background', 'Background', 'Yours, started with the session or kept out of the menu'], ['system', 'System', \"The desktop's own background helpers\"]"),
+        ("const [apps, menus, memory]", "const [apps, memory]"),
+        ("a.path?.endsWith('.app') && btn('reveal', a.pid, ICON.finder, 'Show in Finder')", "a.path && btn('reveal', a.pid, ICON.finder, 'Show its folder')"),
+        ("'Bundle ID')", "'App ID')"), ("Copy bundle ID", "Copy app ID"), ("['Bundle ID', a.bundleId]", "['App ID', a.bundleId]"), ("'bundle id': a.bundleId", "'app id': a.bundleId"),
+        ("a.kind === 'menu' ? 'No Dock icon: lives in the menu bar or runs as an agent' : 'Background only'", "'Not in the menu'"),
+        (" macOS services for it", " helpers"),
+        ("A service macOS runs for this app alone, like WebKit\\'s page, GPU and network processes. Counted in its memory\">macOS service<", "Counted in its memory\">helper<"),
+        ("Not part of the app: something it started, like a terminal\\'s shell.", "Something it started: not counted, and not ended with it."),
+        ("It can ask to save first, like quitting from the Dock.", "This tells it to stop, and many apps obey without asking to save: unsaved work may be lost."),
+        ("'Quits it, then opens it again.'", "'Quits it, then opens it again. Unsaved work may be lost.'"), ("'\\nAnything unsaved is lost.' : ''", "'\\nAnything unsaved is lost.' : '\\nUnsaved work may be lost.'"),
+        ("No apps with a Dock icon", "No apps running"), ("Background-only helpers macOS tracks as apps show up here.", "Your apps that run without being in the menu show up here."),
+        ("macOS's own menu bar items and background helpers show up here.", "The desktop's own background helpers show up here."),
+    ]),
     ("js/views/jobs.js", &[
         ("return parts.join(' · ') || 'On demand';", "if (s.on) parts.push(s.on);\n    return parts.join(' · ') || 'On demand';"),
         ("? `On day ${c.Day} or any ${wd}${inMonth || ' of the month'}`", "? `On day ${c.Day} when it's a ${wd}${inMonth}`"),
@@ -142,6 +159,9 @@ const LINUX: Swaps = &[
          "The disk your system is on. 1 GB is a billion bytes, as df -H counts it. Click for what's reading and writing it"),
     ]),
     ("js/views/vitals.js", &[
+        ("item('Show', `${V}.app('show','${g.pid}')`),", ""), ("'<div class=\"actions-divider\"></div>', item('Quit', `${V}.app(", "item('Quit', `${V}.app("),
+        // Quit is a signal here, and many apps obey it without asking to save
+        ("      after(await sourceAction('apps', action, { pid, started }));", "      if (action === 'quit' && !await confirmDialog(`Quit ${name}?`, 'Unsaved work may be lost.', 'Quit')) return;\n      after(await sourceAction('apps', action, { pid, started }));"),
         ("like Activity Monitor. Grouped", "like top. Grouped"),
         (r"Memory like Activity Monitor. macOS processes show resident memory: macOS doesn\'t share their exact footprint.",
          "Memory each process holds alone. Libraries and files it shares with others aren\\'t counted, so top\\'s RES is higher."),
@@ -159,6 +179,7 @@ const WINDOWS_DROP: Drops = &[
 ];
 
 const WINDOWS: Swaps = &[
+    ("js/onboarding.js", &[(", ['apps', 'apps open']", "")]),
     ("js/views/containers.js", &[("hints: [['OrbStack', 'open -a OrbStack'], ['Docker Desktop', 'open -a Docker'], ['Colima', 'colima start']]",
         "hints: [['Docker Desktop', 'docker desktop start'], ['Podman', 'podman machine start']]")]),
     ("js/tabprefs.js", &[("tmux, Zellij, screen, Herdr, Rex · in Ghostty, iTerm2 and more", "tmux sessions inside WSL"), ("Scheduled jobs: launchd and cron", "What Task Scheduler runs, and when")]),
@@ -318,7 +339,6 @@ mod tests {
         for windows in [false, true] {
             for f in ["public/index.html", "views/history.html", "views/lock.html", "js/tabprefs.js", "js/onboarding.js", "js/keys.js", "js/history.js", "js/menus.js", "js/view-helpers.js",
                 "js/view-registry.js", "js/settings.js", "js/views/home.js", "js/views/servers.js", "js/views/vitals.js", "js/views/containers.js", "js/views/sessions.js", "js/terminal.js", "js/views/jobs.js", "js/views/apps.js"] {
-                if f == "js/views/apps.js" && !windows { continue; }
                 for (n, l) in change(f, &file(f), windows).lines().enumerate() {
                     if l.trim_start().starts_with("//") { continue; } // and the notes at the end of a line
                     let l = l.split(" // ").next().unwrap().replace("BlinkMacSystemFont", "");

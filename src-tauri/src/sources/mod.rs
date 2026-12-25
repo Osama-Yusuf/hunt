@@ -22,7 +22,7 @@ macro_rules! source_action {
 mod action_body;
 #[cfg(target_os = "macos")]
 pub mod agents;
-#[cfg(any(target_os = "macos", windows))]
+#[cfg_attr(target_os = "linux", path = "../linux/apps.rs")]
 #[cfg_attr(windows, path = "../windows/apps.rs")]
 pub mod apps;
 #[cfg(target_os = "macos")]
