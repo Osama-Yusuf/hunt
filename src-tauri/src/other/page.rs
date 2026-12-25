@@ -12,13 +12,13 @@ type Swaps = &'static [(&'static str, &'static [(&'static str, &'static str)])];
 /// Lines left out of a file: every line that holds the text
 const DROP: Drops = &[
     ("public/index.html", &[
-        r#"data-tab="containers""#, r#"data-tab="apps""#, r#"data-tab="coding""#, r#"data-tab="machines""#, r#"data-tab="storage""#, r#"data-tab="jobs""#,
+        r#"data-tab="containers""#, r#"data-tab="apps""#, r#"data-tab="coding""#, r#"data-tab="machines""#, r#"data-tab="storage""#,
         r#"<button data-pane="disk">"#, r#"<button data-pane="alerts">"#, r#"src="/js/alerts.js""#, r#"<button data-pane="editor">"#, r#"<button data-pane="agents">"#,
         "document.documentElement.classList.add('app')", // room for the Mac's window buttons
         "0.05% CPU", // measured on a Mac
         "Ask Hunt about this Mac", "Turn a discovered pattern", "Kubernetes: ", "Ask an agent about the selection",
     ]),
-    ("js/tabprefs.js", &["{ id: 'containers'", "{ id: 'apps'", "{ id: 'coding'", "{ id: 'machines'", "{ id: 'storage'", "{ id: 'jobs'"]),
+    ("js/tabprefs.js", &["{ id: 'containers'", "{ id: 'apps'", "{ id: 'coding'", "{ id: 'machines'", "{ id: 'storage'"]),
     ("js/shortcuts.js", &["cmd: 'ask'"]),
     ("js/settings.js", &["  loadAgentModels();"]),
     ("js/views/vitals.js", &["net: { label: 'Network'"]),
@@ -66,11 +66,14 @@ const SWAP: Swaps = &[
 ];
 
 const LINUX_DROP: Drops = &[
+    ("public/index.html", &[r#"src="/js/views/recipes.js""#]), // written for the Mac's tools and folders
+    ("js/views/jobs.js", &["{ id: 'brew'", "{ id: 'xcode'"]),
     ("js/views/sessions.js", &["HuntViews.sessions.show(this.dataset.key)"]), // nothing raises another program's window on every desktop
 ];
 
 const LINUX: Swaps = &[
-    ("js/tabprefs.js", &[("tmux, Zellij, screen, Herdr, Rex · in Ghostty, iTerm2 and more", "tmux, Zellij, screen and herdr, attached or not")]),
+    ("public/index.html", &[("Scheduled jobs: launchd and cron", "Scheduled jobs: systemd and cron")]),
+    ("js/tabprefs.js", &[("tmux, Zellij, screen, Herdr, Rex · in Ghostty, iTerm2 and more", "tmux, Zellij, screen and herdr, attached or not"), ("Scheduled jobs: launchd and cron", "Scheduled jobs: systemd and cron")]),
     ("js/terminal.js", &[
         // Ctrl C belongs to what runs in it, so copying is Ctrl Shift C, as in every terminal here. The page's own Ctrl Shift V pastes.
         ("$('termModal').addEventListener('keydown', e => e.stopPropagation());",
@@ -79,6 +82,33 @@ const LINUX: Swaps = &[
     ("js/views/sessions.js", &[
         ("[['Get tmux', 'brew install tmux'], ['Or Zellij', 'brew install zellij']]", "[]"),
         ("Install a terminal multiplexer and its sessions show up here", "Install tmux, Zellij or screen and its sessions show up here"),
+    ]),
+    ("js/views/jobs.js", &[
+        ("return parts.join(' · ') || 'On demand';", "if (s.on) parts.push(s.on);\n    return parts.join(' · ') || 'On demand';"),
+        ("? `On day ${c.Day} or any ${wd}${inMonth || ' of the month'}`", "? `On day ${c.Day} when it's a ${wd}${inMonth}`"),
+        // the files are written in Rust, so the preview asks for them
+        ("const cronLine = ", "let unitN = 0;\n  const unitText = (p, show) => { const n = ++unitN; setTimeout(async () => { if (n !== unitN) return; let why; const r = await sourceAction('jobs', 'preview', p, e => { why = e; }); if (n === unitN) show(r?.text || why || ''); }, 150); };\n  const cronLine = "),
+        (": plistXML(plistOf({ label: j ? j.label : v.label, command, schedule: schedule || {}, ...adv }, pr.home));",
+         ": prev.querySelector('pre').textContent;\n      if (sch === 'cron') unitN++;\n      else unitText({ ...(j ? { id: j.id } : { label: v.label }), command: cmd.editable ? command : null, schedule, advanced: cmd.editable ? adv : { ...adv, timeout: undefined } }, t => { if (!prev.hidden) prev.querySelector('pre').textContent = t; });"),
+        ("Object.entries(TEMPLATES).map(([k, t], i)", "Object.entries(TEMPLATES).filter(([k]) => k !== 'open').map(([k, t], i)"), // a service may have no screen to open it on
+        ("`/usr/bin/ditto ${qpath(v.from)} ${qpath(v.to)}`", "`/usr/bin/mkdir -p ${qpath(v.to)} && /usr/bin/cp -a ${qpath(v.from.replace(/\\/?$/, '/.'))} ${qpath(v.to)}`"),
+        ("pnpm, npm, Homebrew, Docker, a folder", "pnpm, npm, Docker, a folder"), ("None of pnpm, npm, yarn, Homebrew, Go,", "None of pnpm, npm, yarn, Go,"),
+        (r#"<button type="button" class="jc-browse" data-pick="${name}" data-folder="${folder}">Browse…</button>"#, ""),
+        (r#"${cmd.editable ? '<button type="button" class="jc-browse" data-pick="command" data-folder="false">Browse…</button>' : ''}"#, ""),
+        ("Catches up on runs missed while the Mac slept; cron skips them.", "Catches up on runs missed while the computer was off or asleep; cron skips them."),
+        ("Skips runs missed while the Mac slept; launchd catches them up.", "Skips runs missed while the computer was off or asleep; systemd catches them up."),
+        ("~/Library/Logs/Hunt/", "~/.local/state/hunt/logs/"),
+        ("['app', 'App'], ['system-agent', 'System agents'], ['daemon', 'Daemons']", "['system-agent', 'Login session'], ['daemon', 'System']"),
+        ("'system-agent': 'System agent', daemon: 'Daemon'", "'system-agent': 'Login session', daemon: 'System'"),
+        ("Show app &amp; system jobs", "Show system jobs"),
+        (r#"title="Not in launchctl list">not loaded<"#, r#"title="Not active, and not enabled">off<"#), (r#"'<span class="code">loaded</span>'"#, r#"'<span class="code">on</span>'"#),
+        ("Daemons run as root: only their plist can be read", "Not known"),
+        ("j[k] ? (d ? d.error", "j[k] || k === 'stdout' ? (d ? d.error"), ("'No log configured'", "'In the output above'"), // without a file it's the journal's
+        ("fact('Plist', j.path)", "fact('File', j.path)"), ("pre('launchctl print',", "pre('systemctl status',"), ("Show plist in Finder", "Show its folder"), ("plist: j.path", "file: j.path"),
+        ("'<button class=\"btn-cancel jobs-recipes\" onclick=\"HuntRecipes.open()\">' + svg('<path d=\"M12 3l2.3 5.7L20 11l-5.7 2.3L12 19l-2.3-5.7L4 11l5.7-2.3z\"/>', 14) + 'Recipes</button><button class=", "'<button class="),
+        ("['Browse recipes', 'HuntRecipes.open()']", "['New job', 'HuntViews.jobs.create()']"),
+        ("launchd agents and daemons and your crontab show up here", "systemd timers and services and your crontab show up here"),
+        ("launchd", "systemd"),
     ]),
     ("js/dashboard.js", &[("Output goes to a pipe owned by its parent app,", "Output goes to a pipe or the system journal,")]),
     ("js/views/home.js", &[
@@ -97,8 +127,8 @@ const LINUX: Swaps = &[
 ];
 
 const WINDOWS_DROP: Drops = &[
-    ("public/index.html", &[r#"data-tab="sessions""#, r#"data-g="session""#, "Click a <b>session</b>"]),
-    ("js/tabprefs.js", &["{ id: 'sessions'"]),
+    ("public/index.html", &[r#"data-tab="jobs""#, r#"data-tab="sessions""#, r#"data-g="session""#, "Click a <b>session</b>"]),
+    ("js/tabprefs.js", &["{ id: 'sessions'", "{ id: 'jobs'"]),
     ("js/views/vitals.js", &["disk: { label: 'Disk'", "disk: 'Reads and writes"]),
 ];
 
@@ -189,7 +219,7 @@ mod tests {
     fn no_mac_words_are_left_where_people_look() {
         for windows in [false, true] {
             for f in ["public/index.html", "views/history.html", "views/lock.html", "js/tabprefs.js", "js/onboarding.js", "js/keys.js", "js/history.js", "js/menus.js", "js/view-helpers.js",
-                "js/view-registry.js", "js/settings.js", "js/views/home.js", "js/views/servers.js", "js/views/vitals.js"].into_iter().chain((!windows).then_some(["js/terminal.js", "js/views/sessions.js"]).into_iter().flatten()) {
+                "js/view-registry.js", "js/settings.js", "js/views/home.js", "js/views/servers.js", "js/views/vitals.js"].into_iter().chain((!windows).then_some(["js/terminal.js", "js/views/sessions.js", "js/views/jobs.js"]).into_iter().flatten()) {
                 for (n, l) in change(f, &file(f), windows).lines().enumerate() {
                     if l.trim_start().starts_with("//") { continue; } // and the notes at the end of a line
                     let l = l.split(" // ").next().unwrap().replace("BlinkMacSystemFont", "");
