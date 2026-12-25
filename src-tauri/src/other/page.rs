@@ -86,18 +86,52 @@ const SWAP: Swaps = &[
 ];
 
 const LINUX_DROP: Drops = &[
-    ("public/index.html", &[r#"data-tab="jobs""#]), ("js/tabprefs.js", &["{ id: 'jobs'"]),
+    ("public/index.html", &[r#"src="/js/views/recipes.js""#]), // written for the Mac's tools and folders
+    ("js/views/jobs.js", &["{ id: 'brew'", "{ id: 'xcode'"]),
     ("js/views/sessions.js", &["HuntViews.sessions.show(this.dataset.key)"]), // nothing raises another program's window on every desktop
 ];
 
 const LINUX: Swaps = &[
-    ("js/tabprefs.js", &[("tmux, Zellij, screen, Herdr, Rex · in Ghostty, iTerm2 and more", "tmux, Zellij, screen and herdr, attached or not")]),
+    ("public/index.html", &[("Scheduled jobs: launchd and cron", "Scheduled jobs: systemd and cron")]),
+    ("js/tabprefs.js", &[("tmux, Zellij, screen, Herdr, Rex · in Ghostty, iTerm2 and more", "tmux, Zellij, screen and herdr, attached or not"), ("Scheduled jobs: launchd and cron", "Scheduled jobs: systemd and cron")]),
     ("js/views/sessions.js", &[
         ("[['Get tmux', 'brew install tmux'], ['Or Zellij', 'brew install zellij']]", "[]"),
         ("Install a terminal multiplexer and its sessions show up here", "Install tmux, Zellij or screen and its sessions show up here"),
     ]),
     ("js/views/containers.js", &[("hints: [['OrbStack', 'open -a OrbStack'], ['Docker Desktop', 'open -a Docker'], ['Colima', 'colima start']]",
         "hints: [['Docker', 'sudo systemctl start docker'], ['Podman', 'systemctl --user start podman.socket'], ['Let your user use Docker, then sign in again', 'sudo usermod -aG docker $USER']]")]),
+    ("js/views/jobs.js", &[
+        ("return parts.join(' · ') || 'On demand';", "if (s.on) parts.push(s.on);\n    return parts.join(' · ') || 'On demand';"),
+        ("? `On day ${c.Day} or any ${wd}${inMonth || ' of the month'}`", "? `On day ${c.Day} when it's a ${wd}${inMonth}`"),
+        // the files are written in Rust, so the preview asks for them
+        ("const cronLine = ", "let unitN = 0;\n  const unitText = (p, show) => { const n = ++unitN; setTimeout(async () => { if (n !== unitN) return; let why; const r = await sourceAction('jobs', 'preview', p, e => { why = e; }); if (n === unitN) show(r?.text || why || ''); }, 150); };\n  const cronLine = "),
+        (": plistXML(plistOf({ label: j ? j.label : v.label, command, schedule: schedule || {}, ...adv }, pr.home));",
+         ": prev.querySelector('pre').textContent;\n      if (sch === 'cron') unitN++;\n      else unitText({ ...(j ? { id: j.id } : { label: v.label }), command: cmd.editable && command !== cmd.text ? command : null, schedule, advanced: j ? { ...(adv.cwd !== (j.cwd || '') && { cwd: adv.cwd }), ...(JSON.stringify(adv.env) !== env0 && { env: adv.env }), ...(adv.log !== (j.stdout || '') && { log: adv.log }), ...(cmd.editable && adv.timeout !== (cmd.timeout || 0) && { timeout: adv.timeout }) } : adv }, t => { if (!prev.hidden) prev.querySelector('pre').textContent = t; });"),
+        ("Object.entries(TEMPLATES).map(([k, t], i)", "Object.entries(TEMPLATES).filter(([k]) => k !== 'open').map(([k, t], i)"), // a service may have no screen to open it on
+        ("`/usr/bin/ditto ${qpath(v.from)} ${qpath(v.to)}`", "`/usr/bin/mkdir -p ${qpath(v.to)} && /usr/bin/cp -a ${qpath(v.from.replace(/\\/?$/, '/.'))} ${qpath(v.to)}`"),
+        ("pnpm, npm, Homebrew, Docker, a folder", "pnpm, npm, Docker, a folder"), ("None of pnpm, npm, yarn, Homebrew, Go,", "None of pnpm, npm, yarn, Go,"),
+        (r#"<button type="button" class="jc-browse" data-pick="${name}" data-folder="${folder}">Browse…</button>"#, ""),
+        (r#"${cmd.editable ? '<button type="button" class="jc-browse" data-pick="command" data-folder="false">Browse…</button>' : ''}"#, ""),
+        ("Catches up on runs missed while the Mac slept; cron skips them.", "Catches up on runs missed while the computer was off or asleep; cron skips them."),
+        ("Skips runs missed while the Mac slept; launchd catches them up.", "Skips runs missed while the computer was off or asleep; systemd catches them up."),
+        ("~/Library/Logs/Hunt/", "~/.local/state/hunt/logs/"),
+        ("['app', 'App'], ['system-agent', 'System agents'], ['daemon', 'Daemons']", "['system-agent', 'Login session'], ['daemon', 'System']"),
+        ("'system-agent': 'System agent', daemon: 'Daemon'", "'system-agent': 'Login session', daemon: 'System'"),
+        ("Show app &amp; system jobs", "Show system jobs"),
+        ("run: 'Started' }[action]} ${name}`);", "run: 'Started' }[action]} ${name}${r.message ? `. ${r.message}` : ''}`);"),
+        (r#"title="Not in launchctl list">not loaded<"#, r#"title="Not active, and not enabled">off<"#), (r#"'<span class="code">loaded</span>'"#, r#"'<span class="code">on</span>'"#),
+        ("Daemons run as root: only their plist can be read", "Not known"),
+        ("    if (j.loaded === false && j.kind === 'cron') return", "    if (j.idle && j.loaded) return '<span class=\"chip chip-idle\" title=\"No cron is running on this computer, so nothing starts this line\">not running</span>';\n    if (j.loaded === false && j.kind === 'cron') return"),
+        ("j[k] ? (d ? d.error", "j[k] || k === 'stdout' ? (d ? d.error"), ("'No log configured'", "'In the output above'"), // without a file it's the journal's
+        ("fact('Plist', j.path)", "fact('File', j.path)"), ("pre('launchctl print',", "pre('systemctl status',"), ("Show plist in Finder", "Show its folder"), ("plist: j.path", "file: j.path"),
+        ("'<button class=\"btn-cancel jobs-recipes\" onclick=\"HuntRecipes.open()\">' + svg('<path d=\"M12 3l2.3 5.7L20 11l-5.7 2.3L12 19l-2.3-5.7L4 11l5.7-2.3z\"/>', 14) + 'Recipes</button><button class=", "'<button class="),
+        // with neither systemd nor cron there is nothing to make one in
+        ("getElementById('viewTools').html = all ? ", "getElementById('viewTools').html = all && Hunt.sourceData.jobs.schedulers.length ? "),
+        ("create: o => form(null, o || {})", "create: o => Hunt.sourceData.jobs?.schedulers.length === 0 ? showToast('Neither systemd nor cron is running here, so there is nothing to make a job in', 'warn') : form(null, o || {})"),
+        ("['Browse recipes', 'HuntRecipes.open()']", "Hunt.sourceData.jobs.schedulers.length && ['New job', 'HuntViews.jobs.create()']"),
+        ("launchd agents and daemons and your crontab show up here", "systemd timers and services and your crontab show up here"),
+        ("launchd", "systemd"),
+    ]),
     ("js/dashboard.js", &[("Output goes to a pipe owned by its parent app,", "Output goes to a pipe or the system journal,")]),
     ("js/views/home.js", &[
         ("The whole Mac, like Activity Monitor's CPU load.", "The whole computer, all cores together."),
@@ -266,7 +300,6 @@ mod tests {
         for windows in [false, true] {
             for f in ["public/index.html", "views/history.html", "views/lock.html", "js/tabprefs.js", "js/onboarding.js", "js/keys.js", "js/history.js", "js/menus.js", "js/view-helpers.js",
                 "js/view-registry.js", "js/settings.js", "js/views/home.js", "js/views/servers.js", "js/views/vitals.js", "js/views/containers.js", "js/views/sessions.js", "js/terminal.js", "js/views/jobs.js"] {
-                if f == "js/views/jobs.js" && !windows { continue; }
                 for (n, l) in change(f, &file(f), windows).lines().enumerate() {
                     if l.trim_start().starts_with("//") { continue; } // and the notes at the end of a line
                     let l = l.split(" // ").next().unwrap().replace("BlinkMacSystemFont", "");

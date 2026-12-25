@@ -3,7 +3,12 @@
 //! Writes (create, save, toggle, delete, run) touch only the user's own LaunchAgents and crontab:
 //! every plist write goes through `Jobs::write`, which refuses anything else. Each edit or delete
 //! backs up first to <data>/jobs-backup/.
+// On Linux the schedulers are systemd and cron: ../linux/jobs.rs takes the place of what talks to launchd here
+#![cfg_attr(target_os = "linux", allow(dead_code, unreachable_code, unused_imports, unused_variables))]
+#[cfg(target_os = "macos")]
 use super::uninstall::{app_dirs, bundle_ids, plist_json, short_hash};
+#[cfg(target_os = "linux")]
+use systemd::short_hash;
 use crate::state::Ctx;
 use crate::util::{find_bin, home, run, shq, ApiErr, ApiResult, Out};
 use serde_json::{json, Value};
@@ -13,6 +18,15 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 mod recipes;
+#[cfg(target_os = "linux")]
+#[path = "../linux/jobs.rs"]
+mod systemd;
+#[cfg(target_os = "linux")]
+pub use systemd::clean_dir;
+#[cfg(target_os = "linux")]
+pub(crate) use systemd::exited;
+#[cfg(target_os = "linux")]
+use systemd::{dry_args, find_cmd};
 
 const T: Duration = Duration::from_secs(5);
 const KEYS: [&str; 11] = ["Label", "WorkingDirectory", "EnvironmentVariables", "Program", "ProgramArguments", "StandardOutPath", "StandardErrorPath", "StartInterval", "StartCalendarInterval", "RunAtLoad", "KeepAlive"];
@@ -47,6 +61,7 @@ fn run_try(id: &str, run: impl FnOnce() -> Out) -> Out {
 /// One at a time, so Stop can only ever mean this one
 static TRY_ONE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
+#[cfg(target_os = "macos")]
 /// `/bin/sh -c script` in its own process group. At the timeout the whole group is killed; after a normal
 /// exit too, so a backgrounded child holding the pipes can't keep us waiting
 /// Whether it exited, without reaping it (WNOWAIT): the zombie keeps the group id ours until the group is killed
@@ -144,7 +159,12 @@ fn real_run(file: &str, args: &[&str], stdin: Option<&str>) -> Out {
 }
 
 /// Prefix Hunt puts on a cron line it disables, so the row stays listed and can come back
+#[cfg(target_os = "macos")]
 use crate::migration::{OLD_JOB_PREFIX as OLD_PREFIX, OLD_CRON_OFF};
+#[cfg(target_os = "linux")]
+const OLD_PREFIX: &str = "dev.hunt."; // no earlier release here had another
+#[cfg(target_os = "linux")]
+const OLD_CRON_OFF: &str = OFF;
 fn cron_off(line: &str) -> Option<&str> { line.strip_prefix(OFF).or_else(|| line.strip_prefix(OLD_CRON_OFF)) }
 const OFF: &str = "#hunt-off# ";
 const LAUNCHCTL: &str = "/bin/launchctl";
@@ -412,6 +432,7 @@ fn guard_handoff(dir: &Path, data: &Path, label: &str) -> ApiResult<()> {
     Ok(())
 }
 
+#[cfg(target_os = "macos")]
 /// Every plist in the three launchd folders. `home` is passed in so tests can point it elsewhere
 pub fn launchd_jobs(home: &Path, data: &Path, list: &HashMap<String, (Option<i64>, Option<i64>)>, cache: &mut Cache, ids: &HashSet<String>) -> Vec<Value> {
     let dirs = [(home.join("Library/LaunchAgents"), "user"), ("/Library/LaunchAgents".into(), "system-agent"), ("/Library/LaunchDaemons".into(), "daemon")];
@@ -440,6 +461,7 @@ pub fn launchd_jobs(home: &Path, data: &Path, list: &HashMap<String, (Option<i64
 }
 
 impl Jobs {
+    #[cfg(target_os = "macos")]
     pub async fn scan(&self, c: &Ctx) -> ApiResult<Value> {
         let jobs = if c.demo { c.demo_data.get("jobs")["jobs"].as_array().cloned().unwrap_or_default() } else {
             let (list, cron) = tokio::join!(run(LAUNCHCTL, &["list"], T), run(CRONTAB, &["-l"], T));
@@ -474,7 +496,7 @@ impl Jobs {
     }
 
     pub(super) fn quiet(name: &str) -> bool {
-        matches!(name, "detail" | "reveal" | "probe" | "which" | "complete" | "dryrun" | "pick" | "try" | "log" | "recipes" | "recipeCheck" | "recipeTry")
+        matches!(name, "detail" | "reveal" | "probe" | "which" | "complete" | "dryrun" | "pick" | "try" | "log" | "recipes" | "recipeCheck" | "recipeTry") || cfg!(target_os = "linux") && name == "preview"
     }
 
     pub async fn action(&self, c: &Ctx, name: &str, p: &Value) -> ApiResult<Value> {
@@ -483,6 +505,8 @@ impl Jobs {
             "reveal" => return self.reveal(c, p).await,
             "probe" => return Ok(self.probe(c)),
             "which" => return Ok(self.which(p)),
+            #[cfg(target_os = "linux")]
+            "preview" => return if c.demo { Ok(json!({ "text": "" })) } else { self.preview(p) },
             "complete" => return Ok(if c.demo { json!({ "items": [] }) } else { self.complete(p) }),
             "name" => return Ok(json!({ "name": label_name(p["label"].as_str().unwrap_or("")) })),
             "dryrun" => return tokio::task::block_in_place(|| self.dryrun(p, c.demo)),
@@ -509,6 +533,7 @@ impl Jobs {
         tokio::task::block_in_place(|| w(self, &c.data, p))
     }
 
+    #[cfg(target_os = "macos")]
     /// Show the job's plist in Finder
     async fn reveal(&self, c: &Ctx, p: &Value) -> ApiResult<Value> {
         let j = self.job(p)?;
@@ -520,6 +545,7 @@ impl Jobs {
         Ok(json!({}))
     }
 
+    #[cfg(target_os = "macos")]
     async fn detail(&self, c: &Ctx, p: &Value) -> ApiResult<Value> {
         let j = self.job(p)?;
         if j["kind"] != "launchd" { return Ok(json!({})); }
@@ -619,6 +645,7 @@ const LIB_OK: [&str; 3] = ["Library/Caches", "Library/Logs", "Library/Developer/
 /// Never cleaned, at any depth: your files, synced files and keys
 const NEVER: [&str; 9] = ["Documents", "Desktop", "Pictures", "Movies", "Music", "Applications", ".ssh", ".gnupg", "Library"];
 
+#[cfg(target_os = "macos")]
 /// The one gate for a folder a clean job empties. Resolved first (symlinks and `..`), then: /tmp, or a
 /// folder strictly inside home that isn't in Documents, Desktop, Pictures, Movies, Music, ~/.ssh, ~/.gnupg,
 /// anything iCloud or CloudStorage, a .photoslibrary bundle, or ~/Library beyond Caches, Logs and DerivedData
@@ -737,7 +764,7 @@ impl Jobs {
         // whole or not at all: a full disk or a crash must not leave launchd half a job. The name keeps launchd from reading it
         let tmp = real.with_extension("plist.hunt-tmp");
         let mode = std::fs::metadata(&real).map_or_else(|_| std::os::unix::fs::PermissionsExt::from_mode(0o644), |m| m.permissions());
-        super::machines::write_private(&tmp, b).and_then(|_| std::fs::set_permissions(&tmp, mode)).and_then(|_| std::fs::rename(&tmp, &real))
+        crate::util::write_private(&tmp, b).and_then(|_| std::fs::set_permissions(&tmp, mode)).and_then(|_| std::fs::rename(&tmp, &real))
             .or_else(|e| {
                 let _ = std::fs::remove_file(&tmp);
                 // a folder that takes no new files, around a job that can still be changed
@@ -810,6 +837,7 @@ fn checked(file: &str, args: &[&str], o: Out) -> ApiResult<Out> {
 
 impl Jobs {
 
+    #[cfg(target_os = "macos")]
     pub fn migrate(&self, data: &Path) {
         let done = data.join(".hunt-jobs-migrated");
         if done.is_file() {
@@ -843,6 +871,7 @@ impl Jobs {
         if complete { self.finish_job_migration(data, &done); }
     }
 
+    #[cfg(target_os = "macos")]
     fn finish_job_migration(&self, data: &Path, done: &Path) {
         let finish = || -> ApiResult<()> {
             for (old, backup) in migration_backups(data)? {
@@ -877,6 +906,7 @@ impl Jobs {
         if let Err(e) = finish() { crate::migration::warn(format!("Could not finish job migration: {}", e.msg)); }
     }
 
+    #[cfg(target_os = "macos")]
     fn migrate_cron(&self, data: &Path) -> ApiResult<()> {
         let old = self.crontab()?;
         let new: String = old.split_inclusive('\n').map(|line| {
@@ -894,6 +924,7 @@ impl Jobs {
         Ok(())
     }
 
+    #[cfg(target_os = "macos")]
     fn migrate_label(&self, data: &Path, path: &Path, label: &str, new: &str) -> ApiResult<bool> {
         let path = path.canonicalize().map_err(io)?;
         let path = path.as_path();
@@ -1033,6 +1064,8 @@ impl Jobs {
 
     /// A launchd row Hunt may change: (label, plist path)
     fn user_job(&self, data: &Path, j: &Value) -> ApiResult<(String, PathBuf)> {
+        #[cfg(target_os = "linux")]
+        return self.own_unit(j);
         let label = j["label"].as_str().unwrap_or("");
         if j["kind"] != "launchd" || j["scope"] != "user" { return Err(ApiErr::new(403, "Hunt only changes your own LaunchAgents")); }
         if !valid_label(label) { return Err(ApiErr::bad("That label has characters Hunt won't pass to launchctl")); }
@@ -1046,6 +1079,8 @@ impl Jobs {
         // a user with no crontab yet: start from empty
         if o.code == 0 { return Ok(o.stdout); }
         if o.stderr.contains("no crontab") { return Ok(String::new()); }
+        #[cfg(target_os = "linux")]
+        if systemd::no_crontab(&o.stderr) { return Ok(String::new()); }
         // whatever is written would replace the lines that couldn't be read
         Err(ApiErr::new(500, format!("Hunt couldn't read your crontab, so it changed nothing: {}", if o.stderr.trim().is_empty() { "crontab -l failed" } else { o.stderr.trim() })))
     }
@@ -1063,6 +1098,8 @@ impl Jobs {
     }
 
     pub fn create(&self, data: &Path, p: &Value) -> ApiResult<Value> {
+        #[cfg(target_os = "linux")]
+        if !p["recipe"].is_null() { return Err(super::unknown()); } // written for the Mac
         let (q, entry) = self.with_recipe(p, None)?.map_or((p.clone(), None), |(q, e)| (q, Some(e)));
         let r = self.create_job(data, &q)?;
         Ok(self.remember(data, r, |e| e["kind"] == p["scheduler"] && e["label"] == p["label"], entry))
@@ -1071,6 +1108,7 @@ impl Jobs {
     fn create_job(&self, data: &Path, p: &Value) -> ApiResult<Value> {
         let cmd = match self.clean_cmd(p)? { Some(c) => c, None => command(p)? };
         match p["scheduler"].as_str() {
+            #[cfg(target_os = "macos")]
             Some("launchd") => {
                 let label = p["label"].as_str().unwrap_or("").trim();
                 if !valid_label(label) { return Err(ApiErr::bad("A label takes letters, digits, dots, dashes and underscores")); }
@@ -1094,6 +1132,8 @@ impl Jobs {
                 self.stopping.lock().unwrap().remove(label);
                 Ok(json!({}))
             }
+            #[cfg(target_os = "linux")]
+            Some("systemd") => self.create_unit(p, &cmd),
             Some("cron") => {
                 let line = format!("{} {}\n", cron_expr(&p["schedule"])?, cron_cmd(&cmd));
                 let _g = self.cron_lock.lock().unwrap();
@@ -1124,6 +1164,8 @@ impl Jobs {
             let off = if j["loaded"] == false { OFF } else { "" };
             return self.edit_cron(data, j["id"].as_str().unwrap_or(""), |l| format!("{off}{when} {}", cmd.unwrap_or_else(|| cron_split(l).1.to_string())), false);
         }
+        #[cfg(target_os = "linux")]
+        return self.save_unit(data, p, j);
         let (label, path) = self.user_job(data, j)?;
         let path = self.guard("user", &path)?;
         let cur = std::fs::read(&path).map_err(io)?;
@@ -1228,6 +1270,8 @@ impl Jobs {
         if j["kind"] == "cron" {
             return self.edit_cron(data, j["id"].as_str().unwrap_or(""), |l| cron_toggle_line(l, on), false);
         }
+        #[cfg(target_os = "linux")]
+        return self.toggle_unit(data, &j, on);
         let (label, path) = self.user_job(data, &j)?;
         // enable/disable also flip launchd's override so the choice survives a login
         let target = format!("{}/{label}", domain());
@@ -1253,6 +1297,8 @@ impl Jobs {
 
     fn delete_job(&self, data: &Path, j: &Value) -> ApiResult<Value> {
         if j["kind"] == "cron" { return self.edit_cron(data, j["id"].as_str().unwrap_or(""), |l| l.to_string(), true); }
+        #[cfg(target_os = "linux")]
+        return self.delete_unit(data, j);
         let (label, path) = self.user_job(data, j)?;
         let path = self.guard("user", &path)?;
         backup(data, &format!("launchd.{label}"), &std::fs::read(&path).map_err(io)?)?;
@@ -1266,6 +1312,8 @@ impl Jobs {
     }
 
     pub fn run_now(&self, data: &Path, p: &Value) -> ApiResult<Value> {
+        #[cfg(target_os = "linux")]
+        return self.run_unit(&self.job(p)?);
         let (label, path) = self.user_job(data, &self.job(p)?)?;
         match self.live(&label, &path)? {
             Live::Other(from) => return Err(other(&from)),
@@ -1399,6 +1447,7 @@ impl Jobs {
         Ok(json!({ "code": o.code, "stdout": o.stdout, "stderr": o.stderr }))
     }
 
+    #[cfg(target_os = "macos")]
     /// The native file or folder picker
     async fn pick(&self, p: &Value) -> ApiResult<Value> {
         let path = if p["folder"] == true { crate::util::choose_folder("").await } else {
@@ -1409,6 +1458,7 @@ impl Jobs {
         Ok(json!({ "path": if path.is_empty() { Value::Null } else { json!(path.strip_prefix(h.as_ref()).map_or(path.to_string(), |r| format!("~{r}"))) } }))
     }
 
+    #[cfg(target_os = "macos")]
     /// A job's log in Console
     async fn open_log(&self, p: &Value) -> ApiResult<Value> {
         let j = self.job(p)?;
@@ -1441,7 +1491,7 @@ impl Jobs {
                 let parent = p.parent().ok_or_else(bad)?;
                 let real = parent.ancestors().find(|a| a.exists()).and_then(|a| a.canonicalize().ok()).ok_or_else(bad)?;
                 let home = self.home.canonicalize().unwrap_or_else(|_| self.home.clone());
-                if !(real.starts_with(&home) || real.starts_with("/private/tmp")) { return Err(bad()); }
+                if !(real.starts_with(&home) || real.starts_with(if cfg!(target_os = "linux") { "/tmp" } else { "/private/tmp" })) { return Err(bad()); }
                 // launchd doesn't make the folder: the caller makes it right before writing the plist
                 if !parent.exists() { mkdir = Some(parent.to_path_buf()); }
                 d.insert("StandardOutPath".into(), json!(p));
@@ -1468,6 +1518,7 @@ fn first_word(c: &str) -> Option<String> {
     }
 }
 
+#[cfg(target_os = "macos")]
 /// The command a folder clean job runs, exactly as written to the plist
 /// Two passes, never -delete (it implies -depth, which turns -prune off): files and links not changed here
 /// for `days` go, then folders left empty (no age: removing files resets a folder's ctime), deepest first
@@ -1494,6 +1545,7 @@ pub fn clean_seq(cmds: &[String]) -> String {
     format!("f=0; {steps}echo \"hunt: $(({n}-f)) of {n} cleaners ok\"; [ $f -eq 0 ]", n = cmds.len())
 }
 
+#[cfg(target_os = "macos")]
 /// The dry run's walk: the first pass of `find_cmd`, printing instead of removing. `age` is find's -ctime value
 fn dry_args(dir: &str, age: &str) -> Vec<String> {
     ["-x", dir, "-mindepth", "1", "-type", "d", "-exec", "/bin/test", "-e", "{}/.git", ";", "-prune", "-o", "(", "-type", "f", "-o", "-type", "l", ")", "-ctime", age, "-print"].map(String::from).to_vec()
@@ -1517,7 +1569,7 @@ fn env_of(v: &Value) -> ApiResult<Vec<(String, String)>> {
     }).collect()
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "macos"))]
 mod tests {
     use super::*;
 
