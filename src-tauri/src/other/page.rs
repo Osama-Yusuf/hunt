@@ -12,17 +12,20 @@ type Swaps = &'static [(&'static str, &'static [(&'static str, &'static str)])];
 /// Lines left out of a file: every line that holds the text
 const DROP: Drops = &[
     ("public/index.html", &[
-        r#"data-tab="sessions""#, r#"data-tab="containers""#, r#"data-tab="apps""#, r#"data-tab="coding""#, r#"data-tab="machines""#, r#"data-tab="storage""#, r#"data-tab="jobs""#,
+        r#"data-tab="containers""#, r#"data-tab="apps""#, r#"data-tab="coding""#, r#"data-tab="machines""#, r#"data-tab="storage""#, r#"data-tab="jobs""#,
         r#"<button data-pane="disk">"#, r#"<button data-pane="alerts">"#, r#"src="/js/alerts.js""#, r#"<button data-pane="editor">"#, r#"<button data-pane="agents">"#,
         "document.documentElement.classList.add('app')", // room for the Mac's window buttons
         "0.05% CPU", // measured on a Mac
-        "Ask Hunt about this Mac", "Turn a discovered pattern", "Kubernetes: ", "Ask an agent about the selection", "Click a <b>session</b>",
+        "Ask Hunt about this Mac", "Turn a discovered pattern", "Kubernetes: ", "Ask an agent about the selection",
     ]),
-    ("js/tabprefs.js", &["{ id: 'sessions'", "{ id: 'containers'", "{ id: 'apps'", "{ id: 'coding'", "{ id: 'machines'", "{ id: 'storage'", "{ id: 'jobs'"]),
+    ("js/tabprefs.js", &["{ id: 'containers'", "{ id: 'apps'", "{ id: 'coding'", "{ id: 'machines'", "{ id: 'storage'", "{ id: 'jobs'"]),
     ("js/shortcuts.js", &["cmd: 'ask'"]),
     ("js/settings.js", &["  loadAgentModels();"]),
     ("js/views/vitals.js", &["net: { label: 'Network'"]),
 ];
+
+/// Sessions: not on Linux yet, and on Windows they are tmux's inside WSL, so only with a distribution
+const NO_SESSIONS: Drops = &[("public/index.html", &[r#"data-tab="sessions""#, "Click a <b>session</b>"]), ("js/tabprefs.js", &["{ id: 'sessions'"])];
 
 /// Text changed in one file
 const SWAP: Swaps = &[
@@ -85,9 +88,18 @@ const LINUX: Swaps = &[
 const WINDOWS_DROP: Drops = &[
     ("public/index.html", &[r#"data-g="session""#]),
     ("js/views/vitals.js", &["disk: { label: 'Disk'", "disk: 'Reads and writes"]),
+    ("js/views/sessions.js", &["<td>${s.ports.map("]),
 ];
 
 const WINDOWS: Swaps = &[
+    ("js/tabprefs.js", &[("tmux, Zellij, screen, Herdr, Rex · in Ghostty, iTerm2 and more", "tmux sessions inside WSL")]),
+    ("js/view-registry.js", &[("Search sessions, folders, branches, agents", "Search sessions, folders, agents")]),
+    ("js/terminal.js", &[("DETACH_KEYS[params.mux] ?", "DETACH_KEYS[params.mux?.split(':')[0]] ?"), ("esc(DETACH_KEYS[params.mux])", "esc(DETACH_KEYS[params.mux.split(':')[0]])")]),
+    // which ports a session serves isn't known from outside WSL
+    ("js/views/sessions.js", &[("<th>Ports</th>", ""),
+        ("[['Get tmux', 'brew install tmux'], ['Or Zellij', 'brew install zellij']]", "[['Start one inside WSL', 'tmux new -s dev']]"),
+        ("Install a terminal multiplexer and its sessions show up here, attached or not.", "tmux sessions inside WSL show up here, attached or not, while their distribution runs. Hunt never starts one that is stopped."),
+    ]),
     ("public/index.html", &[("Type <b>orphan</b> or <b>idle</b> in search", "Type <b>idle</b> in search"), ("CPU, memory, disk and", "CPU, memory and")]),
     ("js/views/servers.js", &[("['none', 'project', 'session']", "['none', 'project']")]),
     ("js/views/home.js", &[
@@ -112,7 +124,7 @@ const WINDOWS: Swaps = &[
 const WORDS: &[(&str, &str)] = &[
     ("this Mac", "this computer"), ("This Mac", "This computer"), ("your Mac", "your computer"), ("my Mac", "my computer"), ("whole Mac", "whole computer"), ("the Mac's", "this computer's"),
     ("&#8984;-", "Ctrl-"), ("&#8997;-", "Alt-"), ("&#8679;&#8984;", "Ctrl Shift "), ("&#8984;", "Ctrl "), ("&#8997;", "Alt "), ("&#8679;", "Shift"),
-    ("⌘⇧", "Ctrl Shift "), (r"\u2318\u21E7", "Ctrl Shift "), ("⌘", "Ctrl "), (r"\u2318", "Ctrl "), ("⌥", "Alt "),
+    ("⌘⇧", "Ctrl Shift "), (r"\u2318\u21E7", "Ctrl Shift "), ("⌘", "Ctrl "), (r"\u2318", "Ctrl "), ("⌥", "Alt "), (r"\u2325", "Alt "),
     ("metaKey", "\0"), ("ctrlKey", "metaKey"), ("\0", "ctrlKey"),
 ];
 
@@ -122,11 +134,17 @@ const HIDE: &str = "#orbBtn, #usageReveal, #updateCheck, #autoUpdateRow, .settin
 /// Windows has no SIGHUP, can't show where a process writes, and has one way to end it
 const HIDE_WINDOWS: &str = ", [onclick^=\"restartProcess(\"], [onclick^=\"openLogs(\"], .tp-proc button.danger, .actions-menu [onclick^=\"HuntViews.vitals.killGroup\"][onclick$=\",true)\"]";
 
+fn is(path: &str, file: &str) -> bool { path == file || path.ends_with(&format!("/{file}")) }
+
+fn without(path: &str, text: &str, drops: Drops) -> String {
+    let drops: Vec<&str> = drops.iter().filter(|r| is(path, r.0)).flat_map(|r| r.1.iter().copied()).collect();
+    text.split_inclusive('\n').filter(|l| !drops.iter().any(|d| l.contains(d))).collect()
+}
+
 fn change(path: &str, text: &str, windows: bool) -> String {
     let path = path.replace('\\', "/");
-    let of = |file: &str| path == file || path.ends_with(&format!("/{file}"));
-    let drops: Vec<&str> = DROP.iter().chain(if windows { WINDOWS_DROP } else { &[] }).filter(|r| of(r.0)).flat_map(|r| r.1.iter().copied()).collect();
-    let mut out: String = text.split_inclusive('\n').filter(|l| !drops.iter().any(|d| l.contains(d))).collect();
+    let of = |file: &str| is(&path, file);
+    let mut out = without(&path, &without(&path, text, DROP), if windows { WINDOWS_DROP } else { NO_SESSIONS });
     for (_, swaps) in SWAP.iter().chain(if windows { WINDOWS } else { LINUX }).filter(|r| of(r.0)) {
         for (from, to) in *swaps { out = out.replace(from, to); }
     }
@@ -138,7 +156,12 @@ fn change(path: &str, text: &str, windows: bool) -> String {
     out
 }
 
-pub fn html(path: &str, text: &str) -> String { change(path, text, cfg!(windows)) }
+pub fn html(path: &str, text: &str) -> String {
+    let out = change(path, text, cfg!(windows));
+    #[cfg(windows)]
+    if crate::sources::sessions::distributions().is_empty() { return without(&path.replace('\\', "/"), &out, NO_SESSIONS); }
+    out
+}
 
 /// A file as this system should get it: Hunt's own pages and scripts change, the rest passes through
 pub fn rewrite(path: &Path, bytes: Vec<u8>) -> Vec<u8> {
@@ -158,7 +181,7 @@ mod tests {
 
     #[test]
     fn every_rule_still_matches_the_page() {
-        for (f, drops) in DROP.iter().chain(WINDOWS_DROP) {
+        for (f, drops) in DROP.iter().chain(WINDOWS_DROP).chain(NO_SESSIONS) {
             for d in *drops { assert!(file(f).lines().any(|l| l.contains(d)), "{f} has no line with {d}"); }
         }
         for (f, swaps) in SWAP.iter().chain(LINUX).chain(WINDOWS) {
@@ -173,18 +196,25 @@ mod tests {
     fn no_mac_words_are_left_where_people_look() {
         for windows in [false, true] {
             for f in ["public/index.html", "views/history.html", "views/lock.html", "js/tabprefs.js", "js/onboarding.js", "js/keys.js", "js/history.js", "js/menus.js", "js/view-helpers.js",
-                "js/view-registry.js", "js/settings.js", "js/views/home.js", "js/views/servers.js", "js/views/vitals.js"] {
+                "js/view-registry.js", "js/settings.js", "js/views/home.js", "js/views/servers.js", "js/views/vitals.js", "js/views/sessions.js", "js/terminal.js"] {
                 for (n, l) in change(f, &file(f), windows).lines().enumerate() {
                     if l.trim_start().starts_with("//") { continue; } // and the notes at the end of a line
                     let l = l.split(" // ").next().unwrap().replace("BlinkMacSystemFont", "");
                     // the panes with no button to open them, and the word as a variable
                     if ["The moon in the header", "Keeps macOS's nettop", "Show in Finder", "const macOS", "&& macOS("].iter().any(|ok| l.contains(ok)) { continue; }
-                    for w in ["Mac", "macOS", "Finder", "Touch ID", "Activity Monitor", "⌘", "⌥", "&#8984;", "launchd"] {
+                    for w in ["Mac", "macOS", "Finder", "Touch ID", "Activity Monitor", "⌘", "⌥", r"\u2318", r"\u2325", "&#8984;", "launchd"] {
                         assert!(!l.contains(w), "{f}:{} says {w}: {l}", n + 1);
                     }
                 }
             }
         }
+    }
+
+    #[test]
+    fn sessions_show_on_windows_with_wsl_only() {
+        let tab = |t: &str| t.contains("data-tab=\"sessions\"") || t.contains("Click a <b>session</b>");
+        let (f, page) = ("public/index.html", file("public/index.html"));
+        assert!(!tab(&change(f, &page, false)) && tab(&change(f, &page, true)) && !tab(&without(f, &change(f, &page, true), NO_SESSIONS)));
     }
 
     #[test]

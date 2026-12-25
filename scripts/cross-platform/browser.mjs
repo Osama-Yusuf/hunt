@@ -61,7 +61,14 @@ export async function openPage(link, out) {
       await sleep(1500);
       await picture('settings');
       const tabs = await run(`[...document.querySelectorAll('#tabs [data-tab]')].map(b => b.dataset.tab)`) ?? [];
-      return { tabs, ports, errors, arrows: focused.every(Boolean) && new Set(focused).size === 3 };
+      await run('document.querySelector("#settingsModal").style.display = "none"');
+      const text = {};
+      for (const t of tabs.filter(t => t !== 'home' && t !== 'servers')) {
+        await click(`#tabs [data-tab="${t}"]`, 2500);
+        await picture(t);
+        text[t] = await run(`document.querySelector('#${t}View').innerText`) ?? '';
+      }
+      return { tabs, text, ports, errors, arrows: focused.every(Boolean) && new Set(focused).size === 3 };
     },
     async close() {
       clearInterval(refused);

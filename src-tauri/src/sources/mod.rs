@@ -41,7 +41,8 @@ pub mod limits;
 pub mod machines;
 #[cfg(target_os = "macos")]
 pub mod servers;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
+#[cfg_attr(windows, path = "../windows/sessions.rs")]
 pub mod sessions;
 #[cfg(target_os = "macos")]
 pub mod storage;

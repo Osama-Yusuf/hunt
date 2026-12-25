@@ -108,6 +108,8 @@ pub async fn open(c: &Ctx, m: &Value, out: UnboundedSender<String>) -> Option<Te
     let (writer, child, open) = (term.writer.clone(), term.child.clone(), term.open.clone());
     let (when, keep) = (spec.input_when.clone(), spec.keep);
     let demo_machine = c.demo.then(|| params["id"].clone());
+    #[cfg(windows)]
+    watch_end(child.clone(), open.clone(), out.clone(), generation, keep);
     std::thread::spawn(move || {
         let mut buf = [0u8; 16384];
         let mut utf8 = Utf8Stream::default();
@@ -123,6 +125,7 @@ pub async fn open(c: &Ctx, m: &Value, out: UnboundedSender<String>) -> Option<Te
             if !open.load(Ordering::SeqCst) { return; }
             send(&out, generation, json!({ "type": "term-out", "data": data }));
         }
+        if cfg!(windows) { return; } // watch_end tells
         // a one-shot command (an install) or a failure keeps its output on screen; a detach just closes
         // never block holding the child: closing the page kills it through the same lock
         let mut code = 1;
@@ -138,6 +141,19 @@ pub async fn open(c: &Ctx, m: &Value, out: UnboundedSender<String>) -> Option<Te
         }
     });
     Some(term)
+}
+
+/// Windows keeps a terminal's output open after its program ends, so reading it never says so
+#[cfg(windows)]
+fn watch_end(child: Arc<Mutex<Box<dyn Child + Send + Sync>>>, open: Arc<AtomicBool>, out: UnboundedSender<String>, generation: Option<u64>, keep: bool) {
+    let pause = || std::thread::sleep(std::time::Duration::from_millis(100));
+    std::thread::spawn(move || while open.load(Ordering::SeqCst) {
+        let code = match child.lock().unwrap().try_wait() { Ok(None) => None, Ok(Some(s)) => Some(s.exit_code()), Err(_) => Some(1) };
+        pause(); // after the end too: its last output is still on the way
+        let Some(code) = code else { continue };
+        if open.load(Ordering::SeqCst) { send(&out, generation, json!({ "type": "term-exit", "reason": if keep || code != 0 { "Ended" } else { "Detached" }, "code": code })); }
+        return;
+    });
 }
 
 #[cfg(test)]

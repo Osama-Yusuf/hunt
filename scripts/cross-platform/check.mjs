@@ -6,6 +6,7 @@ import { appendFileSync, mkdirSync, mkdtempSync, openSync, realpathSync, rmSync,
 import { homedir, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { openPage } from './browser.mjs';
+import * as windows from './windows.mjs';
 
 const win = process.platform === 'win32';
 if (!win && process.platform !== 'linux') throw new Error('For Linux and Windows');
@@ -35,6 +36,7 @@ const pid = child.pid;
 // what `ng serve` and webpack do: on Linux the title replaces the process's name
 const titled = spawn(process.execPath, ['-e', `process.title = 'ng serve'; require('http').createServer((q, r) => r.end()).listen(${TITLED}, '127.0.0.1')`], { cwd: project, stdio: 'ignore' });
 await sleep(1500);
+if (win) windows.prepare();
 
 const hunt = spawn(bin, ['serve'], { env: { ...process.env, HUNT_DATA: data, HUNT_PORT: String(PORT) } });
 hunt.stderr.on('data', d => process.stderr.write(d));
@@ -63,9 +65,9 @@ try {
   check('WebSocket with the key', await socket(headers), 'open', 'expected', await socket(headers) === 'open');
 
   // a page on the socket is what makes Hunt scan
-  const home = [];
+  const home = [], source = {};
   const ws = new WebSocket(`ws://127.0.0.1:${PORT}/`, { headers });
-  ws.onmessage = e => { const m = JSON.parse(e.data); if (m.type === 'source' && m.id === 'home') home.push(m.data.vitals); };
+  ws.onmessage = e => { const m = JSON.parse(e.data); if (m.type === 'source') source[m.id] = m.data; if (m.type === 'source' && m.id === 'home') home.push(m.data.vitals); };
   let row;
   for (let i = 0; i < 40 && !row; i++) { await sleep(500); row = (await api('/api/ports')).ports.find(p => p.port === OURS); }
   if (!row) throw new Error(`Hunt never listed port ${OURS}`);
@@ -122,11 +124,14 @@ try {
   mkdirSync(shots, { recursive: true });
   const page = await openPage(link, shots);
   const seen = await page.tour();
-  check('tabs in the page', seen.tabs.join(' '), 'home servers', 'expected', seen.tabs.join(' ') === 'home servers');
+  const tabs = win ? 'home servers sessions' : 'home servers';
+  check('tabs in the page', seen.tabs.join(' '), tabs, 'expected', seen.tabs.join(' ') === tabs);
+  if (win) check('the session on its tab', seen.text.sessions.includes('hunt one') ? 'listed' : seen.text.sessions, 'listed', 'expected', seen.text.sessions.includes('hunt one'));
   check('script errors in the page', seen.errors.join(' | ') || 'none', 'none', 'expected', !seen.errors.length);
   check('our server on the page', seen.ports.some(p => p.includes(String(OURS))) ? 'listed' : 'missing', 'listed', 'expected', seen.ports.some(p => p.includes(String(OURS))));
   check('arrow keys in a row menu', seen.arrows ? 'move' : 'stuck', 'move', 'expected', seen.arrows);
   await page.close();
+  if (win) await windows.sessions({ ws, source, check, base, headers });
 
   // stop: only the process that was picked
   const stale = await fetch(`${base}/api/kill/${pid}?started=1000`, { method: 'POST', headers });
