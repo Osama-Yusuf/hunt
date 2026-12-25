@@ -127,16 +127,18 @@ try {
   if (!win) { const l = await api(`/api/logs/${pid}`); check('its log', l.logs[0]?.text.trim() ?? 'nothing', 'a line for the log', 'what it wrote', l.logs[0]?.text.includes('a line for the log') ?? false); }
 
   // what isn't ready must refuse, and never look like it found nothing
-  const no = await fetch(`${base}/api/sources/storage/scan`, { method: 'POST', headers, body: '{}' });
-  check('Storage, not ready', String(no.status), '404', 'expected', no.status === 404);
+  const no = await fetch(`${base}/api/sources/${win ? 'servers' : 'storage'}/scan`, { method: 'POST', headers, body: '{}' });
+  check('a tab that isn’t ready', String(no.status), '404', 'expected', no.status === 404);
 
+  if (win) { next('storage'); await windows.storage({ source, check, api }); }
   mkdirSync(shots, { recursive: true });
   next('the page');
   const page = await openPage(link, shots);
   const seen = await page.tour();
-  const TABS = win ? 'home servers sessions containers apps coding jobs' : 'home servers sessions containers coding jobs';
+  const TABS = win ? 'home servers sessions containers apps coding storage jobs' : 'home servers sessions containers coding jobs';
   check('tabs in the page', seen.tabs.join(' '), TABS, 'expected', seen.tabs.join(' ') === TABS);
   if (win) check('the session on its tab', seen.text.sessions.includes('hunt one') ? 'listed' : seen.text.sessions, 'listed', 'expected', seen.text.sessions.includes('hunt one'));
+  if (win) check('the map on its tab', ['Windows', 'Users', 'Program Files'].filter(n => seen.text.storage.includes(n)).join(', ') || seen.text.storage, 'Windows, Users, Program Files', 'expected', ['Windows', 'Users', 'Program Files'].every(n => seen.text.storage.includes(n)));
   check('script errors in the page', seen.errors.join(' | ') || 'none', 'none', 'expected', !seen.errors.length);
   check('our server on the page', seen.ports.some(p => p.includes(String(OURS))) ? 'listed' : 'missing', 'listed', 'expected', seen.ports.some(p => p.includes(String(OURS))));
   check('arrow keys in a row menu', seen.arrows ? 'move' : 'stuck', 'move', 'expected', seen.arrows);

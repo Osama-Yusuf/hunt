@@ -1,7 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "bundle": {
-    "active": false,
+    "active": true,
+    "targets": ["nsis"],
     "createUpdaterArtifacts": false,
     "resources": {
       "../native/hunt-key": null,
@@ -13,6 +14,10 @@
       "icons/32x32.png",
       "icons/128x128.png",
       "icons/icon.png"
-    ]
+    ],
+    "windows": {
+      "webviewInstallMode": { "type": "embedBootstrapper", "silent": true },
+      "nsis": { "installMode": "currentUser", "installerIcon": "icons/icon.ico", "installerHooks": "windows/hooks.nsh" }
+    }
   }
 }

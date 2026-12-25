@@ -3,9 +3,15 @@
 //! Files aren't kept, only each folder's biggest ones and a total for the rest, so a
 //! million-file disk stays a few tens of MB.
 use std::collections::{HashMap, HashSet};
+#[cfg(target_os = "macos")]
 use std::ffi::{CStr, CString};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Condvar, Mutex};
+#[cfg(windows)]
+#[path = "windows/walk.rs"]
+mod os;
+#[cfg(windows)]
+use os::read_dir;
 
 /// Files at least this big are kept by name; the rest of a folder is one "smaller files" total
 const BIG: u64 = 1 << 20;
@@ -262,6 +268,8 @@ struct Shared {
     shared: Mutex<Names>,
     denied: Mutex<Vec<Denied>>,
     top: Mutex<Top>,
+    #[cfg(windows)]
+    met: Mutex<os::Met>,
 }
 
 /// Walk `root`, staying on its volume and leaving out `skip` (absolute paths)
@@ -281,6 +289,9 @@ pub fn walk_partial(root: &str, prog: &Progress, n: usize) -> Tree { walk_with(r
 fn threads() -> usize { std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4).min(12) }
 
 fn walk_with(root: &str, skip: &[String], open: &[String], prog: &Progress, n: usize, partial: bool) -> Tree {
+    #[cfg(windows)]
+    let dev = 0; // on Windows a folder of another disk is a reparse point, which read_dir never enters
+    #[cfg(target_os = "macos")]
     let dev = std::fs::metadata(root).map(|m| std::os::unix::fs::MetadataExt::dev(&m) as i32).unwrap_or(0);
     let sh = Shared {
         nodes: Mutex::new(vec![Node::default()]),
@@ -289,6 +300,8 @@ fn walk_with(root: &str, skip: &[String], open: &[String], prog: &Progress, n: u
         shared: Mutex::default(),
         denied: Mutex::default(),
         top: Mutex::default(),
+        #[cfg(windows)]
+        met: Mutex::default(),
     };
     let skip: HashSet<&str> = skip.iter().map(|s| s.as_str()).collect();
     let open: HashSet<&str> = open.iter().map(|s| s.as_str()).collect();
@@ -297,6 +310,8 @@ fn walk_with(root: &str, skip: &[String], open: &[String], prog: &Progress, n: u
     });
     let mut nodes = sh.nodes.into_inner().unwrap();
     let mut top = sh.top.into_inner().unwrap();
+    #[cfg(windows)]
+    os::find_links(root, &mut nodes, &mut sh.shared.lock().unwrap(), sh.met.into_inner().unwrap(), &mut top);
     place_shared(&mut nodes, sh.shared.into_inner().unwrap(), partial, &mut top);
     // children are always added after their parent, so one backwards pass totals every folder
     for i in (1..nodes.len()).rev() {
@@ -329,6 +344,8 @@ fn worker(sh: &Shared, dev: i32, skip: &HashSet<&str>, itemize: &HashSet<&str>, 
         }
         let done = Done(sh);
         let mut r = read_dir(&path, dev, &mut buf, sh, prog, (!folded).then_some((&mut top, id)));
+        #[cfg(windows)]
+        if let Some(d) = &mut r { sh.met.lock().unwrap().add(id, std::mem::take(&mut d.met)); }
         if let Some(d) = &mut r { add_shared(sh, id, std::mem::take(&mut d.shared), prog); }
         let mut nodes = sh.nodes.lock().unwrap();
         let mut more = vec![];
@@ -393,6 +410,7 @@ fn add_shared(sh: &Shared, id: u32, shared: Vec<Pending>, prog: &Progress) {
 }
 
 /// One name met in a folder, before place_shared knows where it counts
+#[cfg_attr(windows, allow(dead_code))] // there windows/walk.rs finds hard links once the walk ends
 struct Pending {
     /// its hard link's inode (a walk stays on one volume, so inodes don't repeat)
     link: Option<u64>,
@@ -538,8 +556,13 @@ fn fold(name: &str) -> bool {
 fn by_size(a: &(Box<str>, u64), b: &(Box<str>, u64)) -> std::cmp::Ordering { b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)) }
 
 #[derive(Default)]
-struct Dir { size: u64, files: u64, big: Vec<(Box<str>, u64)>, dirs: Vec<(String, i64, bool)>, markers: u16, shared: Vec<Pending> }
+struct Dir {
+    size: u64, files: u64, big: Vec<(Box<str>, u64)>, dirs: Vec<(String, i64, bool)>, markers: u16, shared: Vec<Pending>,
+    #[cfg(windows)]
+    met: Vec<os::File>,
+}
 
+#[cfg(target_os = "macos")]
 /// A file's APFS clone id when it shares all its blocks with another clone: deleting one such
 /// copy frees nothing while another is left
 pub fn shared_clone(path: &str) -> Option<u64> {
@@ -555,18 +578,27 @@ pub fn shared_clone(path: &str) -> Option<u64> {
 }
 
 // what getattrlistbulk returns per entry, in this order (FSOPT_PACK_INVAL_ATTRS keeps it fixed)
+#[cfg(target_os = "macos")]
 const CMN: u32 = libc::ATTR_CMN_RETURNED_ATTRS | libc::ATTR_CMN_NAME | libc::ATTR_CMN_DEVID | libc::ATTR_CMN_OBJTYPE
     | libc::ATTR_CMN_MODTIME | libc::ATTR_CMN_FLAGS | libc::ATTR_CMN_FILEID;
+#[cfg(target_os = "macos")]
 const DIR_A: u32 = libc::ATTR_DIR_MOUNTSTATUS;
+#[cfg(target_os = "macos")]
 const FILE: u32 = libc::ATTR_FILE_LINKCOUNT | libc::ATTR_FILE_ALLOCSIZE;
+#[cfg(target_os = "macos")]
 /// APFS copies made with clonefile share their blocks: counting each would add the same space twice
 const EXT: u32 = libc::ATTR_CMNEXT_CLONEID | libc::ATTR_CMNEXT_EXT_FLAGS;
+#[cfg(target_os = "macos")]
 const EF_SHARES_ALL_BLOCKS: u64 = 0x40;
+#[cfg(target_os = "macos")]
 const VREG: u32 = 1;
+#[cfg(target_os = "macos")]
 const VDIR: u32 = 2;
+#[cfg(target_os = "macos")]
 /// an iCloud or File Provider folder whose contents aren't on this Mac: reading it would download them
 const SF_DATALESS: u32 = 0x40000000;
 
+#[cfg(target_os = "macos")]
 fn read_dir(path: &str, dev: i32, buf: &mut [u8], sh: &Shared, prog: &Progress, mut top: Option<(&mut Top, u32)>) -> Option<Dir> {
     let c = CString::new(path).ok()?;
     let fd = unsafe { libc::open(c.as_ptr(), libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC) };
@@ -608,14 +640,17 @@ fn read_dir(path: &str, dev: i32, buf: &mut [u8], sh: &Shared, prog: &Progress, 
     Some(d)
 }
 
+#[cfg(target_os = "macos")]
 /// Reads one entry in order, taking only what the kernel says it returned
 struct Cur<'a> { e: &'a [u8], at: usize }
+#[cfg(target_os = "macos")]
 impl Cur<'_> {
     fn take<const N: usize>(&mut self) -> Option<[u8; N]> { let v = self.e.get(self.at..self.at + N)?.try_into().ok()?; self.at += N; Some(v) }
     fn u32(&mut self) -> Option<u32> { self.take::<4>().map(u32::from_ne_bytes) }
     fn u64(&mut self) -> Option<u64> { self.take::<8>().map(u64::from_ne_bytes) }
 }
 
+#[cfg(target_os = "macos")]
 fn parse(e: &[u8], dev: i32, d: &mut Dir, top: &mut Option<(&mut Top, u32)>) -> Option<()> {
     let mut c = Cur { e, at: 4 };
     // what came back: common, volume, directory, file, extended
@@ -666,7 +701,7 @@ fn parse(e: &[u8], dev: i32, d: &mut Dir, top: &mut Option<(&mut Top, u32)>) -> 
     Some(())
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "macos"))]
 mod tests {
     use super::*;
     use std::fs;
@@ -754,7 +789,7 @@ mod tests {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "macos"))]
 mod links {
     use super::*;
     use std::fs;

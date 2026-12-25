@@ -12,13 +12,13 @@ type Swaps = &'static [(&'static str, &'static [(&'static str, &'static str)])];
 /// Lines left out of a file: every line that holds the text
 const DROP: Drops = &[
     ("public/index.html", &[
-        r#"data-tab="machines""#, r#"data-tab="storage""#,
+        r#"data-tab="machines""#,
         r#"<button data-pane="disk">"#, r#"<button data-pane="alerts">"#, r#"src="/js/alerts.js""#, r#"<button data-pane="editor">"#, r#"<button data-pane="agents">"#,
         r#"src="/js/views/app-market.js""#, r#"src="/js/views/clusters.js""#, "document.documentElement.classList.add('app')", // room for the Mac's window buttons
         "0.05% CPU", // measured on a Mac
         "Ask Hunt about this Mac", "Turn a discovered pattern", "Ask an agent about the selection",
     ]),
-    ("js/tabprefs.js", &["{ id: 'machines'", "{ id: 'storage'"]),
+    ("js/tabprefs.js", &["{ id: 'machines'"]),
     ("js/shortcuts.js", &["cmd: 'ask'"]),
     ("js/settings.js", &["  loadAgentModels();"]),
     ("js/views/containers.js", &["act: ['Browse apps', 'AppMarket.open()'],"]),
@@ -99,7 +99,7 @@ const SWAP: Swaps = &[
 const LINUX_DROP: Drops = &[
     ("public/index.html", &[r#"src="/js/views/recipes.js""#]), // written for the Mac's tools and folders
     ("js/views/jobs.js", &["{ id: 'brew'", "{ id: 'xcode'"]),
-    ("public/index.html", &[r#"data-tab="apps""#]), ("js/tabprefs.js", &["{ id: 'apps'"]),
+    ("public/index.html", &[r#"data-tab="apps""#, r#"data-tab="storage""#]), ("js/tabprefs.js", &["{ id: 'apps'", "{ id: 'storage'"]),
     ("js/views/sessions.js", &["HuntViews.sessions.show(this.dataset.key)"]), // nothing raises another program's window on every desktop
 ];
 
@@ -162,7 +162,10 @@ const LINUX: Swaps = &[
 ];
 
 const WINDOWS_DROP: Drops = &[
-    ("public/index.html", &[r#"data-g="session""#]),
+    ("public/index.html", &[r#"data-g="session""#,
+        // Storage shows the map, and nothing that moves or cleans
+        r#"src="/js/views/uninstall.js""#, r#"src="/js/views/dupes.js""#, r#"src="/js/views/bin.js""#, r#"src="/js/views/compress.js""#, r#"src="/js/views/large.js""#]),
+    ("js/onboarding.js", &["if (free) paintFree(free"]), // it would start a scan
     ("js/views/vitals.js", &["disk: { label: 'Disk'", "disk: 'Reads and writes"]),
     ("js/views/sessions.js", &["<td>${s.ports.map("]),
     ("js/views/jobs.js", &["['Show plist in Finder'", "['View log'"]),
@@ -173,7 +176,8 @@ const WINDOWS_DROP: Drops = &[
 const WINDOWS: Swaps = &[
     ("js/views/containers.js", &[("hints: [['OrbStack', 'open -a OrbStack'], ['Docker Desktop', 'open -a Docker'], ['Colima', 'colima start']]",
         "hints: [['Docker Desktop', 'docker desktop start'], ['Podman', 'podman machine start']]")]),
-    ("js/tabprefs.js", &[("tmux, Zellij, screen, Herdr, Rex · in Ghostty, iTerm2 and more", "tmux sessions inside WSL"), ("Scheduled jobs: launchd and cron", "What Task Scheduler runs, and when")]),
+    ("js/tabprefs.js", &[("tmux, Zellij, screen, Herdr, Rex · in Ghostty, iTerm2 and more", "tmux sessions inside WSL"), ("Scheduled jobs: launchd and cron", "What Task Scheduler runs, and when"), ("What fills your disk, and what can go", "What fills your disk")]),
+    ("js/onboarding.js", &[("${picked.has('storage') ? `<div class=\"ob-note\">", "${false ? `<div class=\"ob-note\">")]),
     ("js/view-registry.js", &[("Search sessions, folders, branches, agents", "Search sessions, folders, agents")]),
     ("js/terminal.js", &[("DETACH_KEYS[params.mux] ?", "DETACH_KEYS[params.mux?.split(':')[0]] ?"), ("esc(DETACH_KEYS[params.mux])", "esc(DETACH_KEYS[params.mux.split(':')[0]])")]),
     // Task Scheduler's tasks in the Mac's form: one program instead of a shell's line, no log or variables of its own
@@ -219,6 +223,23 @@ const WINDOWS: Swaps = &[
         ("<button class=\"danger\" onclick=\"HuntViews.apps.killPid('${p.pid}', true)\" title=\"SIGKILL: stop it now\">Force</button>", ""),
         ("title=\"SIGTERM: ask it to stop\"", "title=\"End it now. Anything unsaved is lost\""),
         ("Part of ${a.name}.", "Part of ${a.name}. Anything unsaved is lost."), ("the app goes with it.", "the app goes with it, and anything unsaved."),
+    ]),
+    // one drive, its map, and paths as Windows writes them
+    ("js/views/storage.js", &[
+        ("const tilde = p => typeof tildify === 'function' ? tildify(p) : p;", "const tilde = p => (S().root || '') + p.replaceAll('/', '\\\\');"),
+        ("copyText(path, 'Path')", "copyText(tilde(path), 'Path')"),
+        ("+ (demo ? '' : `<option value=\"${FOLDER}\">Scan a folder…</option>`)", ""),
+        ("name: 'Macintosh HD'", "name: 'System drive'"), ("tree.n === 'Macintosh HD' ? 'Macintosh HD' : tree.n", "tree.n"),
+        ("['macOS', d.system", "['System', d.system"), ("n: 'macOS'", "n: 'System'"), ("macOS: 'system'", "System: 'system'"),
+        ("[vol ? 'Used' : 'Your files', files", "['Files', files"),
+        ("Hidden by macOS", "Not counted"),
+        ("Show what the scan could identify", "In folders Hunt may not read, in OneDrive, or kept by the file system"),
+        ("macOS keeps this one private", "Not read: closed to you, a link, or OneDrive"),
+        ("Hard links and clones that", "Files with several names that"),
+        ("Memory macOS moved to disk", "Memory moved to disk"),
+        ("Reading it takes about half a minute; nothing changes.", "It only reads sizes; nothing changes."),
+        ("<button data-st-action=\"reveal\" data-path=\"${esc(s.path)}\"${demoOff()}>Show in Finder</button>", ""),
+        ("${vol ? '' : `<div class=\"actions-divider\"></div><button class=\"danger\" data-st-action=\"bin\" data-path=\"${esc(s.path)}\" data-name=\"${esc(n.n)}\" data-size=\"${n.s}\" data-color=\"${s.fill}\"${demoOff()}>Add to the bin</button>`}", ""),
     ]),
     // which ports a session serves isn't known from outside WSL
     ("js/views/sessions.js", &[("<th>Ports</th>", ""),
@@ -267,7 +288,7 @@ const HIDE: &str = "#orbBtn, #usageReveal, #updateCheck, #autoUpdateRow, .settin
 const HIDE_LINUX: &str = ", .settings-row:has(#notificationsToggle)";
 /// Windows has no SIGHUP, can't show where a process writes, and has one way to end it
 const HIDE_WINDOWS: &str = ", [onclick^=\"restartProcess(\"], [onclick^=\"openLogs(\"], .tp-proc button.danger, .actions-menu [onclick^=\"HuntViews.vitals.killGroup\"][onclick$=\",true)\"], \
-    .jobs-recipes, .jc-card:not([data-tpl=\"custom\"]):not([data-tpl=\"script\"]), .jc-browse, .jc-envbox, .jc-logbox, [data-try], [data-preview], [onclick^=\"HuntViews.coding.stop(\"][onclick$=\"true)\"]";
+    .jobs-recipes, .jc-card:not([data-tpl=\"custom\"]):not([data-tpl=\"script\"]), .jc-browse, .jc-envbox, .jc-logbox, [data-try], [data-preview], [onclick^=\"HuntViews.coding.stop(\"][onclick$=\"true)\"], #stPanes";
 
 fn is(path: &str, file: &str) -> bool { path == file || path.ends_with(&format!("/{file}")) }
 
@@ -336,9 +357,14 @@ mod tests {
     fn no_mac_words_are_left_where_people_look() {
         for windows in [false, true] {
             for f in ["public/index.html", "views/history.html", "views/lock.html", "js/tabprefs.js", "js/onboarding.js", "js/keys.js", "js/history.js", "js/menus.js", "js/view-helpers.js",
-                "js/view-registry.js", "js/settings.js", "js/views/home.js", "js/views/servers.js", "js/views/vitals.js", "js/views/containers.js", "js/views/sessions.js", "js/views/coding.js", "js/terminal.js", "js/views/jobs.js", "js/views/apps.js"] {
-                if f == "js/views/apps.js" && !windows { continue; }
-                for (n, l) in change(f, &file(f), windows).lines().enumerate() {
+                "js/view-registry.js", "js/settings.js", "js/views/home.js", "js/views/servers.js", "js/views/vitals.js", "js/views/containers.js", "js/views/sessions.js", "js/views/coding.js", "js/terminal.js", "js/views/jobs.js", "js/views/apps.js", "js/views/storage.js"] {
+                if ["js/views/apps.js", "js/views/storage.js"].contains(&f) && !windows { continue; }
+                let mut text = change(f, &file(f), windows);
+                // what a Mac says about its volumes, snapshots and Full Disk Access: windows/storage.rs sends none of it
+                for (from, to) in [("function systemLines", "// folders skipped"), ("async function thinSnapshots", "// the disk as one ring"), ("(snapshotNote ?", "const details"), ("if (s.fda === false", "view.querySelector('#stNotes')")] {
+                    if let Some(a) = text.find(from).filter(|_| f.ends_with("storage.js")) { let b = a + text[a..].find(to).unwrap(); text.replace_range(a..b, ""); }
+                }
+                for (n, l) in text.lines().enumerate() {
                     if l.trim_start().starts_with("//") { continue; } // and the notes at the end of a line
                     let l = l.split(" // ").next().unwrap().replace("BlinkMacSystemFont", "");
                     // the panes with no button to open them, and the word as a variable

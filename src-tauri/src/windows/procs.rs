@@ -250,10 +250,14 @@ mod tests {
         let mut v = vec![0u8; 64 << 20];
         for i in (0..v.len()).step_by(4096) { v[i] = 1; }
         let pid = std::process::id() as i32;
-        let theirs: f64 = powershell(&format!("(Get-CimInstance Win32_PerfRawData_PerfProc_Process -Filter 'IDProcess={pid}').WorkingSetPrivate")).parse().unwrap();
-        let ours = read(pid).unwrap().footprint.unwrap() as f64;
-        println!("private memory: Hunt {ours}, the performance counter {theirs}");
-        assert!((ours - theirs).abs() < 4e6 && ours > (64 << 20) as f64 && v[4096] == 1);
+        // other tests run in this process and move its memory between the two readings, so one pair of five has to agree
+        let close = (0..5).any(|_| {
+            let theirs: f64 = powershell(&format!("(Get-CimInstance Win32_PerfRawData_PerfProc_Process -Filter 'IDProcess={pid}').WorkingSetPrivate")).parse().unwrap();
+            let ours = read(pid).unwrap().footprint.unwrap() as f64;
+            println!("private memory: Hunt {ours}, the performance counter {theirs}");
+            (ours - theirs).abs() < 4e6 && ours > (64 << 20) as f64
+        });
+        assert!(close && v[4096] == 1);
     }
 
     #[test]

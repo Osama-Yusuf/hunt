@@ -351,10 +351,11 @@ static class P { [STAThread] static void Main(string[] a) {
       await until(() => rows()[0]?.processes.length > 3, 45000);
       await sleep(8000);
       const [a] = rows();
-      // its processes come and go: compare until both saw the same ones
+      // its processes come and go: compare until both saw the same ones.
+      // Windows gives a dead parent's number to a new process, so a child older than its parent isn't its child
       let now, count, mb;
       const agree = () => {
-        [count, mb] = ps(`$all = Get-CimInstance Win32_Process; $ids = @(${a?.pid ?? 0}); do { $n = $ids.Count; $ids = @($ids + @($all | Where-Object { $ids -contains $_.ParentProcessId } | ForEach-Object { $_.ProcessId }) | Sort-Object -Unique) } while ($ids.Count -gt $n)
+        [count, mb] = ps(`$all = Get-CimInstance Win32_Process; $born = @{}; $all | ForEach-Object { $born[$_.ProcessId] = $_.CreationDate }; $ids = @(${a?.pid ?? 0}); do { $n = $ids.Count; $ids = @($ids + @($all | Where-Object { $ids -contains $_.ParentProcessId -and $_.CreationDate -ge $born[$_.ParentProcessId] } | ForEach-Object { $_.ProcessId }) | Sort-Object -Unique) } while ($ids.Count -gt $n)
           "$n $((Get-CimInstance Win32_PerfRawData_PerfProc_Process | Where-Object { $ids -contains $_.IDProcess } | Measure-Object WorkingSetPrivate -Sum).Sum / 1MB)"`).split(' ').map(Number);
         now = rows()[0];
         return rows().length === 1 && now.name === name && Math.abs(now.processes.length - count) < 2 && Math.abs(now.memMB / mb - 1) < 0.15;
@@ -368,5 +369,33 @@ static class P { [STAThread] static void Main(string[] a) {
       same(`${name}: ${how}`, `${r.status} ${r.error ?? ''} ${left} left`, stays ? `409 ${name} closed its windows but is still running ${left} left` : '200  0 left');
       if (stays) process.kill(+a.pid);
     }
+  }
+}
+
+/** The whole system drive, read only, against what Windows says about the same folders. */
+export async function storage({ source, check, api }) {
+  const act = (action, body = {}) => api(`/api/sources/storage/${action}`, body);
+  const scan = () => source.storage?.scan ?? {};
+  await until(() => source.storage?.disk, 30000);
+  // stopped halfway, there's no map to show
+  await act('scan');
+  await until(() => scan().running && scan().files > 1000, 30000);
+  await act('stop');
+  await until(() => !scan().running, 20000);
+  check('a stopped scan', `${scan().running}, scanned: ${scan().at}`, 'false, scanned: 0', 'expected', scan().running === false && scan().at === 0);
+  await act('scan');
+  await until(() => !scan().running && scan().at, 600000);
+  const [size, free] = ps(`$d = Get-CimInstance Win32_LogicalDisk -Filter "DeviceID='$env:SystemDrive'"; "$($d.Size) $($d.FreeSpace)"`).split(' ').map(Number), gb = n => `${(n / 1e9).toFixed(1)} GB`;
+  await until(() => Math.abs(source.storage.disk.free - free) < 1e9, 15000);
+  const { disk } = source.storage;
+  check('the drive', `${gb(disk.total)}, ${gb(disk.free)} free`, `${gb(size)}, ${gb(free)} free`, 'Win32_LogicalDisk', disk.total === size && Math.abs(disk.free - free) < 1e9);
+  const files = Number(ps('fsutil volume allocationreport $env:SystemDrive').match(/^User files\s*:.*Allocated:\s*([\d,.]+) bytes/m)?.[1].replace(/\D/g, ''));
+  check('every folder together', `${gb(scan().scanned)} in ${Math.round(scan().took / 1000)} s`, gb(files), 'fsutil volume allocationreport', Math.abs(scan().scanned / files - 1) < 0.01);
+  for (const dir of ['Program Files\\dotnet', 'Program Files (x86)\\Windows Kits']) {
+    const t = await act('tree', { path: '/' + dir.replaceAll('\\', '/'), depth: 1 });
+    // some of these Windows keeps packed, which compact.exe knows. It counts the rest by length; on disk they take whole clusters
+    const [files, round] = ps(`$f = Get-ChildItem -LiteralPath "$env:SystemDrive\\${dir}" -Recurse -Force -File; $s = 0; $f | ForEach-Object { $s += (4096 - $_.Length % 4096) % 4096 }; "$(@($f).Count) $s"`).split(' ').map(Number);
+    const bytes = Number(ps(`compact.exe /a /i /q "/s:$env:SystemDrive\\${dir}"`).match(/stored in\s+([\d,.]+)\s+bytes/)?.[1].replace(/\D/g, ''));
+    check(dir, `${t.f} files, ${gb(t.s)}`, `${files} files, ${gb(bytes)} to ${gb(bytes + round)}`, 'Get-ChildItem and compact.exe', t.f === files && t.s > bytes * 0.99 && t.s < (bytes + round) * 1.01);
   }
 }

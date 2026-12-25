@@ -134,6 +134,20 @@ pub fn user_name(uid: u32) -> String {
     if uid == crate::procs::ME { std::env::var("USERNAME").unwrap_or_default() } else { "SYSTEM".into() }
 }
 
+/// CI's account reads every folder, whatever its permissions say; for a test, it's anyone from here on
+#[cfg(test)]
+pub fn no_backup_right() {
+    use windows_sys::Win32::Security::{AdjustTokenPrivileges, LookupPrivilegeValueW, TOKEN_ADJUST_PRIVILEGES, TOKEN_PRIVILEGES};
+    use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+    let (mut token, mut off) = (std::ptr::null_mut(), TOKEN_PRIVILEGES { PrivilegeCount: 1, ..Default::default() });
+    unsafe {
+        assert_ne!(OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES, &mut token), 0);
+        assert_ne!(LookupPrivilegeValueW(std::ptr::null(), wide("SeBackupPrivilege").as_ptr(), &mut off.Privileges[0].Luid), 0);
+        assert_ne!(AdjustTokenPrivileges(token, 0, &off, 0, std::ptr::null_mut(), std::ptr::null_mut()), 0);
+        windows_sys::Win32::Foundation::CloseHandle(token);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

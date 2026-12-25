@@ -81,7 +81,7 @@ fn start(res: PathBuf) {
     tauri::async_runtime::spawn(c.ports_loop());
     tauri::async_runtime::spawn(c.housekeeping());
     // only the sources this system has
-    for id in ["home", "sessions", "containers", "k8s", "coding", "limits", "jobs", "apps"] { if id != "apps" || cfg!(windows) { tauri::async_runtime::spawn(c.sources.run(c, id)); } }
+    for id in ["home", "sessions", "containers", "k8s", "coding", "limits", "jobs", "apps", "storage"] { if !["apps", "storage"].contains(&id) || cfg!(windows) { tauri::async_runtime::spawn(c.sources.run(c, id)); } }
 }
 
 fn bind() -> std::net::TcpListener {
@@ -101,6 +101,8 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _, _| show(app)))
         .setup(|app| {
+            // Windows 11 comes with it and the installer fetches it, but a copied or cleaned-up PC can lack it
+            if cfg!(windows) && tauri::webview_version().is_err() { stop("Hunt shows its window with Microsoft Edge WebView2, which this PC doesn't have. Get it from https://go.microsoft.com/fwlink/p/?LinkId=2124703, then open Hunt again."); }
             let listener = bind();
             start(resources(Some(app.handle())));
             tauri::async_runtime::spawn(crate::server::serve(listener));

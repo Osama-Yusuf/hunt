@@ -127,7 +127,7 @@ jobs:
         run: cargo test --locked -- --nocapture --test-threads=2
       - name: Serve once and compare with the system's tools
         if: ${{ !cancelled() }}
-        timeout-minutes: 12 # about 5; a Windows machine has stopped answering here
+        timeout-minutes: 25 # about 12 on Windows, half of it the storage scan; a machine has stopped answering here
         run: node scripts/cross-platform/check.mjs "src-tauri/target/debug/hunt" shots
       - name: Agents against the real ones
         if: ${{ !cancelled() }}
