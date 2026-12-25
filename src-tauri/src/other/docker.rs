@@ -24,7 +24,7 @@ pub(super) fn cli() -> Option<String> { find_bin("docker").or_else(|| find_bin("
 /// Why there is nothing to list. Someone who isn't in the docker group sees a socket that turns them away
 pub(super) fn reason() -> &'static str {
     #[cfg(target_os = "linux")]
-    if sockets().iter().any(|s| std::os::unix::net::UnixStream::connect(s).is_err_and(|e| e.kind() == std::io::ErrorKind::PermissionDenied)) { return "Your user isn't allowed to use Docker"; }
+    if std::os::unix::net::UnixStream::connect("/var/run/docker.sock").is_err_and(|e| e.kind() == std::io::ErrorKind::PermissionDenied) { return "Your user isn't allowed to use Docker"; }
     "Neither Docker nor Podman is running"
 }
 
@@ -52,8 +52,10 @@ pub(super) async fn send(req: reqwest::RequestBuilder) -> reqwest::Result<reqwes
 }
 
 /// A Windows container reports no system CPU time and counts its own in 100 ns steps. In the shape of a
-/// Linux one, against the clock: 100% is one busy core, and memory is what it holds alone, like `docker stats`
+/// Linux one, against the clock: 100% is one busy core, and memory is what it holds alone, like `docker stats`.
+/// Podman gives the clock itself as the system's CPU time, so there it isn't shared between the cores
 pub(super) fn stats(mut s: Value) -> Value {
+    if num(&s["cpu_stats"]["system_cpu_usage"]) > 1e18 { s["cpu_stats"]["online_cpus"] = json!(1); return s; } // 30 years of CPU otherwise
     let mem = s["memory_stats"]["privateworkingset"].clone();
     let Some(read) = s["read"].as_str().and_then(parse_time).filter(|_| mem.is_number()) else { return s };
     s["cpu_stats"]["cpu_usage"]["total_usage"] = json!(num(&s["cpu_stats"]["cpu_usage"]["total_usage"]) * 100.0);
@@ -61,6 +63,21 @@ pub(super) fn stats(mut s: Value) -> Value {
     s["cpu_stats"]["online_cpus"] = json!(1);
     s["memory_stats"]["usage"] = mem;
     s
+}
+
+/// Podman's disk usage has an image's tag without its name, so the name comes from its list of images
+pub(super) async fn tagged(conn: &Conn, mut d: Value) -> Value {
+    let bare = |i: &Value| i["RepoTags"].as_array().into_iter().flatten().any(|t| t.as_str().is_some_and(|t| !t.contains(':')));
+    if !d["Images"].as_array().is_some_and(|a| a.iter().any(bare)) { return d; }
+    let (_, list) = api(conn, "GET", "/images/json", 30).await;
+    let id = |i: &Value| i.str_of("Id").trim_start_matches("sha256:").to_string();
+    let names: HashMap<String, &Value> = list.as_array().into_iter().flatten().map(|i| (id(i), i)).collect();
+    for i in d["Images"].as_array_mut().into_iter().flatten() {
+        let named = names.get(&id(i));
+        i["RepoTags"] = named.map_or(Value::Null, |n| n["RepoTags"].clone());
+        if let Some(n) = named { i["Id"] = n["Id"].clone(); } // spelled as its containers have it
+    }
+    d
 }
 
 impl Containers {
@@ -97,4 +114,7 @@ fn a_windows_container_reads_like_a_linux_one() {
     assert!((u.cpu - 75.0).abs() < 0.01 && u.mem == 3.0 && u.limit == 0.0, "{u:?}");
     let linux = json!({ "read": "2026-11-26T16:21:36Z", "cpu_stats": { "system_cpu_usage": 5 }, "memory_stats": { "usage": 7 } });
     assert_eq!(stats(linux.clone()), linux);
+    let podman = |ns: u64, cpu: u64| stats(json!({ "cpu_stats": { "cpu_usage": { "total_usage": cpu }, "system_cpu_usage": 1_795_000_000_000_000_000u64 + ns, "online_cpus": 4 } }));
+    let first = rate(&podman(0, 0), None, 0).0;
+    assert!((rate(&podman(2_000_000_000, 1_000_000_000), first, 2000).1.unwrap().cpu - 50.0).abs() < 0.01);
 }

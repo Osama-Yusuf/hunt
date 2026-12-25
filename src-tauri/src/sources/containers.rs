@@ -352,6 +352,8 @@ impl Containers {
             None => {
                 let (status, d) = api(&conn, "GET", "/system/df", 30).await;
                 if status != 200 { return down(&d); }
+                #[cfg(not(target_os = "macos"))]
+                let d = elsewhere::tagged(&conn, d).await;
                 let d = Arc::new(d);
                 *self.df.lock().unwrap() = Some((now_ms(), d.clone()));
                 d
@@ -405,7 +407,7 @@ impl Containers {
         let (mut raw, mut usage) = (self.raw.lock().unwrap(), self.usage.lock().unwrap());
         for (i, body) in live.into_iter().zip(bodies) {
             let id = containers[i].str_of("id").to_string();
-            #[cfg(windows)]
+            #[cfg(not(target_os = "macos"))]
             let body = elsewhere::stats(body);
             let (cur, u) = rate(&body, raw.get(&id).copied(), now);
             if let Some(cur) = cur { raw.insert(id.clone(), cur); }
@@ -627,7 +629,12 @@ impl Containers {
                 let order: Vec<&str> = ["containers", "dangling", "images", "build", "volumes"].into_iter().filter(|k| kinds.contains(&json!(k))).collect();
                 if order.is_empty() { return Err(err(400, "Nothing to clean")); }
                 let mut reclaimed = 0.0;
-                for k in order { reclaimed += num(&self.call("POST", &prune_path(k), 300).await?["SpaceReclaimed"]); }
+                for k in order {
+                    let done = self.call("POST", &prune_path(k), 300).await;
+                    #[cfg(not(target_os = "macos"))] // Podman's prune takes the named ones without being asked, and older ones refuse the question
+                    let done = match done { Err(e) if e.msg.contains("invalid volume filter") => self.call("POST", "/volumes/prune", 300).await, d => d };
+                    reclaimed += num(&done?["SpaceReclaimed"]);
+                }
                 Ok(json!({ "reclaimed": reclaimed }))
             }
         }
