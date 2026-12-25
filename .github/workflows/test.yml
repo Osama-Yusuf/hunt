@@ -101,7 +101,7 @@ jobs:
           wsl --version
           wsl --import hunt-test "$env:RUNNER_TEMP\hunt-wsl" alpine.tar.gz --version 2
           if ($LASTEXITCODE) { wsl --import hunt-test "$env:RUNNER_TEMP\hunt-wsl" alpine.tar.gz --version 1 }
-          wsl -d hunt-test --exec apk add --no-cache tmux
+          wsl -d hunt-test --exec /sbin/apk add --no-cache tmux
           if ($LASTEXITCODE) { throw 'No tmux in WSL' }
       - name: Prepare
         run: |
