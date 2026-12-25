@@ -859,6 +859,42 @@ mod tests {
     }
 
     #[test]
+    fn what_a_desktop_opened_can_be_closed_and_the_desktop_cannot() {
+        let names = ["foot", "firefox", "org.gnome.TextEditor", "org.kde.dolphin", "own-wm", "org.kde.plasmashell"];
+        let list = names.map(|n| d(n, &format!("/usr/bin/{}", n.rsplit('.').next().unwrap()), &[], true));
+        let seen = table(&[
+            // sway forks twice, so what it opened is systemd's child; Hyprland's stays its own
+            (10, 2, "/usr/bin/own-wm", &[], 0, "session.slice/wayland-wm@own.service"), (11, 2, "/usr/bin/foot", &[], 0, "session.slice/wayland-wm@own.service"), (12, 10, "/usr/bin/firefox", &[], 0, "session.slice/wayland-wm@own.service"),
+            (13, 11, "/usr/bin/bash", &[], 4, "session.slice/wayland-wm@own.service"), (14, 13, "/usr/bin/node", &["node", "server.js"], 4, "session.slice/wayland-wm@own.service"),
+            (20, 2, "/usr/bin/dbus-daemon", &[], 0, "session.slice/dbus.service"), (21, 2, "/usr/bin/TextEditor", &[], 0, "session.slice/dbus.service"),
+            (30, 2, "/usr/bin/dolphin", &["/usr/bin/dolphin", "--daemon"], 0, "background.slice/plasma-dolphin.service"), (31, 2, "/usr/bin/plasmashell", &[], 0, "session.slice/plasma-plasmashell.service"),
+            (40, 2, "/usr/bin/python3.12", &["/usr/bin/python3", "/usr/bin/qtile", "start"], 0, "session.scope"),
+        ]);
+        assert_eq!(rows(&list, &seen).iter().map(|r| r.1).collect::<Vec<_>>(), [11, 12, 21, 30]);
+        // a session bus and a window manager known by name only, and one no list has
+        for pid in [20, 31, 40] { assert_eq!(verdict(&seen[&pid], false, Some(false)), Some(true), "{pid}"); }
+        for pid in [11, 12, 13, 14, 21, 30] { assert_eq!(verdict(&seen[&pid], false, Some(false)), Some(false), "{pid}"); }
+        for n in ["xmonad-x86_64-linux", "fluxbox", "icewm-session", "dbus-broker-launch", "gsd-media-keys", "kwin_x11"] { assert!(session_name(n), "{n}"); }
+        for n in ["pipewire", "wireplumber", "xdg-desktop-portal", "foot", "node", "gnome-text-editor", "dolphin"] { assert!(!session_name(n), "{n}"); }
+    }
+
+    #[test]
+    fn web_pages_are_the_apps_and_steams_games_are_not_steams() {
+        let list = [d("org.gnome.Epiphany", "/usr/bin/epiphany", &[], true), d("steam", "/home/me/.local/share/Steam/steam.sh", &[], true)];
+        let mut seen = table(&[
+            (10, 2, "/usr/bin/epiphany", &[], 0, "app.slice/app-gnome-org.gnome.Epiphany-10.scope"), (11, 10, "/usr/bin/bwrap", &[], 0, "app.slice/app-gnome-org.gnome.Epiphany-10.scope"),
+            (12, 11, "/usr/libexec/webkitgtk-6.0/WebKitWebProcess", &[], 0, "app.slice/app-gnome-org.gnome.Epiphany-10.scope"), (13, 10, "/usr/lib/qt6/QtWebEngineProcess", &[], 0, "app.slice/app-gnome-org.gnome.Epiphany-10.scope"),
+            (20, 2, "/usr/bin/bash", &["bash", "/home/me/.local/share/Steam/steam.sh"], 0, "app.slice/app-gnome-steam-20.scope"), (21, 20, "/home/me/.local/share/Steam/ubuntu12_32/steam", &[], 0, "app.slice/app-gnome-steam-20.scope"),
+            (22, 21, "/usr/libexec/srt-bwrap", &[], 0, "app.slice/app-gnome-steam-20.scope"), (23, 22, "/home/me/.local/share/Steam/ubuntu12_64/steamwebhelper", &[], 0, "app.slice/app-gnome-steam-20.scope"),
+            (24, 21, "/home/me/.local/share/Steam/steamapps/common/Game/game", &[], 0, "app.slice/app-gnome-steam-20.scope"), (25, 24, "/home/me/.local/share/Steam/steamapps/common/Game/QtWebEngineProcess", &[], 0, "app.slice/app-gnome-steam-20.scope"),
+            (26, 24, "/usr/lib/qt6/QtWebEngineProcess", &[], 0, "app.slice/app-gnome-steam-20.scope"),
+        ]);
+        assert_eq!(rows(&list, &seen), [("org.gnome.Epiphany".to_string(), 10, vec![10, 11, 12, 13], vec![]), ("steam".to_string(), 21, vec![20, 21, 23], vec![22, 24, 25, 26])]);
+        for p in 20..24 { seen.remove(&p); } // Steam ended and the game goes on: it's no Steam
+        assert_eq!(rows(&list, &seen).iter().map(|r| r.1).collect::<Vec<_>>(), [10]);
+    }
+
+    #[test]
     fn the_screens_sockets() {
         let r = "/run/user/1000";
         let is = |p: &str, w: Option<&str>, x: Option<&str>| screen(p, r, w, x);
