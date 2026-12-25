@@ -97,7 +97,7 @@ fn toast(title: &str, body: &str) -> Result<()> {
 #[cfg(test)]
 #[test]
 fn a_notification_says_what_it_was_given() {
-    let xml = message("Port 3000 & <b>up</b>", "a\u{1b}\"b\"\nc").unwrap().GetXml().unwrap().to_string();
+    let xml = message("Port 3000 & <b>up</b>", "a\u{1b}\"b\"\nc").unwrap().GetXml().unwrap().to_string().replace("\r\n", "\n");
     assert!(xml.contains("<text id=\"1\">Port 3000 &amp; &lt;b&gt;up&lt;/b&gt;</text>") && xml.contains("a\"b\"\nc</text>"), "{xml}");
     assert!(include_str!("../../tauri.conf.json").contains(&format!("\"identifier\": \"{ID}\"")));
 }
