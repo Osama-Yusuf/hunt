@@ -109,6 +109,10 @@ jobs:
       - name: Serve once and compare with the system's tools
         if: ${{ !cancelled() }}
         run: node scripts/cross-platform/check.mjs "src-tauri/target/debug/hunt" shots
+      - name: Containers against docker and podman
+        if: ${{ !cancelled() }}
+        timeout-minutes: 15
+        run: node scripts/cross-platform/containers.mjs "src-tauri/target/debug/hunt" shots
       - name: Open the window
         if: ${{ !cancelled() }}
         run: sh scripts/cross-platform/window.sh "src-tauri/target/debug/hunt" shots

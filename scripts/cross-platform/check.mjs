@@ -123,7 +123,7 @@ try {
   mkdirSync(shots, { recursive: true });
   const page = await openPage(link, shots);
   const seen = await page.tour();
-  const TABS = win ? 'home servers' : 'home servers sessions';
+  const TABS = win ? 'home servers containers' : 'home servers sessions containers';
   check('tabs in the page', seen.tabs.join(' '), TABS, 'expected', seen.tabs.join(' ') === TABS);
   check('script errors in the page', seen.errors.join(' | ') || 'none', 'none', 'expected', !seen.errors.length);
   check('our server on the page', seen.ports.some(p => p.includes(String(OURS))) ? 'listed' : 'missing', 'listed', 'expected', seen.ports.some(p => p.includes(String(OURS))));

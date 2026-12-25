@@ -28,7 +28,6 @@ pub mod apps;
 pub mod coding;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 mod focus;
-#[cfg(target_os = "macos")]
 pub mod containers;
 pub mod home;
 #[cfg(target_os = "macos")]
