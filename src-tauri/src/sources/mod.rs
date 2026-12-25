@@ -26,7 +26,7 @@ pub mod agents;
 pub mod apps;
 #[cfg(target_os = "macos")]
 pub mod coding;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 mod focus;
 #[cfg(target_os = "macos")]
 pub mod containers;
@@ -41,7 +41,7 @@ pub mod limits;
 pub mod machines;
 #[cfg(target_os = "macos")]
 pub mod servers;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 pub mod sessions;
 #[cfg(target_os = "macos")]
 pub mod storage;

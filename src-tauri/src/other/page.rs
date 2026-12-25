@@ -12,13 +12,13 @@ type Swaps = &'static [(&'static str, &'static [(&'static str, &'static str)])];
 /// Lines left out of a file: every line that holds the text
 const DROP: Drops = &[
     ("public/index.html", &[
-        r#"data-tab="sessions""#, r#"data-tab="containers""#, r#"data-tab="apps""#, r#"data-tab="coding""#, r#"data-tab="machines""#, r#"data-tab="storage""#, r#"data-tab="jobs""#,
+        r#"data-tab="containers""#, r#"data-tab="apps""#, r#"data-tab="coding""#, r#"data-tab="machines""#, r#"data-tab="storage""#, r#"data-tab="jobs""#,
         r#"<button data-pane="disk">"#, r#"<button data-pane="alerts">"#, r#"src="/js/alerts.js""#, r#"<button data-pane="editor">"#, r#"<button data-pane="agents">"#,
         "document.documentElement.classList.add('app')", // room for the Mac's window buttons
         "0.05% CPU", // measured on a Mac
-        "Ask Hunt about this Mac", "Turn a discovered pattern", "Kubernetes: ", "Ask an agent about the selection", "Click a <b>session</b>",
+        "Ask Hunt about this Mac", "Turn a discovered pattern", "Kubernetes: ", "Ask an agent about the selection",
     ]),
-    ("js/tabprefs.js", &["{ id: 'sessions'", "{ id: 'containers'", "{ id: 'apps'", "{ id: 'coding'", "{ id: 'machines'", "{ id: 'storage'", "{ id: 'jobs'"]),
+    ("js/tabprefs.js", &["{ id: 'containers'", "{ id: 'apps'", "{ id: 'coding'", "{ id: 'machines'", "{ id: 'storage'", "{ id: 'jobs'"]),
     ("js/shortcuts.js", &["cmd: 'ask'"]),
     ("js/settings.js", &["  loadAgentModels();"]),
     ("js/views/vitals.js", &["net: { label: 'Network'"]),
@@ -27,7 +27,7 @@ const DROP: Drops = &[
 /// Text changed in one file
 const SWAP: Swaps = &[
     ("public/index.html", &[
-        ("Switch within a tab: grouping, multiplexer, Containers/Images, app kind, agent state", "Switch the grouping"),
+        ("Switch within a tab: grouping, multiplexer, Containers/Images, app kind, agent state", "Switch within a tab"),
         ("Hold &#8984; &#8997; &#8963;", "Hold Ctrl or Alt"),
         ("to copy it, right-click to open a terminal there.", "to copy it."),
         ("before, with restart<", "before<"),
@@ -40,7 +40,7 @@ const SWAP: Swaps = &[
         ("menu.querySelector('button')?.focus()", "shownIn(menu, 'button')[0]?.focus()"),
     ]),
     ("js/keys.js", &[("{ Meta: 'meta', Alt: 'alt', Control: 'ctrl' }", "{ Control: 'meta', Alt: 'alt' }")]),
-    ("js/onboarding.js", &[(", ['containers', 'containers running'], ['sessions', 'terminal sessions'], ['coding', 'coding agents'], ['apps', 'apps open']", "")]),
+    ("js/onboarding.js", &[(", ['containers', 'containers running']", ""), (", ['coding', 'coding agents']", ""), (", ['apps', 'apps open']", "")]),
     ("js/history.js", &[(r#" oncontextmenu="event.preventDefault();openTerminal(this.dataset.path)""#, ""), (" · Right-click to open terminal", "")]),
     ("js/views/servers.js", &[
         (r#"'oncontextmenu="event.preventDefault();openTerminal(this.dataset.path)"', 'Click to copy \u00B7 Right-click to open terminal'"#, "'', 'Click to copy'"),
@@ -65,7 +65,21 @@ const SWAP: Swaps = &[
     ]),
 ];
 
+const LINUX_DROP: Drops = &[
+    ("js/views/sessions.js", &["HuntViews.sessions.show(this.dataset.key)"]), // nothing raises another program's window on every desktop
+];
+
 const LINUX: Swaps = &[
+    ("js/tabprefs.js", &[("tmux, Zellij, screen, Herdr, Rex · in Ghostty, iTerm2 and more", "tmux, Zellij, screen and herdr, attached or not")]),
+    ("js/terminal.js", &[
+        // Ctrl C belongs to what runs in it, so copying is Ctrl Shift C, as in every terminal here. The page's own Ctrl Shift V pastes.
+        ("$('termModal').addEventListener('keydown', e => e.stopPropagation());",
+         "$('termModal').addEventListener('keydown', e => { e.stopPropagation(); if (e.metaKey && e.shiftKey && e.code === 'KeyC') { e.preventDefault(); document.execCommand('copy'); } });"),
+    ]),
+    ("js/views/sessions.js", &[
+        ("[['Get tmux', 'brew install tmux'], ['Or Zellij', 'brew install zellij']]", "[]"),
+        ("Install a terminal multiplexer and its sessions show up here", "Install tmux, Zellij or screen and its sessions show up here"),
+    ]),
     ("js/dashboard.js", &[("Output goes to a pipe owned by its parent app,", "Output goes to a pipe or the system journal,")]),
     ("js/views/home.js", &[
         ("The whole Mac, like Activity Monitor's CPU load.", "The whole computer, all cores together."),
@@ -83,11 +97,13 @@ const LINUX: Swaps = &[
 ];
 
 const WINDOWS_DROP: Drops = &[
-    ("public/index.html", &[r#"data-g="session""#]),
+    ("public/index.html", &[r#"data-tab="sessions""#, r#"data-g="session""#, "Click a <b>session</b>"]),
+    ("js/tabprefs.js", &["{ id: 'sessions'"]),
     ("js/views/vitals.js", &["disk: { label: 'Disk'", "disk: 'Reads and writes"]),
 ];
 
 const WINDOWS: Swaps = &[
+    ("js/onboarding.js", &[(", ['sessions', 'terminal sessions']", "")]),
     ("public/index.html", &[("Type <b>orphan</b> or <b>idle</b> in search", "Type <b>idle</b> in search"), ("CPU, memory, disk and", "CPU, memory and")]),
     ("js/views/servers.js", &[("['none', 'project', 'session']", "['none', 'project']")]),
     ("js/views/home.js", &[
@@ -112,7 +128,7 @@ const WINDOWS: Swaps = &[
 const WORDS: &[(&str, &str)] = &[
     ("this Mac", "this computer"), ("This Mac", "This computer"), ("your Mac", "your computer"), ("my Mac", "my computer"), ("whole Mac", "whole computer"), ("the Mac's", "this computer's"),
     ("&#8984;-", "Ctrl-"), ("&#8997;-", "Alt-"), ("&#8679;&#8984;", "Ctrl Shift "), ("&#8984;", "Ctrl "), ("&#8997;", "Alt "), ("&#8679;", "Shift"),
-    ("⌘⇧", "Ctrl Shift "), (r"\u2318\u21E7", "Ctrl Shift "), ("⌘", "Ctrl "), (r"\u2318", "Ctrl "), ("⌥", "Alt "),
+    ("⌘⇧", "Ctrl Shift "), (r"\u2318\u21E7", "Ctrl Shift "), ("⌘", "Ctrl "), (r"\u2318", "Ctrl "), ("⌥", "Alt "), (r"\u2325", "Alt "),
     ("metaKey", "\0"), ("ctrlKey", "metaKey"), ("\0", "ctrlKey"),
 ];
 
@@ -125,7 +141,7 @@ const HIDE_WINDOWS: &str = ", [onclick^=\"restartProcess(\"], [onclick^=\"openLo
 fn change(path: &str, text: &str, windows: bool) -> String {
     let path = path.replace('\\', "/");
     let of = |file: &str| path == file || path.ends_with(&format!("/{file}"));
-    let drops: Vec<&str> = DROP.iter().chain(if windows { WINDOWS_DROP } else { &[] }).filter(|r| of(r.0)).flat_map(|r| r.1.iter().copied()).collect();
+    let drops: Vec<&str> = DROP.iter().chain(if windows { WINDOWS_DROP } else { LINUX_DROP }).filter(|r| of(r.0)).flat_map(|r| r.1.iter().copied()).collect();
     let mut out: String = text.split_inclusive('\n').filter(|l| !drops.iter().any(|d| l.contains(d))).collect();
     for (_, swaps) in SWAP.iter().chain(if windows { WINDOWS } else { LINUX }).filter(|r| of(r.0)) {
         for (from, to) in *swaps { out = out.replace(from, to); }
@@ -158,7 +174,7 @@ mod tests {
 
     #[test]
     fn every_rule_still_matches_the_page() {
-        for (f, drops) in DROP.iter().chain(WINDOWS_DROP) {
+        for (f, drops) in DROP.iter().chain(LINUX_DROP).chain(WINDOWS_DROP) {
             for d in *drops { assert!(file(f).lines().any(|l| l.contains(d)), "{f} has no line with {d}"); }
         }
         for (f, swaps) in SWAP.iter().chain(LINUX).chain(WINDOWS) {
@@ -173,7 +189,7 @@ mod tests {
     fn no_mac_words_are_left_where_people_look() {
         for windows in [false, true] {
             for f in ["public/index.html", "views/history.html", "views/lock.html", "js/tabprefs.js", "js/onboarding.js", "js/keys.js", "js/history.js", "js/menus.js", "js/view-helpers.js",
-                "js/view-registry.js", "js/settings.js", "js/views/home.js", "js/views/servers.js", "js/views/vitals.js"] {
+                "js/view-registry.js", "js/settings.js", "js/views/home.js", "js/views/servers.js", "js/views/vitals.js"].into_iter().chain((!windows).then_some(["js/terminal.js", "js/views/sessions.js"]).into_iter().flatten()) {
                 for (n, l) in change(f, &file(f), windows).lines().enumerate() {
                     if l.trim_start().starts_with("//") { continue; } // and the notes at the end of a line
                     let l = l.split(" // ").next().unwrap().replace("BlinkMacSystemFont", "");

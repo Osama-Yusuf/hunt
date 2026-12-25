@@ -60,6 +60,22 @@ pub fn exe_path(pid: i32) -> Option<String> {
 
 pub fn cwd(pid: i32) -> Option<PathBuf> { std::fs::read_link(format!("/proc/{pid}/cwd")).ok() }
 
+/// The identifiers a multiplexer leaves in the environment of what it starts
+#[derive(Default)]
+pub struct TerminalEnv {
+    pub rex_block: Option<String>,
+    pub herdr_socket: Option<String>,
+    pub herdr_pane: Option<String>,
+    pub herdr_session: Option<String>,
+    pub hc_terminal: Option<String>,
+}
+
+pub fn terminal_env(pid: i32) -> TerminalEnv {
+    let b = std::fs::read(format!("/proc/{pid}/environ")).unwrap_or_default();
+    let get = |k: &str| b.split(|&c| c == 0).filter_map(|f| std::str::from_utf8(f).ok()?.split_once('=')).find(|(n, v)| *n == k && !v.is_empty()).map(|(_, v)| v.to_owned());
+    TerminalEnv { rex_block: None, herdr_socket: get("HERDR_SOCKET_PATH"), herdr_pane: get("HERDR_PANE_ID"), herdr_session: get("HERDR_SESSION"), hc_terminal: get("HC_TERMINAL_ID") }
+}
+
 pub fn read(pid: i32) -> Option<Proc> { Reader::default().read(pid) }
 
 /// Its parent exited and nothing manages it: what a closed terminal leaves. Such a process goes to
@@ -218,6 +234,16 @@ mod tests {
         assert!(!before.comm.contains("sleep"));
         assert_eq!((after.comm.as_str(), after.name.as_str()), ("sleep", "sleep"));
         assert!(after.cpu_ns >= before.cpu_ns, "the same process, so its CPU time goes on");
+    }
+
+    #[test]
+    fn the_environment_names_the_herdr_pane() {
+        let mut child = Command::new("sleep").arg("60").env("HERDR_PANE_ID", "w1:p1").env("HERDR_SESSION", "").spawn().unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        let e = terminal_env(child.id() as i32);
+        child.kill().unwrap();
+        child.wait().unwrap();
+        assert_eq!((e.herdr_pane.as_deref(), e.herdr_session, e.hc_terminal), (Some("w1:p1"), None, None));
     }
 
     #[test]
