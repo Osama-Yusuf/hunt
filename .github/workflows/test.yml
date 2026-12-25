@@ -117,6 +117,11 @@ jobs:
       - name: Open the window
         if: ${{ !cancelled() }}
         run: sh scripts/cross-platform/window.sh "src-tauri/target/debug/hunt" shots
+      - name: Tray and notifications
+        if: ${{ !cancelled() && runner.os == 'Linux' }}
+        run: |
+          sudo apt-get install -y --no-install-recommends xfce4-panel openbox wmctrl dunst dbus libglib2.0-bin
+          dbus-run-session -- node scripts/cross-platform/tray.mjs "src-tauri/target/debug/hunt" shots
       - name: Page tests
         if: ${{ !cancelled() && runner.os == 'Linux' }} # the same scripts on both; update-migration is about the Mac's app bundle
         run: node --test $(ls tests/*.test.js test/*.test.cjs | grep -v update-migration)
