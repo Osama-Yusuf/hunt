@@ -1,6 +1,7 @@
 // Linux: terminal sessions of its own (tmux, screen, Zellij), what Hunt says about each, and the terminal in the page.
 import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { join } from 'node:path';
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -10,13 +11,14 @@ const NAME = 'hunt check', PORT = 45873;
 
 export async function sessions({ api, check, project, url, headers, page }) {
   const seen = new Map();
-  let started = 0;
+  let started = 0, shown = '';
   const ws = new WebSocket(url, { headers });
   await new Promise(r => { ws.onopen = r; });
   ws.onmessage = e => {
     const m = JSON.parse(e.data);
     if (m.type === 'source' && m.id === 'sessions') { seen.clear(); for (const s of m.data.sessions) seen.set(`${s.mux}:${s.name}`, s); }
-    if (m.type === 'term-start') started++;
+    if (m.type === 'term-start') { started++; shown = ''; }
+    if (m.type === 'term-out') shown = (shown + m.data).slice(-3000);
     if (m.type === 'term-exit') console.log('terminal ended:', m.reason, m.code ?? '');
   };
   const act = (name, mux, id, more = {}) => api(`/api/sources/sessions/${name}`, { mux, id, ...more });
@@ -28,6 +30,9 @@ export async function sessions({ api, check, project, url, headers, page }) {
     tmux('new-window', '-t', `=${NAME}:`, '-c', project, `exec node -e "require('http').createServer().listen(${PORT},'127.0.0.1')"`);
     tmux('select-window', '-t', `=${NAME}:0`);
     run('screen', '-dmS', 'hunt-check');
+    // with no config Zellij opens its first-run questions, which take what's typed
+    const kdl = join(homedir(), '.config/zellij');
+    if (process.env.CI && !existsSync(join(kdl, 'config.kdl'))) { mkdirSync(kdl, { recursive: true }); writeFileSync(join(kdl, 'config.kdl'), 'show_startup_tips false\nshow_release_notes false\n'); }
     run('zellij', 'attach', '--create-background', 'hunt-check');
 
     // what the list says
@@ -57,6 +62,7 @@ export async function sessions({ api, check, project, url, headers, page }) {
       send({ type: 'term-in', data: `echo "$((40+2)) $(tty)" > '${said}'\r` });
       const text = await until(() => existsSync(said) && readFileSync(said, 'utf8').trim());
       check(`${mux}: typed in Hunt's terminal`, text ?? 'nothing', '42 and a tty', 'what its shell wrote', /^42 \/dev\/pts\/\d+$/.test(text ?? ''));
+      if (!text) console.log(`${mux} showed:`, JSON.stringify(shown));
       if (mux === 'tmux') {
         const on = await until(() => seen.get(`tmux:${NAME}`)?.attached === true), theirs = tmux('list-clients', '-t', `=${NAME}`, '-F', '#{client_width}x#{client_height}');
         check('it shows as attached, at the size asked for', `${on ? 'attached' : 'not attached'}, 90x25`, `attached, ${theirs}`, 'tmux list-clients', !!on && theirs === '90x25');
