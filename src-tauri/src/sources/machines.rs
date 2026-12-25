@@ -24,6 +24,13 @@ use tauri::webview::cookie::time::{format_description::well_known::Rfc3339, Offs
 
 pub mod pin;
 mod history;
+#[cfg(not(target_os = "macos"))]
+#[path = "../other/machines.rs"]
+mod elsewhere;
+#[cfg(not(target_os = "macos"))]
+use elsewhere::{hostname, ssh};
+#[cfg(target_os = "macos")]
+fn ssh() -> &'static str { "/usr/bin/ssh" }
 pub(crate) use history::{Answer, Reading};
 
 // call doubles this to 300 s, beyond the agent’s 240 s prune plus 10 s to write the reply.
@@ -91,7 +98,10 @@ fn hex_decode(s: &str) -> Option<Vec<u8>> {
 }
 pub(crate) fn random_hex(n: usize) -> String {
     let mut b = vec![0u8; n];
+    #[cfg(target_os = "macos")]
     unsafe { libc::arc4random_buf(b.as_mut_ptr() as *mut _, n) };
+    #[cfg(not(target_os = "macos"))]
+    elsewhere::fill(&mut b);
     b.iter().map(|x| format!("{x:02x}")).collect()
 }
 
@@ -396,6 +406,9 @@ fn paths(data: &Path) -> Paths {
         pics: data.join("pictures"), action_key: data.join("action-key.blob") }
 }
 
+#[cfg(windows)] // the user's own folder is closed to others already
+pub(crate) fn mkdir(d: &Path) -> std::io::Result<()> { std::fs::create_dir_all(d) }
+#[cfg(not(windows))]
 pub(crate) fn mkdir(d: &Path) -> std::io::Result<()> {
     use std::os::unix::fs::DirBuilderExt;
     std::fs::DirBuilder::new().recursive(true).mode(0o700).create(d)
@@ -413,7 +426,7 @@ fn save_locked(dir: &Path, list: &[Value], paired: &mut Option<Arc<[Value]>>) ->
     let tmp = p.file.with_extension("json.tmp");
     if p.file.exists() && read_list(&p.file).is_none() { crate::settings::keep_unreadable(&p.file); } // the pairings in it may be worth saving
     mkdir(&p.dir).and_then(|_| write_private(&tmp, serde_json::to_string_pretty(list).unwrap().as_bytes())).and_then(|_| std::fs::rename(&tmp, &p.file))
-        .and_then(|_| std::fs::File::open(&p.dir)?.sync_all())
+        .and_then(|_| if cfg!(windows) { Ok(()) } else { std::fs::File::open(&p.dir)?.sync_all() }) // Windows opens no folders
         .map_err(|e| ApiErr::new(500, format!("Could not save your machines: {e}")))?;
     *paired = Some(history::paired(list));
     Ok(())
@@ -447,6 +460,7 @@ fn ssh_config() -> String { std::fs::read_to_string(home().join(".ssh/config")).
 
 fn has(m: &Value, k: &str) -> bool { m.get(k).is_some_and(|v| !v.is_null() && v != &json!("") && v != &json!(false)) }
 
+#[cfg(target_os = "macos")]
 fn hostname() -> String {
     let mut b = [0u8; 256];
     unsafe { libc::gethostname(b.as_mut_ptr() as *mut _, b.len()) };
@@ -527,17 +541,26 @@ impl Machines {
         if key_exists != cert_exists { return Err(ApiErr::new(409, "Machine identity is incomplete. Restore the matching master key and certificate from backup.")); }
         if !key_exists {
             // made aside, then moved in together: half an identity would lock Machines for good
+            #[cfg(not(target_os = "macos"))]
+            elsewhere::identity(subject(&hostname()).trim_start_matches("/CN=")).map_err(|e| e.to_string())
+                .and_then(|(k, ce)| write_private(&new_key, k.as_bytes()).and_then(|_| write_private(&new_cert, ce.as_bytes())).map_err(|e| e.to_string()))
+                .map_err(|e| ApiErr::new(500, format!("Could not create Hunt's key: {e}")))?;
+            #[cfg(target_os = "macos")]
+            {
             let (k, ce) = (new_key.to_string_lossy().into_owned(), new_cert.to_string_lossy().into_owned());
             let r = run("/usr/bin/openssl", &["req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1",
                 "-pkeyopt", "ec_param_enc:named_curve", "-nodes", // LibreSSL's default spells the curve out, which Go rejects
                 "-keyout", &k, "-out", &ce, "-days", "7300", "-subj", &subject(&hostname())], secs(10)).await;
             if r.code != 0 { return Err(ApiErr::new(500, format!("Could not create Hunt's key: {}", r.stderr))); }
-            let sync = |f: &Path| std::fs::File::open(f)?.sync_all();
+            }
+            let sync = |f: &Path| if cfg!(windows) { Ok(()) } else { std::fs::File::open(f)?.sync_all() }; // write_private did it there
             sync(&new_key).and_then(|_| sync(&new_cert)).and_then(|_| std::fs::rename(&new_key, &p.key))
                 .and_then(|_| std::fs::rename(&new_cert, &p.cert).inspect_err(|_| { let _ = std::fs::remove_file(&p.key); }))
                 .map_err(|e| ApiErr::new(500, format!("Could not save Hunt's key: {e}")))?;
         }
+        #[cfg(unix)]
         use std::os::unix::fs::PermissionsExt;
+        #[cfg(unix)]
         let _ = std::fs::set_permissions(&p.key, std::fs::Permissions::from_mode(0o600));
         let read = |f: &Path| std::fs::read_to_string(f).map_err(|e| ApiErr::new(500, e.to_string()));
         let (key, cert) = (read(&p.key)?, read(&p.cert)?);
@@ -560,7 +583,7 @@ impl Machines {
     /// The token never lands in a command line, where any user on that machine could read it
     /// from /proc: the shell keeps it in a variable and pipes it to the installer. Over SSH,
     /// Hunt types it into the terminal instead, so it's not in the remote command either.
-    fn install_command(c: &Ctx, master: &Master, m: &Value, via_ssh: bool) -> String {
+    fn install_command(c: &Ctx, master: &Master, m: &Value, via_ssh: bool) -> ApiResult<String> {
         let scope: Vec<&str> = SCOPES.iter().copied().filter(|k| m["scope"][*k] == json!(true)).collect();
         let scope = if scope.is_empty() { "system".to_string() } else { scope.join(",") };
         let mut args = format!("--master {} --scope {scope} --port {}", master.fp, m["port"]);
@@ -570,15 +593,14 @@ impl Machines {
     }
 
     /// Moves an agent installed under the old name to Hunt's, keeping its key and settings
-    fn reinstall_command(c: &Ctx, master: &Master, m: &Value, via_ssh: bool) -> String {
+    fn reinstall_command(c: &Ctx, master: &Master, m: &Value, via_ssh: bool) -> ApiResult<String> {
         Self::installer(c, &format!("--reinstall {} --master {}", m.str_of("agentFp"), master.fp), "", via_ssh)
     }
 
-    fn installer(c: &Ctx, args: &str, token: &str, via_ssh: bool) -> String {
+    fn installer(c: &Ctx, args: &str, token: &str, via_ssh: bool) -> ApiResult<String> {
         let url = crate::migration::var("HUNT_INSTALL_URL").unwrap_or_else(|_| format!("https://github.com/Osama-Yusuf/hunt/releases/download/v{}/install-agent.sh", c.version));
         // the installer must hash to the copy we ship: a swapped file on GitHub, or anyone in between, fails before sudo runs anything
-        let sha = std::fs::read(c.res.join(INSTALLER_RESOURCE)).map(|b| sha256_hex(&b)).unwrap_or_default();
-        Self::install_shell(&url, &sha, args, token, via_ssh)
+        Ok(Self::install_shell(&url, &installer_sha(&c.res)?, args, token, via_ssh))
     }
 
     fn install_shell(url: &str, sha: &str, args: &str, token: &str, via_ssh: bool) -> String {
@@ -742,7 +764,10 @@ impl Machines {
             v["status"] = json!("pending");
             v["note"] = json!(pending.map(String::as_str).unwrap_or("Waiting for the agent…"));
             v["expires"] = json!(m["addedAt"].as_i64().unwrap_or(0) + 3_600_000);
-            v["command"] = json!(Self::install_command(c, master, m, false));
+            match Self::install_command(c, master, m, false) {
+                Ok(command) => v["command"] = json!(command),
+                Err(e) => { v["command"] = json!(""); v["note"] = json!(e.msg); }
+            }
             return v;
         }
         // nothing is read from it until you've matched its key with what the install printed
@@ -757,7 +782,7 @@ impl Machines {
         let (untrusted, online) = st.trust(now);
         let status = if untrusted { "untrusted" } else if online { "online" } else { "offline" };
         if online && st.snap.as_ref().is_some_and(|s| s["legacyInstall"] == true) {
-            base.insert("reinstallCommand".into(), json!(Self::reinstall_command(c, master, m, false)));
+            base.insert("reinstallCommand".into(), json!(Self::reinstall_command(c, master, m, false).unwrap_or_default()));
         }
         let items = attention(m, st, status, now); // also refreshes st.agents
         let empty = vec![];
@@ -911,7 +936,7 @@ impl Machines {
             }
         };
         if let Ok(cfg) = std::fs::read_to_string(home().join(".ssh/config")) { for (h, a) in ssh_config_hosts(&cfg) { add(&h, &a, "SSH config"); } }
-        if let Some(orb) = find_bin("orb") {
+        if let Some(orb) = find_bin("orb").filter(|_| cfg!(target_os = "macos")) {
             let r = run(&orb, &["list", "-f", "json"], secs(4)).await;
             if let Ok(Value::Array(a)) = serde_json::from_str(&r.stdout) {
                 for m in a.iter().filter(|m| m.str_of("state") == "running") { add(&format!("{}.orb.local", m.str_of("name")), m.str_of("name"), "OrbStack"); }
@@ -940,7 +965,7 @@ impl Machines {
         if !(port > 0.0 && port < 65536.0) || port.fract() != 0.0 { return Err(bad("Port must be 1 to 65535")); }
         let scope = p.get("scope").filter(|s| s.is_object()).cloned().unwrap_or(json!({}));
         let truthy = |v: &Value| !matches!(v, Value::Null | Value::Bool(false)) && v != &json!(0) && v != &json!("");
-        if truthy(&scope["actions"]) && master.action_key.is_none() { return Err(bad("Hunt could not access its Secure Enclave action key. Unlock your Mac and retry. If access has changed, preserve action-key.blob in a backup before setting up a replacement key and pairing your machines again.")); }
+        if truthy(&scope["actions"]) && master.action_key.is_none() { return Err(bad(if cfg!(not(target_os = "macos")) { "Hunt can't sign actions on this system yet" } else { "Hunt could not access its Secure Enclave action key. Unlock your Mac and retry. If access has changed, preserve action-key.blob in a backup before setting up a replacement key and pairing your machines again." })); }
         let mut list = load(&c.data);
         if list.iter().any(|m| m.str_of("host") == host && m["port"].as_f64() == Some(port)) { return Err(bad(format!("{host}:{port} is already in your machines"))); }
         let name = match &p["name"] { Value::String(s) if !s.is_empty() => s.clone(), _ => default_name(&host).to_string() };
@@ -951,7 +976,7 @@ impl Machines {
             "emoji": "", "color": COLORS[list.len() % 6], "scope": sc, "networks": if p.str_of("networks") == "any" { "any" } else { "private" },
             "token": random_hex(32), "addedAt": now_ms(),
         });
-        let command = Self::install_command(c, &master, &m, false);
+        let command = Self::install_command(c, &master, &m, false)?;
         let id = m["id"].clone();
         list.push(m);
         save(c, &list)?;
@@ -1011,14 +1036,14 @@ impl Machines {
     pub fn terminal(&self, c: &Ctx, p: &Value) -> ApiResult<Option<TermSpec>> {
         let list = load(&c.data);
         let Some(m) = list.iter().find(|x| x.str_of("id") == p.str_of("id")) else { return Ok(None) };
-        let ssh = |args: Vec<String>| TermSpec { file: "/usr/bin/ssh".into(), args, ..Default::default() };
+        let ssh = |args: Vec<String>| TermSpec { file: ssh().into(), args, ..Default::default() };
         let mut base = vec!["-t".to_string(), "--".into(), ssh_target(m, ssh_config)];
         if p.str_of("kind") == "agent-update" {
             let legacy = self.live.lock().unwrap().get(m.str_of("id")).filter(|l| l.trust(now_ms()).1)
                 .and_then(|l| l.snap.as_ref()).map(|s| s["legacyInstall"] == true);
             let master = self.master.lock().unwrap().clone();
             let (true, Some(legacy), Some(master)) = (has(m, "agentFp"), legacy, master) else { return Err(bad("This machine isn't online in Hunt right now. Try again once it is.")) };
-            base.push(if legacy { Self::reinstall_command(c, &master, m, true) } else { UPDATE_COMMAND.replace("{key}", &key_code(m.str_of("agentFp"))) });
+            base.push(if legacy { Self::reinstall_command(c, &master, m, true)? } else { UPDATE_COMMAND.replace("{key}", &key_code(m.str_of("agentFp"))) });
             return Ok(Some(TermSpec { keep: true, ..ssh(base) }));
         }
         if has(p, "kind") {
@@ -1032,10 +1057,11 @@ impl Machines {
         if !has(m, "agentFp") {
             let master = self.master.lock().unwrap().clone();
             let (true, Some(master)) = (has(m, "token"), master) else { return Ok(None) };
-            base.push(Self::install_command(c, &master, m, true));
+            base.push(Self::install_command(c, &master, m, true)?);
             return Ok(Some(TermSpec { input: Some(format!("{}\n", m.str_of("token"))), input_when: Some(READY.into()), keep: true, ..ssh(base) }));
         }
         if !has(p, "mux") { return Ok(Some(ssh(base))); }
+        if cfg!(windows) { return Err(bad("Hunt can't attach to a machine's sessions from Windows yet")); }
         let session = p.str_of("session");
         if !re(SESSION).is_match(session) { return Ok(None); }
         let cmd = match p.str_of("mux") { "tmux" => format!("tmux -u attach -t '={session}'"), "zellij" => format!("zellij attach '{session}'"), _ => return Ok(None) };
@@ -1048,6 +1074,11 @@ impl Machines {
         let f = paths(&crate::state::ctx().data).pics.join(format!("{id}.png"));
         f.exists().then_some(f)
     }
+}
+
+/// Without our own copy there is nothing to check the download against, so nothing is sent
+fn installer_sha(res: &Path) -> ApiResult<String> {
+    std::fs::read(res.join(INSTALLER_RESOURCE)).map(|b| sha256_hex(&b)).map_err(|_| ApiErr::new(500, "This copy of Hunt is missing the agent's installer. Install Hunt again, then retry."))
 }
 
 /// String(x) for what the page sent
@@ -1072,7 +1103,7 @@ pub fn ssh_config_hosts(cfg: &str) -> Vec<(String, String)> {
 async fn remote_sessions(c: &Ctx, p: &Value) -> ApiResult<Value> {
     let mut list = load(&c.data);
     let m = find(&mut list, p.str_of("id"))?;
-    let r = run("/usr/bin/ssh", &["-o", "BatchMode=yes", "-o", "ConnectTimeout=5", "--", &ssh_target(m, ssh_config),
+    let r = run(ssh().as_ref(), &["-o", "BatchMode=yes", "-o", "ConnectTimeout=5", "--", &ssh_target(m, ssh_config),
         "tmux -u ls -F \"tmux #{session_name} #{session_windows} #{session_attached}\" 2>/dev/null; zellij ls -n -s 2>/dev/null | sed \"s/^/zellij /\""], secs(12)).await;
     if r.code == 255 {
         let e = &r.stderr;
@@ -1109,7 +1140,7 @@ async fn connect_any(host: &str, port: u16, t: Duration) -> Result<(), &'static 
 async fn ssh_check(c: &Ctx, p: &Value) -> ApiResult<Value> {
     let mut list = load(&c.data);
     let m = find(&mut list, p.str_of("id"))?;
-    let g = run("/usr/bin/ssh", &["-G", "--", &ssh_target(m, ssh_config)], secs(3)).await;
+    let g = run(ssh().as_ref(), &["-G", "--", &ssh_target(m, ssh_config)], secs(3)).await;
     let Some((host, port)) = (g.code == 0).then(|| ssh_g_dest(&g.stdout)).flatten() else { return Ok(json!({ "reason": null })) };
     Ok(json!({ "reason": ssh_reason(connect_any(&host, port, secs(4)).await.err(), port) }))
 }
@@ -1430,6 +1461,7 @@ mod tests {
         assert_eq!(cache.poll(2_001).0, None);
     }
 
+    #[cfg(not(windows))] // a link in the repo, which git writes as a text file there
     #[test]
     fn bundled_installer_matches_the_release_asset_and_development_copy() {
         let config: Value = serde_json::from_str(include_str!("../../tauri.conf.json")).unwrap();
@@ -1439,8 +1471,19 @@ mod tests {
         let release = include_bytes!("../../../agent/install-agent.sh").as_slice();
         assert_eq!(std::fs::read(tauri.join(source)).unwrap(), release);
         assert_eq!(std::fs::read(tauri.parent().unwrap().join(INSTALLER_RESOURCE)).unwrap(), release);
+        for own in [include_str!("../../tauri.macos.conf.json"), include_str!("../../tauri.linux.conf.json"), include_str!("../../tauri.windows.conf.json")] {
+            let own: Value = serde_json::from_str(own).unwrap();
+            assert_eq!(own["bundle"]["resources"].get(source), None, "a system's own settings take the installer out");
+        }
     }
 
+    #[test]
+    fn a_missing_installer_is_said_here_not_on_the_machine() {
+        assert_eq!(installer_sha(&crate::util::repo()).unwrap(), sha256_hex(include_bytes!("../../../agent/migration/v2/install-agent.sh")));
+        assert!(installer_sha(std::path::Path::new("/nowhere")).unwrap_err().msg.contains("missing the agent's installer"));
+    }
+
+    #[cfg(not(windows))] // a link in the repo, which git writes as a text file there
     #[test]
     fn embedded_agent_key_matches_install_script() {
         let script = include_str!("../../../agent/install-agent.sh");
@@ -1535,6 +1578,8 @@ mod tests {
     fn agent_updates_run_a_fixed_command_over_ssh() {
         let dir = tempfile::tempdir().unwrap();
         let c = crate::state::test_ctx(dir.path());
+        std::fs::create_dir_all(dir.path().join(INSTALLER_RESOURCE).parent().unwrap()).unwrap();
+        std::fs::write(dir.path().join(INSTALLER_RESOURCE), "a complete install has one").unwrap();
         let machine = json!({"id":"abcdefabcdef","host":"box.local","ssh":"me@box","agentFp":"a".repeat(64)});
         std::fs::create_dir_all(paths(&c.data).file.parent().unwrap()).unwrap();
         std::fs::write(&paths(&c.data).file, json!([machine]).to_string()).unwrap();
@@ -1724,6 +1769,7 @@ mod tests {
         assert_eq!(subject(&"h".repeat(200)).len(), "/CN=".len() + 64);
     }
 
+    #[cfg(not(windows))] // no openssl to play the agent
     #[tokio::test(flavor = "multi_thread")]
     async fn machines_that_never_answer_hold_up_nothing() {
         use rustls::pki_types::{pem::PemObject, CertificateDer, PrivateKeyDer};

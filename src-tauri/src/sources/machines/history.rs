@@ -123,7 +123,10 @@ impl Machines {
         };
         let st = c.settings.get();
         let on = st["usageHistory"] != false;
+        #[cfg(target_os = "macos")]
         let watch = c.alerts.watches_machines(c);
+        #[cfg(not(target_os = "macos"))]
+        let watch = false; // no alerts there yet
         let days = st["usageDays"].as_u64().unwrap_or(1).clamp(1, 7);
         let now = now_ms();
         futures_util::future::join_all(machines.iter().map(|m| async move {
@@ -274,6 +277,7 @@ mod tests {
         assert!(reading(&m, &mut st, Some(&Ok(hidden)), 0).ports.is_none(), "couldn't be read isn't closed");
     }
 
+    #[cfg(target_os = "macos")]
     /// Alerts over made-up minutes of one machine; after each, what they have told and not cleared
     async fn told(events: &[&str], minutes: Vec<Result<Value, String>>) -> Vec<String> {
         let dir = tempfile::tempdir().unwrap();
@@ -291,6 +295,7 @@ mod tests {
         out
     }
 
+    #[cfg(target_os = "macos")]
     #[tokio::test]
     async fn a_changed_key_is_told_whatever_came_before() {
         let (up, off, key) = (|| Ok(json!({})), || Err("No answer".to_string()), || Err(pin::KEY_CHANGED.to_string()));
@@ -301,6 +306,7 @@ mod tests {
         assert!(t[2].contains("nas's key changed"), "while Hunt was closed: {}", t[2]);
     }
 
+    #[cfg(target_os = "macos")]
     #[tokio::test]
     async fn a_machine_disk_near_the_line_holds_still() {
         let disk = |used: u64| Ok(json!({"disks":[{"mount":"/data","total":1000,"used":used}]}));
@@ -312,6 +318,7 @@ mod tests {
         assert!(!t[28].contains("/data"), "over once there's clearly room");
     }
 
+    #[cfg(target_os = "macos")]
     #[tokio::test]
     async fn alerts_have_every_machine_asked_once_a_minute() {
         let dir = tempfile::tempdir().unwrap();

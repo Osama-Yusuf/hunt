@@ -7,6 +7,10 @@ use std::path::{Path, PathBuf};
 pub const UPGRADE_MARKER: &str = ".hunt-upgrade";
 pub const OLD_TMUX_TARGET: &str = "";
 pub static RECOVERY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Names an agent on a server may still go by, and the first bytes of what it signs: every agent expects exactly these
+pub const PAIR_DOMAIN: &str = "devdock-pair-v1|";
+pub const ACTION_DOMAIN: &str = "devdock-action-v1";
+pub const OLD_AGENT: &str = "devdock-agent";
 pub fn warnings() -> Vec<String> { vec![] }
 pub fn expired_cookie(port: u16) -> String { format!("hunt-old-{port}=; Max-Age=0; Path=/; HttpOnly; SameSite=Strict") }
 

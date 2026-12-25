@@ -16,6 +16,7 @@ if [ "$(uname)" = Linux ]; then
   export DISPLAY=:97
   sleep 2
 fi
+echo "<!-- beside the program -->" >> "$(dirname "$bin")/views/lock.html" # the build's copy, to tell it from the repo's
 "$bin" > "$HUNT_DATA/out.txt" 2>&1 &
 app=$!
 connected=
@@ -37,6 +38,7 @@ else
 fi
 if ! kill -0 "$app" 2>/dev/null; then echo "Hunt ended by itself:"; cat "$HUNT_DATA/out.txt"; exit 1; fi
 if [ -z "$connected" ]; then cat "$HUNT_DATA/out.txt"; kill "$app"; echo "The page in the window never connected"; exit 1; fi
+own=$(curl -fsS "http://127.0.0.1:$HUNT_PORT/lock" | grep -c "beside the program" || true)
 if [ "$(uname)" = Linux ]; then kill "$app"; else
   ok=1
   powershell -NoProfile -ExecutionPolicy Bypass -File scripts/cross-platform/tray.ps1 -Port "$HUNT_PORT" || ok=
@@ -44,4 +46,6 @@ if [ "$(uname)" = Linux ]; then kill "$app"; else
 fi
 cat "$HUNT_DATA/out.txt"
 if [ "${ok-1}" != 1 ]; then echo "The tray icon doesn't do what it should"; exit 1; fi
+if [ "$own" != 1 ]; then echo "The window serves other files than those beside the program"; exit 1; fi
+echo "The window serves the files beside the program"
 echo "The window opened and its page connected"
