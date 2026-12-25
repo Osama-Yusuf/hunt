@@ -28,7 +28,7 @@ async function tour(cli, port, env, page) {
   try {
     const now = () => hunt.latest.containers;
     const named = n => now()?.containers?.find(c => c.name === n);
-    await until(`Hunt to list ${cli}'s containers`, () => { if (now()?.available === false) throw new Error(now().reason); return named('hc-busy')?.stats && now(); });
+    await until(`Hunt to list ${cli}'s containers`, () => { if (now()?.available === false) throw new Error(now().reason); return named('hc-busy')?.stats && now(); }).catch(e => { throw new Error(`${e.message}; the last it said: ${JSON.stringify(now())?.slice(0, 3000)}`); });
     const list = f => run('ps', '-a', '--no-trunc', '--format', f).split('\n').map(l => l.trim()).sort().join(' ');
     check(`${cli}: every container and its state`, now().containers.map(c => `${c.id.slice(0, 12)}:${c.state}`).sort().join(' '), list('{{.ID}}:{{.State}}').replace(/([0-9a-f]{12})[0-9a-f]*/g, '$1'), by('ps -a'));
     check(`${cli}: a published port`, named('hc-quiet').ports.join(), run('port', 'hc-quiet').match(/:(\d+)/)[1], by('port'));
