@@ -15,6 +15,15 @@ $keys = "HKLM:\SOFTWARE\WOW6432Node$client", "HKLM:\SOFTWARE$client", "HKCU:\Sof
 function Runtime { $keys | ForEach-Object { (Get-ItemProperty $_ -ErrorAction SilentlyContinue).pv } | Where-Object { $_ } | Select-Object -First 1 }
 
 "$(Split-Path -Leaf $Setup): $([math]::Round((Get-Item $Setup).Length / 1MB, 1)) MB, signature: $((Get-AuthenticodeSignature $Setup).Status)"
+# Microsoft's WebView2 installer is packed in. Tauri's other way downloads it over plain HTTP, with NSISdl, and runs it unchecked
+Check 'the script is told to pack it' ([bool](Select-String -Path src-tauri\target\release\nsis\x64\installer.nsi -Pattern '^!define INSTALLWEBVIEW2MODE "embedBootstrapper"'))
+$inside = Join-Path $env:RUNNER_TEMP 'inside'
+7z x $Setup "-o$inside" -y | Out-Null
+$files = Get-ChildItem $inside -Recurse -File -Force
+Check "nothing in it downloads: plugins $(($files | Where-Object DirectoryName -like '*PLUGINSDIR*' | ForEach-Object Name) -join ' ')" ($files -and -not ($files | Where-Object Name -like 'NSISdl*'))
+$packed = @($files | Where-Object Name -eq 'MicrosoftEdgeWebview2Setup.exe')
+$sign = $packed | Get-AuthenticodeSignature
+Check "$($packed.Count) $($packed.Name): $($sign.Status), $($sign.SignerCertificate.Subject)" ($packed.Count -eq 1 -and $sign.Status -eq 'Valid' -and $sign.SignerCertificate.Subject -like '*O=Microsoft Corporation,*')
 "WebView2 $(Runtime)"
 foreach ($k in $keys) { if (Test-Path $k) { Remove-ItemProperty $k pv -ErrorAction SilentlyContinue } }
 Check 'WebView2 looks missing' (-not (Runtime))
@@ -96,11 +105,11 @@ Start-Process "$dir\uninstall.exe" '/S' -Wait
 Check-Gone
 Check-Kept
 
-# the uninstaller's own page
+# the uninstaller's own page. The Close in a window's title bar works before the end, and isn't of the class Button
 function Click($window, $name, $type, $pattern) {
   $all = [Windows.Automation.Condition]::TrueCondition
   $find = { [Windows.Automation.AutomationElement]::RootElement.FindAll('Children', $all) | Where-Object { $_.Current.Name -like $window } |
-    ForEach-Object { $_.FindAll('Descendants', $all) } | Where-Object { $_.Current.Name -match $name -and $_.Current.ControlType -eq [Windows.Automation.ControlType]::$type -and $_.Current.IsEnabled } | Select-Object -First 1 }
+    ForEach-Object { $_.FindAll('Descendants', $all) } | Where-Object { $_.Current.Name -match $name -and $_.Current.ControlType -eq [Windows.Automation.ControlType]::$type -and $_.Current.IsEnabled -and ($type -ne 'Button' -or $_.Current.ClassName -eq 'Button') } | Select-Object -First 1 }
   [void](Until { $script:hit = & $find; $script:hit })
   Check "'$name' is there" ([bool]$script:hit)
   if (-not $script:hit -or $type -eq 'Text') { return }
@@ -119,6 +128,7 @@ foreach ($round in 'keep the data', 'delete it', 'delete it with a file in use',
   Start-Hunt
   if ($round -notlike '*link') {
     New-Item -ItemType Directory "$own\deep $round" | Out-Null
+    New-Item -ItemType Junction "$web\junction $round" -Target $kept | Out-Null
     New-Item -ItemType Junction "$own\deep $round\junction" -Target $kept | Out-Null
     New-Item -ItemType SymbolicLink "$own\deep $round\folder" -Target $kept | Out-Null
     New-Item -ItemType SymbolicLink "$own\deep $round\file" -Target "$kept\file.txt" | Out-Null
@@ -134,6 +144,7 @@ foreach ($round in 'keep the data', 'delete it', 'delete it with a file in use',
   if ($round -like '*link') { Click '*Hunt*' 'was a link' Text; Click '*Hunt*' '^&?OK$' Button $push }
   Check-Gone
   Click '*Hunt*' '^&?(Close|Finish)$' Button $push
+  if ($round -ne 'keep the data') { Check "its registry key goes too" (-not (Get-ChildItem HKCU:\Software -Recurse -Depth 1 -ErrorAction SilentlyContinue | Where-Object { $_.PSChildName -eq 'Hunt' })) }
   if ($round -eq 'keep the data') { Check-Kept }
   elseif ($held) {
     $held.Close()
@@ -141,6 +152,55 @@ foreach ($round in 'keep the data', 'delete it', 'delete it with a file in use',
     Remove-Item $own -Recurse
   } else { Check "the data goes when you ask $($own, $web | Where-Object { Test-Path $_ } | Get-ChildItem -Recurse -Force | Select-Object -First 5 | ForEach-Object FullName)" (-not (Test-Path $own) -and -not (Test-Path $web)) }
   Check 'another folder in HUNT_DATA stays' (Test-Path "$data\hunt-settings.json")
-  Check 'what a link leads to stays' ((Get-Content "$kept\file.txt") -eq 'yours')
+  Check 'what a link leads to stays' ((Get-Content "$kept\file.txt" -ErrorAction SilentlyContinue) -eq 'yours')
 }
+
+# another account, without administrator rights, whose name has a space and letters outside Latin (this file is read as ANSI)
+$name = "Zo$([char]0xEB) $([char]0x422)$([char]0x435) $([char]0x540D)"
+$word = ConvertTo-SecureString "Aa1!$([guid]::NewGuid())" -AsPlainText -Force
+New-LocalUser $name -Password $word | Out-Null
+Add-LocalGroupMember -SID S-1-5-32-545 -Member $name
+$theirs = "C:\Users\$name\AppData"
+# not Start-Process, which gives it this account's variables
+function As-Them($file, $arguments) {
+  $i = New-Object Diagnostics.ProcessStartInfo $file, $arguments
+  $i.UserName = $name; $i.Password = $word; $i.Domain = $env:COMPUTERNAME; $i.LoadUserProfile = $true; $i.UseShellExecute = $false; $i.WorkingDirectory = 'C:\Windows'
+  [Diagnostics.Process]::Start($i)
+}
+$copy = "$env:PUBLIC\hunt-setup.exe"; $said = "$env:PUBLIC\Documents\hunt-out.txt"
+Copy-Item $Setup $copy
+function Install-Theirs {
+  $s = As-Them $copy '/S'; $s.WaitForExit()
+  Check "installed for '$name', ends with $($s.ExitCode)" ($s.ExitCode -eq 0 -and (Test-Path "$theirs\Local\Hunt\Hunt.exe"))
+}
+
+'their uninstaller run by this account, which has a Hunt and data of its own'
+Start-Process $Setup '/S' -Wait
+Start-Hunt
+'mine' | Set-Content "$own\mine.txt"
+Stop-Process -Id $p.Id; $p.WaitForExit()
+Install-Theirs
+Start-Process "$theirs\Local\Hunt\uninstall.exe"
+Click '*Hunt*' 'application data' CheckBox ([Windows.Automation.TogglePattern]::Pattern)
+Click '*Hunt*' '^&?Uninstall$' Button $push
+Click '*Hunt*' 'another Windows account' Text
+Click '*Hunt*' '^&?OK$' Button $push
+Click '*Hunt*' '^&?(Close|Finish)$' Button $push
+Check 'their program is gone' (Until { -not (Test-Path "$theirs\Local\Hunt") } 10)
+Check-Kept
+
+"uninstalling by hand as '$name', delete it"
+Install-Theirs
+[void](As-Them "$env:SystemRoot\System32\cmd.exe" "/d /c `"`"$theirs\Local\Hunt\Hunt.exe`" > `"$said`" 2>&1`"")
+Check 'the page in its window connects' (Until { (Get-Content $said -Raw -ErrorAction SilentlyContinue) -match 'the page is connected' })
+Check 'its data is in their profile' ((Test-Path "$theirs\Roaming\Hunt") -and (Test-Path "$theirs\Local\com.hunt.desktop"))
+[void](As-Them "$theirs\Local\Hunt\uninstall.exe" '')
+Click '*Hunt*' 'application data' CheckBox ([Windows.Automation.TogglePattern]::Pattern)
+Click '*Hunt*' '^&?Uninstall$' Button $push
+Click '*Hunt*' 'is running' Text
+Click '*Hunt*' '^&?OK$' Button $push
+Click '*Hunt*' '^&?(Close|Finish)$' Button $push
+$left = @("$theirs\Local\Hunt", "$theirs\Roaming\Hunt", "$theirs\Local\com.hunt.desktop" | Where-Object { Test-Path $_ })
+Check "the program and the data are gone $left" (-not $left)
+Check-Kept
 exit $script:bad

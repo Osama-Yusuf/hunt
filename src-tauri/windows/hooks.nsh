@@ -1,17 +1,38 @@
-; Called by Tauri's own script once Hunt has ended and its files are gone.
+; Tauri's own script runs these two: before anything is removed, and once Hunt has ended and its files are gone.
 ; $UpdateMode is 1 when a newer Hunt is replacing this one. $DeleteAppDataCheckboxState is 1 only when
 ; "Delete the application data" was ticked on the uninstaller's page, which a silent uninstall doesn't have
+Var DeleteHuntData
+
+!macro NSIS_HOOK_PREUNINSTALL
+  ${If} $DeleteAppDataCheckboxState = 1
+  ${AndIf} $UpdateMode <> 1
+    ; Run with an administrator's password, every folder and key below is that administrator's own
+    ReadRegStr $0 HKCU "${UNINSTKEY}" "InstallLocation"
+    ${If} $0 == '"$INSTDIR"'
+      StrCpy $DeleteHuntData 1
+    ${Else}
+      MessageBox MB_OK|MB_ICONEXCLAMATION "Hunt's data won't be deleted, because another Windows account installed this Hunt. Uninstall it from that account, without administrator rights, to delete the data too."
+    ${EndIf}
+  ${EndIf}
+  ; Tauri's script would use RmDir /r, which goes through links and empties what they lead to
+  StrCpy $DeleteAppDataCheckboxState 0
+!macroend
+
 !macro NSIS_HOOK_POSTUNINSTALL
   ${If} $UpdateMode <> 1
     ; The name and picture on Hunt's notifications, written by src/windows/tray.rs
     DeleteRegKey HKCU "Software\Classes\AppUserModelId\com.hunt.desktop"
-    ${If} $DeleteAppDataCheckboxState = 1
-      SetShellVarContext current
-      ; where Hunt keeps its data by itself (src/other/migration.rs), and no other: not one from HUNT_DATA
-      !insertmacro DELETE_DATA "$APPDATA" "Hunt"
-      ; the browser's. Tauri's script has tried, but its last processes may still have been ending
-      !insertmacro DELETE_DATA "$LOCALAPPDATA" "com.hunt.desktop"
-    ${EndIf}
+  ${EndIf}
+  ${If} $DeleteHuntData = 1
+    ; the installer's folder and language, which Tauri's script would have removed
+    DeleteRegKey HKCU "${MANUPRODUCTKEY}"
+    DeleteRegKey /ifempty HKCU "${MANUKEY}"
+    SetShellVarContext current
+    ; where Hunt keeps its data by itself (src/other/migration.rs), and no other: not one from HUNT_DATA
+    !insertmacro DELETE_DATA "$APPDATA" "Hunt"
+    ; the browser's, and the other one Tauri knows
+    !insertmacro DELETE_DATA "$LOCALAPPDATA" "com.hunt.desktop"
+    !insertmacro DELETE_DATA "$APPDATA" "com.hunt.desktop"
   ${EndIf}
 !macroend
 
@@ -31,7 +52,7 @@
       RMDir "${IN}\${NAME}"
       MessageBox MB_OK|MB_ICONINFORMATION "Hunt's data folder was a link to another folder. The link is removed, and what it leads to is still there."
     ${Else}
-      ; not RMDir /r: that goes through links and empties what they lead to. Again for up to 10 s, while a process that has it open ends
+      ; not RMDir /r, for its links. Again for up to 10 s, while a process that has it open ends
       ${For} $1 1 20
         nsExec::Exec '"$SYSDIR\cmd.exe" /d /c rmdir /s /q "${IN}\${NAME}"'
         Pop $0
