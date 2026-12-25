@@ -763,7 +763,8 @@ impl Jobs {
             if start { self.start(&label) } else { Ok(()) }
         };
         if let Err(e) = swap(&old, &new, login, keep == Some(true) || running && !stops(&old, &new, keep), false) {
-            let back = swap(&new, &old, login.map(|l| !l), running, true);
+            // at login as it was, not as the form showed it: on the way here it may have been turned off to forget its last run
+            let back = swap(&new, &old, Some(service.enabled()), running, true);
             let off = if !was.on() { "" } else { match self.state(was.get("Id")) {
                 Ok(u) if matches!(u.get("ActiveState"), "inactive" | "failed") => ". The job is off now",
                 Ok(_) => "",
@@ -937,7 +938,7 @@ mod tests {
     /// Jobs with a home of its own, and a systemctl that only looks at the files there
     fn fake() -> (tempfile::TempDir, Jobs, PathBuf, Calls) { faulty(Default::default()) }
 
-    /// The same, where a command that starts like one of `fails` does nothing and fails
+    /// The same, where a command that starts like one of `fails` does nothing and fails, after "once " only the first time
     fn faulty(fails: Calls) -> (tempfile::TempDir, Jobs, PathBuf, Calls) {
         let dir = tempfile::tempdir().unwrap();
         let home = dir.path().canonicalize().unwrap().join("home");
@@ -951,7 +952,10 @@ mod tests {
             if verb != "show" { c.lock().unwrap().push(args[2..].join(" ")); }
             let text = std::fs::read_to_string(own.join(&name));
             let line = args[2..].join(" ");
-            if fails.lock().unwrap().iter().any(|f| line.starts_with(f.as_str())) || verb == "disable" && text.as_ref().map_or(true, |t| args[3] == "--now" && t.contains("BAD")) { return Out { code: 1, stdout: String::new(), stderr: format!("no {line}") }; }
+            let mut f = fails.lock().unwrap();
+            let hit = f.iter().position(|f| line.starts_with(f.strip_prefix("once ").unwrap_or(f)));
+            if let Some(i) = hit.filter(|i| f[*i].starts_with("once ")) { f.remove(i); }
+            if hit.is_some() || verb == "disable" && text.as_ref().map_or(true, |t| args[3] == "--now" && t.contains("BAD")) { return Out { code: 1, stdout: String::new(), stderr: format!("no {line}") }; }
             if verb == "show" && args[4] == "Persistent" { return Out { code: 0, stdout: format!("Persistent={}\n", if text.is_ok_and(|t| t.contains("Persistent=true")) { "yes" } else { "no" }), stderr: String::new() }; }
             let (mut on, mut wanted) = (active.lock().unwrap(), enabled.lock().unwrap());
             match verb { "enable" => { wanted.insert(name.clone()); } "disable" => { wanted.remove(&name); } _ => {} }
@@ -1198,6 +1202,23 @@ mod tests {
         let t = std::fs::read_to_string(j.own().join("m.timer")).unwrap();
         std::fs::write(j.own().join("m.timer"), t.replace("Persistent=true\n", "")).unwrap();
         j.save(&data, &to(90)).unwrap();
+    }
+
+    #[test]
+    fn a_failed_save_leaves_the_start_at_login() {
+        let fails = Calls::default();
+        let (_dir, j, data, _) = faulty(fails.clone());
+        j.create(&data, &json!({ "scheduler": "systemd", "label": "b", "command": "backup", "schedule": { "RunAtLoad": true } })).unwrap();
+        let was = std::fs::read(j.own().join("b.service")).unwrap();
+        // a stamp nothing can take away; then systemd refusing to enable the service, and the timer
+        std::fs::create_dir_all(j.home.join(".local/share/systemd/timers/stamp-b.timer")).unwrap();
+        for fail in ["clean", "once enable -- b.service", "once enable -- b.timer"] {
+            row(&j, "b");
+            *fails.lock().unwrap() = vec![fail.into()];
+            let e = j.save(&data, &json!({ "id": "b", "schedule": { "StartCalendarInterval": { "Hour": 9, "Minute": 0 }, "RunAtLoad": true } })).unwrap_err().msg;
+            assert!(e.starts_with("Nothing was saved"), "{fail}: {e}");
+            assert_eq!((on(&j, "b.service").1, std::fs::read(j.own().join("b.service")).unwrap() == was, j.own().join("b.timer").exists()), (true, true, false), "{fail}");
+        }
     }
 
     #[test]
