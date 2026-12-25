@@ -22,7 +22,8 @@ async function tour(cli, port, env, page) {
   run('pull', image);
   run('run', '-d', '--name', 'hc-busy', image, ...busy);
   run('run', '-d', '--name', 'hc-quiet', '-p', '18081:80', '-v', win ? 'hc-data:C:\\data' : 'hc-data:/data', image, ...quiet);
-  run('run', '--name', 'hc-done', image, ...(win ? ['cmd', '/c', 'exit 3'] : ['sh', '-c', 'exit 3']));
+  run('run', '-d', '--name', 'hc-done', image, ...(win ? ['cmd', '/c', 'exit 3'] : ['sh', '-c', 'exit 3']));
+  run('wait', 'hc-done');
   const hunt = await start(bin, port, env);
   try {
     const now = () => hunt.latest.containers;

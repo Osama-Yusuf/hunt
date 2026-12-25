@@ -13,6 +13,7 @@
 use crate::detect::parse_time;
 use crate::sources::TermSpec;
 use crate::state::Ctx;
+#[cfg_attr(windows, allow(unused_imports))]
 use crate::util::{find_bin, home, now_ms, round1, run, secs, ApiErr, ApiResult, Get};
 use serde_json::{json, Value};
 use std::cmp::Ordering;
