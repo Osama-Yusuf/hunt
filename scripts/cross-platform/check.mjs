@@ -126,14 +126,14 @@ try {
   mkdirSync(shots, { recursive: true });
   const page = await openPage(link, shots);
   const seen = await page.tour();
-  const TABS = 'home servers sessions containers jobs';
+  const TABS = win ? 'home servers sessions containers apps jobs' : 'home servers sessions containers jobs';
   check('tabs in the page', seen.tabs.join(' '), TABS, 'expected', seen.tabs.join(' ') === TABS);
   if (win) check('the session on its tab', seen.text.sessions.includes('hunt one') ? 'listed' : seen.text.sessions, 'listed', 'expected', seen.text.sessions.includes('hunt one'));
   check('script errors in the page', seen.errors.join(' | ') || 'none', 'none', 'expected', !seen.errors.length);
   check('our server on the page', seen.ports.some(p => p.includes(String(OURS))) ? 'listed' : 'missing', 'listed', 'expected', seen.ports.some(p => p.includes(String(OURS))));
   check('arrow keys in a row menu', seen.arrows ? 'move' : 'stuck', 'move', 'expected', seen.arrows);
   if (!win) await sessions({ api, check, project, url: `ws://127.0.0.1:${PORT}/`, headers, page });
-  if (win) { await windows.jobs({ source, check, base, headers, data, page }); await windows.sessions({ ws, source, check, base, headers, page }); }
+  if (win) { await windows.apps({ source, check, base, headers, data }); await windows.jobs({ source, check, base, headers, data, page }); await windows.sessions({ ws, source, check, base, headers, page }); }
   if (!win) await jobs({ api, check, data, url: `ws://127.0.0.1:${PORT}/`, headers, page });
   await page.close();
 

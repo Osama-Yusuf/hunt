@@ -1,8 +1,8 @@
 // What check.mjs checks on Windows only. The CI job sets up a WSL distribution named hunt-test with tmux in it.
-import { execFileSync } from 'node:child_process';
-import { copies } from './sessions.mjs';
-import { readdirSync } from 'node:fs';
+import { execFileSync, spawn } from 'node:child_process';
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { copies } from './sessions.mjs';
 
 const DISTRO = 'hunt-test', MUX = `tmux:${DISTRO}`, ONE = 'hunt one';
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -239,4 +239,126 @@ export async function jobs({ source, check, base, headers, data, page }) {
   same('delete', JSON.stringify(await act('bulk', { op: 'delete', ids: [PATH, '\\Hunt\\check-hours', '\\hunt check'] })), '{"status":200,"ok":true,"done":3,"failed":[]}', 'expected');
   same('what is left', ps(`(Get-ScheduledTask | Where-Object { $_.TaskPath -eq '\\Hunt\\' -or $_.TaskName -like 'hunt check*' } | ForEach-Object TaskName | Sort-Object) -join ','`), 'hunt check back,hunt check system', 'Get-ScheduledTask');
   ps(`'hunt check back', 'hunt check system' | ForEach-Object { Unregister-ScheduledTask -TaskName $_ -Confirm:$false }`);
+}
+
+/** Windows of this check's own: one that closes, one that refuses to, one with a question open, and a folder */
+export async function apps({ source, check, base, headers, data }) {
+  const all = () => source.apps?.apps ?? [];
+  const app = pid => all().find(a => a.pid === String(pid));
+  const act = async (action, body) => { const r = await fetch(`${base}/api/sources/apps/${action}`, { method: 'POST', headers, body: JSON.stringify(body) }); return { status: r.status, ...await r.json().catch(() => ({})) }; };
+  const same = (what, hunt, theirs, tool = 'expected') => check(what, String(hunt), String(theirs), tool, String(hunt) === String(theirs));
+  const alive = pid => { try { process.kill(pid, 0); return true; } catch { return false; } };
+  const read = f => { try { return readFileSync(join(data, f), 'utf8').trim(); } catch { return ''; } };
+  const form = (title, more) => spawn('powershell', ['-NoProfile', '-Command', `Add-Type -AssemblyName System.Windows.Forms; $f = New-Object Windows.Forms.Form; $f.Text = '${title}'; ${more}; [Windows.Forms.Application]::Run($f)`], { stdio: 'ignore' });
+  const polite = form('hunt polite', `$b = [byte[]]::new(100MB); for ($i = 0; $i -lt $b.Length; $i += 4096) { $b[$i] = 1 }; $f.add_FormClosing({ Set-Content '${join(data, 'closed')}' $_.CloseReason })`);
+  const stubborn = form('hunt stubborn', `$p = Start-Process ping '-n 300 127.0.0.1' -NoNewWindow -PassThru; Set-Content '${join(data, 'ping')}' $p.Id; $f.add_FormClosing({ $_.Cancel = $true })`);
+  const asking = form('hunt asking', `$f.add_Shown({ [void][Windows.Forms.MessageBox]::Show($f, 'Save?', 'hunt question') })`);
+  ps(`(New-Object -ComObject Shell.Application).Open('${data}')`);
+  await until(() => [polite, stubborn, asking].every(p => app(p.pid)) && all().some(a => /\/explorer\.exe$/i.test(a.path)), 60000);
+  await sleep(6000);
+
+  const theirs = JSON.parse(ps(`ConvertTo-Json -Compress @(Get-Process | Where-Object { $_.MainWindowHandle -ne 0 -and $_.MainWindowTitle } | ForEach-Object { @{ pid = "$($_.Id)"; title = $_.MainWindowTitle; name = $_.MainModule.FileVersionInfo.FileDescription; version = $_.MainModule.FileVersionInfo.ProductVersion } })`));
+  console.log('windows:', theirs, all().map(a => [a.pid, a.name, a.path, a.processes.length]));
+  const pids = a => a.map(x => x.pid).sort().join(' ');
+  // Explorer's folder windows aren't its main window: the shell lists those
+  const folders = ps(`@((New-Object -ComObject Shell.Application).Windows() | ForEach-Object { $_.FullName }).Count`) > 0 ? [{ pid: ps('(Get-Process explorer | Select-Object -First 1).Id') }] : [];
+  same('programs with a window', pids(all()), pids([...theirs.filter(t => t.pid !== folders[0]?.pid), ...folders]), 'Get-Process and Shell.Application');
+  const mine = app(polite.pid), t = theirs.find(x => x.pid === String(polite.pid));
+  same('its name and version', `${mine?.name} ${mine?.version}`, `${t?.name} ${t?.version}`, 'FileVersionInfo');
+  const mem = +ps(`(Get-CimInstance Win32_PerfRawData_PerfProc_Process -Filter 'IDProcess=${polite.pid}').WorkingSetPrivate / 1MB`);
+  check('an app’s memory, MB', mine?.memMB, mem.toFixed(1), 'WorkingSetPrivate counter', Math.abs(mine?.memMB - mem) < 10 && mem > 100);
+  const icon = await fetch(`${base}/api/app-icon/${polite.pid}`, { headers }), bytes = Buffer.from(await icon.arrayBuffer());
+  writeFileSync(join(data, '..', 'hunt-icon.png'), bytes);
+  same('its icon', ps(`Add-Type -AssemblyName System.Drawing; $i = [Drawing.Image]::FromFile('${join(data, '..', 'hunt-icon.png')}'); "$($i.Width)x$($i.Height)"`), '64x64', 'System.Drawing');
+  const ping = +read('ping');
+  same('what an app started', app(stubborn.pid)?.processes.map(p => `${p.pid} ${p.own}`).join(), `${stubborn.pid} true,${ping} false`, 'how it was started');
+
+  const quit = p => act('quit', { pid: String(p.pid), started: app(p.pid)?.startedAt });
+  same('quit with another start time', (await act('quit', { pid: String(polite.pid), started: 1000 })).status !== 200 && alive(polite.pid), true);
+  same('quit', `${(await quit(polite)).status} ${await until(() => read('closed'))} ${await until(() => !alive(polite.pid))}`, '200 TaskManagerClosing true', 'how WinForms names a WM_CLOSE from another program');
+  const no = await quit(stubborn);
+  same('quit one that stays open', `${no.status} ${alive(stubborn.pid)}`, '409 true');
+  const busy = await quit(asking);
+  same('quit one that is asking', `${busy.status} ${/asking/.test(busy.error)} ${alive(asking.pid)}`, '409 true true');
+  same('force quit', `${(await act('forceQuit', { pid: String(stubborn.pid), started: app(stubborn.pid)?.startedAt })).status} ${await until(() => !alive(stubborn.pid))} ${alive(ping)}`, '200 true true', 'gone, and what it started runs on');
+  same('end a process', `${(await act('kill', { pid: String(asking.pid), started: app(asking.pid)?.startedAt })).status} ${await until(() => !alive(asking.pid))}`, '200 true');
+  process.kill(ping);
+
+  const shell = all().find(a => /\/explorer\.exe$/i.test(a.path));
+  same('the desktop is never ended', `${(await act('forceQuit', { pid: shell?.pid, started: shell?.startedAt })).status} ${(await act('kill', { pid: shell?.pid, started: shell?.startedAt })).status} ${alive(+shell?.pid)}`, '400 400 true');
+  same('its folder windows close', `${(await act('quit', { pid: shell?.pid, started: shell?.startedAt })).status} ${ps('@((New-Object -ComObject Shell.Application).Windows()).Count')} ${alive(+shell?.pid)}`, '200 0 true', 'Shell.Application');
+  const other = +ps('(Get-Process lsass).Id');
+  same('one with no window', (await act('forceQuit', { pid: String(other), started: 1 })).status, 404);
+
+  // programs of this check's own: a window named by the first word, then what to start. "-" has no window and ends with its parent
+  const suite = join(data, 'suite');
+  mkdirSync(suite);
+  const build = (file, version) => ps(`Add-Type -OutputType WindowsApplication -OutputAssembly '${join(suite, file)}' -ReferencedAssemblies System.Windows.Forms -TypeDefinition @'
+using System; using System.Diagnostics; using System.IO; using System.Reflection; using System.Windows.Forms;
+[assembly: AssemblyTitle("${file}")] [assembly: AssemblyInformationalVersion("${version}")]
+static class P { [STAThread] static void Main(string[] a) {
+  if (a[0] == "-") { try { Process.GetProcessById(int.Parse(a[1])).WaitForExit(); } catch {} return; }
+  var dir = AppDomain.CurrentDomain.BaseDirectory;
+  for (int i = 1; i < a.Length; i++) { var w = a[i].EndsWith("!"); Process.Start(new ProcessStartInfo(Path.Combine(dir, a[i].TrimEnd('!')), w ? "started" : "- " + Process.GetCurrentProcess().Id) { UseShellExecute = false }); }
+  var f = new Form { Text = a[0] };
+  if (a[0] == "tray") f.FormClosing += (s, e) => { if (e.CloseReason != CloseReason.WindowsShutDown) { e.Cancel = true; f.Hide(); } };
+  Application.Run(f);
+} }
+'@`);
+  const run = (file, ...args) => spawn(join(suite, file), args, { stdio: 'ignore' }), named = file => all().find(a => a.path?.endsWith('/' + file));
+  build('mail.exe', '1.0');
+  copyFileSync(join(suite, 'mail.exe'), join(suite, 'helper.exe'));
+  build('word.exe', '1.0');
+  const start = async () => { const p = run('mail.exe', 'mail', 'word.exe!', ...Array(8).fill('helper.exe')); await until(() => app(p.pid)?.processes.length === 9 && named('word.exe'), 30000); return p; };
+  let mail = await start(), word = +named('word.exe')?.pid;
+  same('two programs in one folder', `${app(mail.pid)?.name} ${named('word.exe')?.name} ${app(mail.pid)?.processes.some(p => p.pid === String(word))} ${app(mail.pid)?.processes.length}`, 'mail.exe word.exe false 9', 'one started the other, and eight with no window');
+  same('quit the first', `${(await quit(mail)).status} ${alive(mail.pid)} ${alive(word)}`, '200 false true', 'the other stays open');
+  process.kill(word);
+  await until(() => !named('word.exe'));
+  mail = await start(); word = +named('word.exe')?.pid;
+  const helpers = app(mail.pid)?.processes.map(p => +p.pid) ?? [];
+  const force = await act('forceQuit', { pid: String(mail.pid), started: app(mail.pid)?.startedAt });
+  same('force quit one with eight more processes', `${force.status} ${helpers.length} ${helpers.filter(alive).length} ${alive(word)}`, '200 9 0 true', 'all end, the other stays open');
+  process.kill(word);
+
+  const tray = run('mail.exe', 'tray');
+  await until(() => app(tray.pid), 30000);
+  const picked = { pid: String(tray.pid), started: app(tray.pid)?.startedAt }, hid = await act('quit', picked);
+  same('quit one that goes to the tray', `${hid.status} ${hid.error} ${alive(tray.pid)}`, '409 mail.exe closed its windows but is still running true');
+  same('and then', `${(await act('quit', picked)).status} ${alive(tray.pid)}`, '404 true', 'it has no window any more');
+  process.kill(tray.pid);
+
+  // updated in place
+  await sleep(1000);
+  build('mail.exe', '2.0');
+  const newer = run('mail.exe', 'newer');
+  await until(() => app(newer.pid), 30000);
+  same('its version after an update', app(newer.pid)?.version, '2.0', 'as it was built');
+  process.kill(newer.pid);
+
+  // real programs, with their many processes
+  for (const [name, exe] of [['Google Chrome', 'Google\\Chrome\\Application\\chrome.exe'], ['Microsoft Edge', 'Microsoft\\Edge\\Application\\msedge.exe']]) {
+    const path = [process.env.ProgramFiles, process.env['ProgramFiles(x86)']].map(d => join(d, exe)).find(existsSync);
+    if (!path) { console.log(name, "isn't installed here"); continue; }
+    for (const [i, how] of ['quit', 'forceQuit'].entries()) {
+      spawn(path, [`--user-data-dir=${join(data, `${name} ${i}`)}`, '--no-first-run', '--no-default-browser-check', '--do-not-de-elevate', 'about:blank'], { stdio: 'ignore' });
+      const rows = () => all().filter(a => a.path?.toLowerCase() === path.replaceAll('\\', '/').toLowerCase());
+      await until(() => rows()[0]?.processes.length > 3, 45000);
+      await sleep(8000);
+      const [a] = rows();
+      // its processes come and go: compare until both saw the same ones
+      let now, count, mb;
+      const agree = () => {
+        [count, mb] = ps(`$all = Get-CimInstance Win32_Process; $ids = @(${a?.pid ?? 0}); do { $n = $ids.Count; $ids = @($ids + @($all | Where-Object { $ids -contains $_.ParentProcessId } | ForEach-Object { $_.ProcessId }) | Sort-Object -Unique) } while ($ids.Count -gt $n)
+          "$n $((Get-CimInstance Win32_PerfRawData_PerfProc_Process | Where-Object { $ids -contains $_.IDProcess } | Measure-Object WorkingSetPrivate -Sum).Sum / 1MB)"`).split(' ').map(Number);
+        now = rows()[0];
+        return rows().length === 1 && now.name === name && Math.abs(now.processes.length - count) < 2 && Math.abs(now.memMB / mb - 1) < 0.15;
+      };
+      const ok = !!await until(agree, 30000);
+      check(`${name}`, `${rows().length} row, ${now?.name}, ${now?.processes.length} processes, ${now?.memMB} MB`, `1 row, ${name}, ${count} processes, ${mb.toFixed(1)} MB`, 'Win32_Process and WorkingSetPrivate', ok);
+      const its = now?.processes.map(p => +p.pid) ?? [];
+      const r = await act(how, { pid: a?.pid, started: a?.startedAt });
+      same(`${name}: ${how}`, `${r.status} ${r.error ?? ''} ${its.filter(alive).length} left`, '200  0 left');
+    }
+  }
 }
