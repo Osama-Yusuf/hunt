@@ -127,7 +127,12 @@ jobs:
         run: cargo test --locked -- --nocapture --test-threads=2
       - name: Serve once and compare with the system's tools
         if: ${{ !cancelled() }}
+        timeout-minutes: 12 # about 5; a Windows machine has stopped answering here
         run: node scripts/cross-platform/check.mjs "src-tauri/target/debug/hunt" shots
+      - name: Agents against the real ones
+        if: ${{ !cancelled() }}
+        timeout-minutes: 10
+        run: node scripts/cross-platform/agents.mjs "src-tauri/target/debug/hunt" shots
       - name: Kubernetes against kubectl
         if: ${{ !cancelled() }}
         timeout-minutes: 12
@@ -142,6 +147,13 @@ jobs:
       - name: Page tests
         if: ${{ !cancelled() && runner.os == 'Linux' }} # the same scripts on both; update-migration is about the Mac's app bundle
         run: node --test $(ls tests/*.test.js test/*.test.cjs | grep -v update-migration)
+      - name: What still runs
+        if: always() && runner.os == 'Windows'
+        timeout-minutes: 3
+        shell: pwsh
+        run: |
+          Get-CimInstance Win32_OperatingSystem | Select-Object LocalDateTime, LastBootUpTime, FreePhysicalMemory, FreeVirtualMemory
+          Get-CimInstance Win32_Process | Sort-Object CreationDate | Select-Object -Last 80 | ForEach-Object { "$($_.CreationDate) $($_.ProcessId) from $($_.ParentProcessId) $([int]($_.WorkingSetSize / 1MB)) MB $($_.Name)" }
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:

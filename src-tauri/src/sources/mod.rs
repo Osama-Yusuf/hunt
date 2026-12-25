@@ -25,7 +25,6 @@ pub mod agents;
 #[cfg_attr(target_os = "linux", path = "../linux/apps.rs")]
 #[cfg_attr(windows, path = "../windows/apps.rs")]
 pub mod apps;
-#[cfg(target_os = "macos")]
 pub mod coding;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 mod focus;
@@ -34,7 +33,6 @@ pub mod home;
 #[cfg_attr(windows, path = "../windows/jobs.rs")]
 pub mod jobs;
 pub mod k8s;
-#[cfg(target_os = "macos")]
 pub mod limits;
 #[cfg(target_os = "macos")]
 pub mod machines;

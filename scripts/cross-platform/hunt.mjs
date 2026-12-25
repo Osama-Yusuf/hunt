@@ -1,7 +1,7 @@
 // What the per-tab checks share: a Hunt server of their own, the commands they compare it with, and the table they print.
 import { spawn, execFileSync } from 'node:child_process';
 import { appendFileSync, mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { freemem, tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 export const win = process.platform === 'win32';
@@ -13,8 +13,11 @@ export async function until(what, ask, seconds = 60) {
   throw new Error(`Waited ${seconds} s for ${what}`);
 }
 
+/// The time, free memory and what comes next, so that a run that stops shows where
+export const next = what => console.log(`${new Date().toISOString().slice(11, 19)}  ${Math.round(freemem() / 1048576)} MB free  ${what}`);
+
 const rows = [];
-export const check = (what, hunt, theirs, tool, ok = String(hunt) === String(theirs)) => { rows.push([ok ? 'ok' : 'MISS', what, hunt, theirs, tool]); if (!ok) process.exitCode = 1; };
+export const check = (what, hunt, theirs, tool, ok = String(hunt) === String(theirs)) => { rows.push([ok ? 'ok' : 'MISS', what, hunt, theirs, tool]); next(`${ok ? 'ok' : 'MISS'}: ${what}`); if (!ok) process.exitCode = 1; };
 export const near = (what, hunt, theirs, tool, slack) => check(what, hunt == null ? 'nothing' : hunt.toFixed(1), theirs.toFixed(1), tool, hunt != null && Math.abs(hunt - theirs) <= slack);
 export function report(title) {
   const table = [['', 'What', 'Hunt', 'Reference', 'From'], ['-', '-', '-', '-', '-'], ...rows].map(r => `| ${r.map(c => String(c).replaceAll('|', '\\|').replaceAll('\n', ' ')).join(' | ')} |`).join('\n');
