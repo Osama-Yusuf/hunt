@@ -31,6 +31,16 @@ pub fn ps() -> crate::top::Ps {
     }).collect()
 }
 
+/// Hunt itself and what it started (the web view's processes): never killed from its own list
+pub(crate) fn me(pid: &str) -> bool {
+    let mine = std::process::id() as i32;
+    let mut cur = pid.parse::<i32>().ok();
+    for _ in 0..20 {
+        match cur { Some(p) if p == mine => return true, Some(p) if p > 1 => cur = crate::procs::read(p).map(|x| x.ppid), _ => return false }
+    }
+    false
+}
+
 /// Re-read the system's table immediately before acting on a displayed PID.
 pub fn signal_selected(pid: i32, started: Option<i64>, sig: i32) -> ApiResult<()> {
     check_selected(pid, started)?;

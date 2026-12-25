@@ -22,15 +22,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::SystemTime;
 
-/// Hunt itself and what it started (the web view's processes): never killed from its own list
-pub(crate) fn me(pid: &str) -> bool {
-    let mine = std::process::id() as i32;
-    let mut cur = pid.parse::<i32>().ok();
-    for _ in 0..20 {
-        match cur { Some(p) if p == mine => return true, Some(p) if p > 1 => cur = crate::procs::read(p).map(|x| x.ppid), _ => return false }
-    }
-    false
-}
+pub(crate) use crate::other::identity::me;
 
 #[derive(Debug, Clone, Default, PartialEq)]
 struct Desktop {
