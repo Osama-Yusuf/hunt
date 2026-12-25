@@ -39,7 +39,10 @@ pub fn signal_selected(pid: i32, started: Option<i64>, sig: i32) -> ApiResult<()
 }
 
 fn check_selected(pid: i32, started: Option<i64>) -> ApiResult<()> {
-    check_identity(pid, started, || crate::procs::read(pid).map(|p| (p.uid, p.started.map(|s| s as i64 * 1000))))
+    check_identity(pid, started, || crate::procs::read(pid).map(|p| (p.uid, p.started.map(|s| s as i64 * 1000))))?;
+    #[cfg(target_os = "linux")]
+    if crate::sources::apps::session(pid) == Some(true) { return Err(ApiErr::bad(crate::sources::apps::SESSION)); }
+    Ok(())
 }
 
 fn check_identity(pid: i32, started: Option<i64>, current: impl FnOnce() -> Option<(u32, Option<i64>)>) -> ApiResult<()> {

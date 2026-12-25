@@ -4,10 +4,14 @@
 //!   1. what GLib leaves in the environment of what a menu starts (GIO_LAUNCHED_DESKTOP_FILE, with the pid it is for)
 //!   2. FLATPAK_ID, set inside a Flatpak
 //!   3. the program its Exec line starts, or the script an interpreter runs
-//!   4. its systemd unit: GNOME, KDE and snapd start each app in one named after it
+//!   4. the folder it's installed in, when that folder holds nothing else
+//!   5. its systemd unit, for a program that goes by the app's name: GNOME, KDE and snapd start each app in one
 //!
-//! What an app started and doesn't run in a terminal is counted as its own: a browser's tabs, an editor's
-//! language servers. A shell in a terminal window, and all under it, is not.
+//! An app's own processes run its program or something from its folder: a browser's tabs, an editor's helpers.
+//! Whatever else it started is listed under it, and never counted or ended with it: a shell, a tmux server that
+//! outlives its terminal, a program opened from Files.
+//!
+//! What the desktop runs as is no app: ending it ends the session with everything open (see `session`).
 use super::action_body::{decode, ProcessSelection};
 use crate::state::Ctx;
 use crate::table::Table;
@@ -72,11 +76,32 @@ fn split_exec(s: &str) -> Vec<String> {
     out
 }
 
-/// Programs that start another one: which app it is, their name doesn't say
+/// Programs that run another one: which app it is, their name doesn't say. Whole names: "goland" is no "go"
 fn launcher(name: &str) -> bool {
-    matches!(name, "sh" | "bash" | "dash" | "zsh" | "fish" | "env" | "flatpak" | "bwrap" | "xdg-dbus-proxy" | "snap" | "gio" | "gtk-launch" | "xdg-open" | "dbus-launch" | "dbus-send" | "dbus-run-session"
-        | "systemctl" | "systemd-run" | "pkexec" | "sudo" | "busybox" | "gjs" | "gjs-console" | "wine" | "wine64" | "mono" | "electron" | "gdbus" | "busctl" | "nohup" | "setsid")
-        || crate::settings::identify_runtime(name) != "other"
+    wrapper(name) || matches!(name, "xdg-open" | "gio" | "gtk-launch" | "dbus-launch" | "dbus-send" | "dbus-run-session" | "systemctl" | "systemd-run" | "pkexec" | "sudo" | "gjs" | "gjs-console"
+        | "wine" | "wine64" | "gdbus" | "busctl" | "nohup" | "setsid" | "true" | "false" | "coreutils" | "toybox" | "nodejs" | "deno" | "bun" | "tclsh")
+        || matches!(name.trim_end_matches(|c: char| c.is_ascii_digit() || c == '.'), "node" | "python" | "ruby" | "perl" | "php" | "java" | "go" | "dotnet" | "mono" | "electron" | "lua" | "luajit" | "wish")
+}
+
+/// What a sandbox or a start script leaves around the app: not what to ask to quit
+fn wrapper(name: &str) -> bool { sandbox(name) || matches!(name, "sh" | "bash" | "dash" | "zsh" | "fish" | "busybox" | "env") }
+fn sandbox(name: &str) -> bool { matches!(name, "bwrap" | "flatpak" | "xdg-dbus-proxy" | "snap" | "snap-confine" | "snap-exec") }
+
+/// A folder many programs share: being in it says nothing
+fn shared(dir: &Path) -> bool {
+    let n = dir.components().count() - 1;
+    let below = |d: PathBuf, most: usize| dir.strip_prefix(d).is_ok_and(|r| r.components().count() <= most);
+    dir != Path::new("/app") && (n < 2 || below("/usr/local".into(), 1) || below("/usr".into(), 1) || below("/nix".into(), 1) || below("/home".into(), 2) || below("/var".into(), 1)
+        || below(home(), 1) || below(home().join(".local"), 1) || dir == Path::new("/usr/lib/jvm") || dir == Path::new("/snap/bin")
+        || dir.parent() == Some(Path::new("/usr/lib")) && dir.to_string_lossy().contains("-linux-"))
+}
+
+/// The folder a program is installed in, if it's the program's alone
+fn install(exe: &Path) -> Option<PathBuf> {
+    if let Some(name) = exe.strip_prefix("/snap").ok().and_then(|r| r.components().next()).filter(|n| n.as_os_str() != "bin") { return Some(Path::new("/snap").join(name)); }
+    let d = exe.parent()?;
+    let d = if ["bin", "sbin", "lib", "lib64", "libexec"].iter().any(|b| d.ends_with(b)) { d.parent()? } else { d };
+    (exe.is_absolute() && !shared(d)).then(|| d.to_path_buf())
 }
 
 fn on_path(name: &str) -> Option<PathBuf> {
@@ -151,32 +176,68 @@ fn langs() -> Vec<String> {
 }
 
 // ── which app a process is ───────────────────────────────────────────
-struct Known<'a> { list: &'a [Desktop], ids: HashMap<&'a str, usize>, files: HashMap<&'a str, usize>, programs: HashMap<PathBuf, Vec<usize>> }
+struct Known<'a> {
+    list: &'a [Desktop], ids: HashMap<&'a str, usize>, files: HashMap<&'a str, usize>, programs: HashMap<PathBuf, Vec<usize>>,
+    /// where each is installed, and the other way round
+    homes: Vec<Vec<PathBuf>>, folders: HashMap<PathBuf, Vec<usize>>,
+}
+
+/// The script an interpreter runs
+fn script(argv: &[String]) -> Option<&str> {
+    argv.iter().skip(1).take_while(|a| *a != "-c").find(|a| !a.starts_with('-')).map(String::as_str)
+}
 
 impl<'a> Known<'a> {
     fn new(list: &'a [Desktop]) -> Self {
         let mut programs: HashMap<PathBuf, Vec<usize>> = HashMap::new();
+        let mut folders: HashMap<PathBuf, Vec<usize>> = HashMap::new();
+        let mut homes = vec![];
         for (i, d) in list.iter().enumerate() {
-            let Some(p) = &d.program else { continue };
-            let real = std::fs::canonicalize(p).unwrap_or_else(|_| p.clone());
-            for p in HashSet::from([p.clone(), real]) {
-                if !launcher(basename(&p.to_string_lossy())) { programs.entry(p).or_default().push(i); }
+            let mut home = HashSet::new();
+            if d.file.contains("/flatpak/exports/") { home.insert(PathBuf::from("/app")); }
+            if let Some((snap, _)) = d.id.split_once('_').filter(|_| d.file.starts_with("/var/lib/snapd/")) { home.insert(Path::new("/snap").join(snap)); }
+            let paths: HashSet<PathBuf> = d.program.iter().flat_map(|p| [p.clone(), std::fs::canonicalize(p).unwrap_or_else(|_| p.clone())]).collect();
+            // Ubuntu's false, cat and sleep are one file: an entry that starts it says nothing of the others
+            if !paths.iter().any(|p| launcher(basename(&p.to_string_lossy()))) {
+                for p in paths { home.extend(install(&p)); programs.entry(p).or_default().push(i); }
             }
+            // every Flatpak is in its own /app: only FLATPAK_ID says whose
+            for h in home.iter().filter(|h| *h != Path::new("/app")) { folders.entry(h.clone()).or_default().push(i); }
+            homes.push(home.into_iter().collect());
         }
-        Known { list, ids: list.iter().enumerate().map(|(i, d)| (d.id.as_str(), i)).collect(), files: list.iter().enumerate().map(|(i, d)| (d.file.as_str(), i)).collect(), programs }
+        Known { list, ids: list.iter().enumerate().map(|(i, d)| (d.id.as_str(), i)).collect(), files: list.iter().enumerate().map(|(i, d)| (d.file.as_str(), i)).collect(), programs, homes, folders }
     }
 
-    /// By the program that runs. Several can share one (a browser and its web apps): the one whose own
-    /// arguments are all there, the most of them first, then one in the menu
-    fn program(&self, exe: Option<&str>, argv: &[String]) -> Option<usize> {
-        let script = exe.or(argv.first().map(String::as_str)).is_some_and(|e| launcher(basename(e)))
-            .then(|| argv.iter().skip(1).find(|a| !a.starts_with('-'))).flatten();
-        [exe, argv.first().map(String::as_str), script.map(String::as_str)].into_iter().flatten().filter(|p| p.starts_with('/'))
-            .find_map(|p| self.programs.get(Path::new(p)))?.iter().copied()
-            .filter(|&i| self.list[i].args.iter().all(|a| argv.contains(a)))
+    /// Several can share a program (a browser and its web apps): the one whose own arguments are all there,
+    /// the most of them first, then one in the menu. Started another way than any entry does: the plainest
+    fn pick(&self, of: &[usize], argv: &[String]) -> Option<usize> {
+        of.iter().copied().filter(|&i| self.list[i].args.iter().all(|a| argv.contains(a)))
             .max_by_key(|&i| (self.list[i].args.len(), self.list[i].shown, std::cmp::Reverse(i)))
-            // started another way than its menu entry does: still the program's plainest entry
-            .or_else(|| self.programs.get(Path::new(exe?))?.iter().copied().min_by_key(|&i| (!self.list[i].shown, self.list[i].args.len(), i)))
+            .or_else(|| of.iter().copied().min_by_key(|&i| (!self.list[i].shown, self.list[i].args.len(), i)))
+    }
+
+    /// By the program that runs
+    fn program(&self, exe: Option<&str>, argv: &[String]) -> Option<usize> {
+        let first = argv.first().map(String::as_str);
+        let run = exe.or(first).filter(|e| launcher(basename(e))).and_then(|_| script(argv));
+        let of = [exe, first, run].into_iter().flatten().filter(|p| p.starts_with('/')).find_map(|p| self.programs.get(Path::new(p)))?;
+        self.pick(of, argv)
+    }
+
+    /// By the folder it's installed in
+    fn folder(&self, s: &Seen) -> Option<usize> { self.pick(Path::new(s.path()?).ancestors().skip(1).find_map(|d| self.folders.get(d))?, &s.argv) }
+
+    /// It's a part of that app and not just something the app started
+    fn part(&self, s: &Seen, i: usize) -> bool {
+        let run = s.path().filter(|p| launcher(basename(p))).and_then(|_| script(&s.argv));
+        sandbox(s.called()) || [s.path(), run].into_iter().flatten().any(|p| {
+            let p = Path::new(p);
+            let named = |d: &Path| { // /usr/bin/x starts /usr/lib/x/x; gnome-terminal is gnome-terminal-server
+                let (d, n) = (basename(d.to_str().unwrap_or("")), basename(p.to_str().unwrap_or("")));
+                !d.is_empty() && !launcher(d) && n.strip_prefix(d).is_some_and(|r| r.is_empty() || r.starts_with(['-', '.']))
+            };
+            self.homes[i].iter().any(|h| p.starts_with(h)) || self.programs.get(p).is_some_and(|l| l.contains(&i)) || self.list[i].program.as_deref().is_some_and(named)
+        })
     }
 
     /// By a part of its cgroup: app-gnome-org.gnome.TextEditor-1234.scope, app-org.kde.kate@1f2e.service,
@@ -212,93 +273,187 @@ fn unescape(s: &str) -> String {
 #[derive(Debug, Clone, Default)]
 struct Seen { ppid: i32, started: i64, name: String, tty: i32, exe: Option<String>, argv: Vec<String>, cgroup: String, launched: Option<String>, flatpak: Option<String> }
 
+impl Seen {
+    /// A browser closes its tabs' /proc/<pid>/exe to others, and writes the whole command line over argv[0]
+    fn path(&self) -> Option<&str> { self.exe.as_deref().or_else(|| self.argv.first().map(|a| a.split(" --").next().unwrap_or(a))).filter(|p| p.starts_with('/')) }
+    fn called(&self) -> &str { self.path().map_or(&self.name, basename) }
+    /// Runs the same program, and the same script when that program is an interpreter
+    fn same(&self, o: &Seen) -> bool {
+        self.path().is_some() && self.path() == o.path() && (!launcher(self.called()) || script(&self.argv).is_none_or(|s| script(&o.argv) == Some(s)))
+    }
+    fn session(&self) -> bool { session_name(&self.name) || session_name(self.called()) || session_unit(&self.cgroup) }
+}
+
+fn cgroup(pid: i32) -> String {
+    std::fs::read_to_string(format!("/proc/{pid}/cgroup")).unwrap_or_default().lines().find_map(|l| l.strip_prefix("0::").or_else(|| l.split_once(":name=systemd:").map(|x| x.1))).unwrap_or("").to_string()
+}
+
 fn look(p: &crate::table::Proc) -> Seen {
     let env = std::fs::read(format!("/proc/{}/environ", p.pid)).unwrap_or_default();
     let get = |k: &str| env.split(|&c| c == 0).find_map(|f| std::str::from_utf8(f).ok()?.strip_prefix(k)?.strip_prefix('=')).filter(|v| !v.is_empty()).map(String::from);
     Seen {
         ppid: p.ppid, started: p.started_at.unwrap_or(0), name: p.name.clone(), tty: crate::procs::tty(p.pid), exe: crate::procs::exe_path(p.pid),
         argv: crate::procs::argv(p.pid).unwrap_or_default(),
-        cgroup: std::fs::read_to_string(format!("/proc/{}/cgroup", p.pid)).unwrap_or_default().lines().find_map(|l| l.strip_prefix("0::").or_else(|| l.split_once(":name=systemd:").map(|x| x.1))).unwrap_or("").to_string(),
+        cgroup: cgroup(p.pid),
         // children inherit both: only the process with that pid is what was launched
         launched: get("GIO_LAUNCHED_DESKTOP_FILE").filter(|_| get("GIO_LAUNCHED_DESKTOP_FILE_PID") == Some(p.pid.to_string())),
         flatpak: get("FLATPAK_ID"),
     }
 }
 
+// ── the desktop session itself ───────────────────────────────────────
+/// The desktops' own programs. Names alone don't settle it: see `session`
+fn session_name(n: &str) -> bool {
+    matches!(n, "systemd" | "gnome-shell" | "mutter" | "plasmashell" | "ksmserver" | "plasma_session" | "Xorg" | "X" | "Xwayland" | "xwayland-satellite" | "cinnamon" | "muffin" | "marco" | "metacity" | "openbox"
+        | "xfwm4" | "xfdesktop" | "xfsettingsd" | "lxpanel" | "gala" | "wingpanel" | "sway" | "Hyprland" | "hyprland" | "river" | "labwc" | "wayfire" | "weston" | "niri" | "i3" | "bspwm" | "awesome" | "dwm" | "enlightenment")
+        || ["gnome-session", "gsd-", "kwin_", "kded", "startplasma", "xfce4-session", "xfce4-panel", "cinnamon-session", "mate-session", "mate-panel", "mate-settings-d", "lxsession", "lxqt-session", "lxqt-panel", "budgie-", "cosmic-comp", "cosmic-panel", "cosmic-session"].iter().any(|p| n.starts_with(p))
+}
+
+/// The units GNOME, Plasma and uwsm run the desktop in, and your systemd itself
+fn session_unit(cgroup: &str) -> bool {
+    cgroup.split('/').any(|p| p == "session.slice" || p == "init.scope" || p == "dbus.service" || p == "dbus-broker.service"
+        || ["org.gnome.Shell", "org.gnome.SettingsDaemon.", "gnome-session", "plasma-", "wayland-wm@", "xdg-desktop-portal"].iter().any(|x| p.starts_with(x)))
+}
+
+/// Is this listening socket the screen's? `wayland` and `x` are WAYLAND_DISPLAY and DISPLAY; with neither, any screen's is
+fn screen(path: &str, runtime: &str, wayland: Option<&str>, x: Option<&str>) -> bool {
+    let any = wayland.is_none() && x.is_none();
+    if let Some(n) = path.trim_start_matches('@').strip_prefix("/tmp/.X11-unix/X") {
+        return any || x.and_then(|x| x.strip_prefix(':').or(x.strip_prefix("unix:"))).is_some_and(|x| x.split('.').next() == Some(n));
+    }
+    let Some(n) = path.strip_prefix(runtime).and_then(|p| p.strip_prefix('/')) else { return wayland == Some(path) };
+    if any { n.starts_with("wayland-") } else { wayland.is_some_and(|w| w == n || w == path) }
+}
+
+/// The screen's sockets as /proc/<pid>/fd shows them. Reading the list wakes nobody: connecting would start Xwayland
+fn screens() -> Option<HashSet<String>> {
+    let var = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
+    let (runtime, w, x) = (var("XDG_RUNTIME_DIR").unwrap_or_else(|| format!("/run/user/{}", unsafe { libc::getuid() })), var("WAYLAND_DISPLAY"), var("DISPLAY"));
+    Some(String::from_utf8_lossy(&std::fs::read("/proc/net/unix").ok()?).lines().filter_map(|l| {
+        let f: Vec<&str> = l.split_whitespace().collect();
+        (u32::from_str_radix(f.get(3)?, 16).ok()? & 0x10000 != 0 && screen(f.get(7)?, &runtime, w.as_deref(), x.as_deref())).then(|| format!("socket:[{}]", f[6]))
+    }).collect())
+}
+
+/// Holds one of the screen's sockets; None when its files are closed to us
+fn holds(pid: i32, screens: Option<&HashSet<String>>) -> Option<bool> {
+    let files = std::fs::read_dir(format!("/proc/{pid}/fd")).ok()?;
+    let screens = screens?;
+    Some(files.flatten().filter_map(|e| std::fs::read_link(e.path()).ok()).any(|l| l.to_str().is_some_and(|l| screens.contains(l))))
+}
+
+/// The login's first process: logind's leader, or yours right under it (gdm's worker, sddm's helper, sshd are root's)
+fn leads(pid: i32, ppid: i32, cgroup: &str) -> bool {
+    let leader = |f: std::fs::DirEntry| std::fs::read_to_string(f.path()).is_ok_and(|t| t.lines().any(|l| l.strip_prefix("LEADER=").is_some_and(|p| p.parse() == Ok(pid))));
+    let login = cgroup.rsplit('/').next().is_some_and(|l| l.starts_with("session-") && l.ends_with(".scope"));
+    login && ppid > 1 && self::cgroup(ppid) == cgroup && crate::procs::read(ppid).is_some_and(|p| p.uid != unsafe { libc::getuid() })
+        || std::fs::read_dir("/run/systemd/sessions").into_iter().flatten().flatten().any(leader)
+}
+
+/// In a unit that was made for one app
+fn app_unit(cgroup: &str) -> bool { cgroup.rsplit('/').next().is_some_and(|l| ["app-", "snap."].iter().any(|x| l.starts_with(x))) }
+
+/// What the session runs as: ending it ends everything open. None when that can't be told
+fn verdict(s: &Seen, leads: bool, holds: Option<bool>) -> Option<bool> {
+    if s.session() || leads || holds == Some(true) { return Some(true); }
+    holds.or(app_unit(&s.cgroup).then_some(false))
+}
+
+fn session_among(pid: i32, screens: Option<&HashSet<String>>) -> Option<bool> {
+    let Some(p) = crate::procs::read(pid) else { return Some(false) }; // gone: whoever asks says so
+    let s = Seen { ppid: p.ppid, name: p.name, exe: crate::procs::exe_path(pid), argv: crate::procs::argv(pid).unwrap_or_default(), cgroup: cgroup(pid), ..Default::default() };
+    verdict(&s, leads(pid, s.ppid, &s.cgroup), holds(pid, screens))
+}
+
+pub(crate) fn session(pid: i32) -> Option<bool> { session_among(pid, screens().as_ref()) }
+
+pub(crate) const SESSION: &str = "That's part of your desktop session: ending it would close everything you have open";
+
+/// Before an app is ended: when it can't be told, the answer is no
+fn ends_no_session(pid: i32) -> ApiResult<()> {
+    match session(pid) {
+        Some(false) => Ok(()),
+        Some(true) => Err(ApiErr::bad(SESSION)),
+        None => Err(ApiErr::bad("Hunt can't tell whether your desktop session runs in it, so it leaves it alone")),
+    }
+}
+
+// ── processes to apps ────────────────────────────────────────────────
 #[derive(Debug, PartialEq)]
 struct Group { app: usize, main: i32, /** its processes, and whether each is its own */ pids: Vec<(i32, bool)> }
 
+/// What's above it, nearest first
+fn above(seen: &BTreeMap<i32, Seen>, pid: i32) -> impl Iterator<Item = i32> + '_ {
+    std::iter::successors(seen.get(&pid).map(|s| s.ppid), |p| seen.get(p).map(|s| s.ppid)).take(64).take_while(|p| seen.contains_key(p))
+}
+
 fn group(known: &Known, seen: &BTreeMap<i32, Seen>) -> Vec<Group> {
-    // a unit of the app's own holds nothing else, so what lost its parent there is still the app's
     fn own_unit(s: &Seen) -> Option<&str> { let l = s.cgroup.rsplit('/').next()?; ["app-", "snap.", "dbus-"].iter().any(|x| l.starts_with(x)).then_some(s.cgroup.as_str()) }
-    let mut is: HashMap<i32, usize> = seen.iter().filter_map(|(&pid, s)| {
-        s.launched.as_deref().and_then(|f| known.files.get(f).or_else(|| known.ids.get(basename(f).trim_end_matches(".desktop"))).copied())
+    let mut oldest: Vec<i32> = seen.iter().filter(|(_, s)| !s.session()).map(|(p, _)| *p).collect();
+    oldest.sort_by_key(|p| (seen[p].started, *p));
+    let mut is: HashMap<i32, usize> = HashMap::new();
+    let mut helpers = HashSet::new(); // known by their folder alone
+    for &pid in &oldest {
+        let s = &seen[&pid];
+        let i = s.launched.as_deref().and_then(|f| known.files.get(f).or_else(|| known.ids.get(basename(f).trim_end_matches(".desktop"))).copied())
             .or_else(|| known.ids.get(s.flatpak.as_deref()?).copied())
+            // a browser's tabs belong to the web app that opened them, whatever their arguments say
+            .or_else(|| is.get(&s.ppid).copied().filter(|_| s.same(&seen[&s.ppid])))
             .or_else(|| known.program(s.exe.as_deref(), &s.argv))
-            .map(|i| (pid, i))
-    }).collect();
-    // the unit speaks for a process only when nothing above it in there is known: an app opened from a
-    // terminal's shell, and all it starts, stay in the terminal's unit
-    let by_unit: Vec<(i32, usize)> = seen.iter().filter_map(|(&pid, s)| {
-        let i = s.cgroup.rsplit('/').find_map(|part| known.unit(part))?;
-        let mut cur = pid;
-        for _ in 0..64 {
-            let Some(x) = seen.get(&cur).filter(|x| x.cgroup == s.cgroup) else { break };
-            if is.contains_key(&cur) { return None; }
-            cur = x.ppid;
-        }
-        Some((pid, i))
+            .or_else(|| {
+                if above(seen, pid).any(|p| is.get(&p).is_some_and(|&i| known.part(s, i))) { return None; }
+                known.folder(s).inspect(|_| { helpers.insert(pid); })
+            });
+        if let Some(i) = i { is.insert(pid, i); }
+    }
+    // the unit speaks for a process only when that goes by the app's name, and nothing above it in there is
+    // known: what outlives a terminal in its unit, like a tmux server, is not the terminal
+    let by_unit: Vec<(i32, usize)> = oldest.iter().filter_map(|&pid| {
+        let s = &seen[&pid];
+        let i = s.cgroup.rsplit('/').find_map(|part| known.unit(part)).filter(|&i| known.part(s, i))?;
+        let known_above = is.contains_key(&pid) || above(seen, pid).take_while(|p| seen[p].cgroup == s.cgroup).any(|p| is.contains_key(&p));
+        (!known_above).then_some((pid, i))
     }).collect();
     is.extend(by_unit);
     // the furthest process up that is the same app, with no other app between
-    let top = |pid: i32| {
-        let (mut top, mut cur) = (pid, seen[&pid].ppid);
-        for _ in 0..64 {
-            let Some(s) = seen.get(&cur) else { break };
-            match is.get(&cur) { Some(i) if *i == is[&pid] => top = cur, Some(_) => break, None => {} }
-            cur = s.ppid;
-        }
-        top
-    };
+    let top = |pid: i32| above(seen, pid).take_while(|p| is.get(p).is_none_or(|i| *i == is[&pid])).filter(|p| is.contains_key(p)).last().unwrap_or(pid);
     // one unit is one copy of the app, whatever lost its parent in it
     let mut units: HashMap<(usize, &str), i32> = HashMap::new();
     let mut tops: HashMap<i32, i32> = HashMap::new();
-    let mut sorted: Vec<i32> = is.keys().copied().collect();
-    sorted.sort_by_key(|p| (seen[p].started, *p));
-    for pid in sorted {
+    for &pid in oldest.iter().filter(|p| is.contains_key(p)) {
         let t = top(pid);
         // but not a terminal's, where any app may have been opened
         let mine = |u: &&str| known.unit(basename(u)) == Some(is[&pid]);
         let t = match own_unit(&seen[&t]).filter(mine) { Some(u) => *units.entry((is[&pid], u)).or_insert(t), None => t };
+        // a helper that lost its parent goes with the copy that was there first. Another run of the same program is another copy
+        let first = || oldest.iter().copied().find(|p| tops.get(p) == Some(p) && is[p] == is[&pid] && seen[p].path() != seen[&t].path());
+        let t = if helpers.contains(&t) && t == pid { first().unwrap_or(t) } else { *tops.get(&t).unwrap_or(&t) };
         tops.insert(pid, t);
     }
     let mut members: BTreeMap<i32, Vec<i32>> = BTreeMap::new();
     for (&pid, s) in seen {
-        let mut cur = pid;
-        let mut of = None;
-        for _ in 0..64 {
-            if let Some(t) = tops.get(&cur) { of = Some(*t); break; }
-            match seen.get(&cur) { Some(s) => cur = s.ppid, None => break }
-        }
-        let of = of.or_else(|| { let u = own_unit(s)?; units.iter().find(|((_, x), _)| *x == u).map(|(_, t)| *t) });
+        let of = std::iter::once(pid).chain(above(seen, pid)).find_map(|p| tops.get(&p).copied())
+            .or_else(|| { let u = own_unit(s)?; units.iter().find(|((_, x), _)| *x == u).map(|(_, t)| *t) });
         if let Some(t) = of { members.entry(t).or_default().push(pid); }
     }
-    members.into_iter().map(|(t, pids)| {
-        // a sandbox's or a wrapper's own processes come first and are not what to ask to quit
-        let main = pids.iter().copied().filter(|p| !launcher(&seen[p].name) || is.get(p).is_some_and(|&i| known.program(seen[p].exe.as_deref(), &seen[p].argv) == Some(i)))
-            .min_by_key(|p| (seen[p].started, *p)).unwrap_or(t);
-        let tty = seen[&main].tty;
-        let own = |pid: i32| {
-            let mut cur = pid;
-            for _ in 0..64 {
-                if cur == main { return true; }
-                let Some(s) = seen.get(&cur).filter(|_| pids.contains(&cur)) else { return true };
-                if s.tty != 0 && s.tty != tty { return false; }
-                cur = s.ppid;
-            }
-            true
-        };
-        Group { app: is[&t], main, pids: pids.iter().map(|&p| (p, own(p))).collect() }
+    members.into_iter().filter_map(|(t, mut pids)| {
+        let app = is[&t];
+        pids.sort_by_key(|p| (seen[p].started, *p));
+        // what the menu started, or the first process up. Inside its sandbox or start script, the program that runs there
+        let start = pids.iter().copied().find(|p| seen[p].launched.is_some() && is.get(p) == Some(&app)).unwrap_or(t);
+        let inside = |skip: fn(&str) -> bool| pids.iter().copied().find(|p| !skip(seen[p].called()) && seen[p].tty == seen[&start].tty
+            && (known.part(&seen[p], app) || seen[p].flatpak.as_deref() == Some(known.list[app].id.as_str())));
+        let main = if !wrapper(seen[&start].called()) { start } else { inside(wrapper).or_else(|| inside(sandbox)).unwrap_or(start) };
+        if seen[&main].called().contains("crashpad") { return None; } // left by an app that's gone
+        let folder = seen[&main].path().filter(|p| !launcher(basename(p))).and_then(|p| install(Path::new(p)));
+        let own = |pid: i32| std::iter::once(pid).chain(above(seen, pid)).take_while(|p| pids.contains(p)).collect::<Vec<_>>().split_inclusive(|p| *p == main).next().unwrap_or_default().iter().all(|p| {
+            let s = &seen[p];
+            *p == main || !s.session() && (s.tty == 0 || s.tty == seen[&main].tty)
+                && (known.part(s, app) || s.same(&seen[&main]) || folder.as_ref().is_some_and(|f| s.path().is_some_and(|p| Path::new(p).starts_with(f))))
+        });
+        let mut pids: Vec<(i32, bool)> = pids.iter().map(|&p| (p, own(p))).collect();
+        pids.sort();
+        Some(Group { app, main, pids })
     }).collect()
 }
 
@@ -404,7 +559,10 @@ impl Apps {
         let mine = unsafe { libc::getuid() };
         let groups = { let (d, t) = (desktops.clone(), t.clone()); tokio::task::spawn_blocking(move || {
             let seen = t.values().filter(|p| p.uid == mine).map(|p| (p.pid, look(p))).collect();
-            group(&Known::new(&d), &seen)
+            let screens = screens();
+            let mut groups = group(&Known::new(&d), &seen);
+            groups.retain(|g| session_among(g.main, screens.as_ref()) == Some(false));
+            groups
         }).await.map_err(|e| ApiErr::new(500, e.to_string()))? };
         let home = home().to_string_lossy().into_owned();
         let mut out = vec![];
@@ -463,13 +621,13 @@ impl Apps {
         }
     }
 
-    /// SIGTERM: no desktop has a way to ask every app to quit
+    /// SIGTERM: no desktop has a way to ask every app to quit, and none lets another program close its windows on Wayland
     async fn quit(&self, c: &Ctx, selection: ProcessSelection, restart: bool) -> ApiResult<Value> {
         let pid = selection.pid()?;
         let a = self.app(c, pid).await?;
+        ends_no_session(pid)?;
         if restart && on_path("gio").is_none() { return Err(ApiErr::bad("Hunt opens apps with gio, which isn't installed here")); }
         crate::procs::signal_selected(pid, selection.started.or(a["startedAt"].as_i64()), libc::SIGTERM)?;
-        if !restart { return Ok(json!({})); }
         let started = a["startedAt"].as_i64();
         let gone = || crate::procs::read(pid).and_then(|p| p.started).map(|s| s as i64 * 1000) != started;
         for _ in 0..40 {
@@ -477,6 +635,7 @@ impl Apps {
             tokio::time::sleep(std::time::Duration::from_millis(250)).await;
         }
         if !gone() { return Err(ApiErr::new(409, format!("{} is still running", a["name"].as_str().unwrap_or("")))); }
+        if !restart { return Ok(json!({})); }
         let file = a["file"].as_str().unwrap_or("").to_string();
         let opened = tokio::task::spawn_blocking(move || start("gio", &["launch", &file]).and_then(|mut o| o.wait())).await;
         if !matches!(opened, Ok(Ok(s)) if s.success()) { return Err(ApiErr::new(500, "It quit, and didn't open again")); }
@@ -486,6 +645,7 @@ impl Apps {
     async fn force_quit(&self, c: &Ctx, selection: ProcessSelection) -> ApiResult<Value> {
         let main = selection.pid()?;
         let a = self.app(c, main).await?;
+        ends_no_session(main)?;
         crate::procs::signal_selected(main, selection.started.or(a["startedAt"].as_i64()), libc::SIGKILL)?;
         for row in a["processes"].as_array().into_iter().flatten().filter(|row| row["own"] == true) {
             let Some(pid) = pid_of(&row["pid"]).filter(|p| *p != main) else { continue };
@@ -499,6 +659,8 @@ impl Apps {
         let pid = selection.pid()?;
         let row = self.fresh(c, |apps| apps.iter().flat_map(|a| a["processes"].as_array().into_iter().flatten()).find(|row| row["pid"] == pid.to_string()).cloned()).await
             .ok_or_else(|| ApiErr::gone("That process is gone"))?;
+        // signal_selected refuses what is surely the session's; for an app's main process, a doubt is enough
+        if self.last.lock().unwrap().iter().any(|a| a["pid"] == row["pid"]) { ends_no_session(pid)?; }
         let sig = if selection.force.unwrap_or(false) { libc::SIGKILL } else { libc::SIGTERM };
         crate::procs::signal_selected(pid, selection.started.or(row["startedAt"].as_i64()), sig).map(|()| json!({}))
     }
@@ -591,6 +753,129 @@ mod tests {
         // started from a menu: the pid GLib names, whatever the program is called
         seen.get_mut(&12).unwrap().launched = Some("/usr/share/applications/web.desktop".into());
         assert!(group(&k, &seen).contains(&g(1, 12, &[(12, true)])));
+    }
+
+    fn table(rows: &[(i32, i32, &str, &[&str], i32, &str)]) -> BTreeMap<i32, Seen> {
+        rows.iter().map(|&(pid, ppid, exe, argv, tty, cgroup)| (pid, Seen {
+            ppid, started: pid as i64, name: basename(exe).into(), tty, exe: Some(exe.into()), cgroup: format!("/user.slice/user-1000.slice/user@1000.service/{cgroup}"),
+            argv: if argv.is_empty() { vec![exe.into()] } else { argv.iter().map(|a| a.to_string()).collect() }, ..Default::default()
+        })).collect()
+    }
+    /// each row: the app, its main process, its own processes, what else is listed
+    fn rows(list: &[Desktop], seen: &BTreeMap<i32, Seen>) -> Vec<(String, i32, Vec<i32>, Vec<i32>)> {
+        let of = |g: &Group, own: bool| g.pids.iter().filter(|p| p.1 == own).map(|p| p.0).collect::<Vec<_>>();
+        group(&Known::new(list), seen).iter().map(|g| (list[g.app].id.clone(), g.main, of(g, true), of(g, false))).collect()
+    }
+
+    #[test]
+    fn the_desktop_itself_is_no_app() {
+        let list = [d("org.gnome.Shell", "/usr/bin/gnome-shell", &[], false), d("org.kde.plasmashell", "/usr/bin/plasmashell", &[], false), d("org.freedesktop.Xwayland", "/usr/bin/Xwayland", &[], false), d("own-wm", "/usr/bin/own-wm", &[], true), d("web", "/opt/web/web", &[], true)];
+        let seen = table(&[
+            (10, 2, "/usr/bin/gnome-shell", &[], 0, "session.slice/org.gnome.Shell@wayland.service"), (11, 10, "/usr/bin/Xwayland", &[], 0, "session.slice/org.gnome.Shell@wayland.service"),
+            (12, 2, "/usr/bin/plasmashell", &[], 0, "session.slice/plasma-plasmashell.service"), (13, 2, "/usr/bin/own-wm", &[], 0, "session.slice/own.service"),
+            (14, 2, "/usr/bin/gnome-shell", &[], 0, "app.slice/app-x-1.scope"), (15, 10, "/opt/web/web", &[], 0, "app.slice/app-gnome-web-15.scope"),
+        ]);
+        assert_eq!(rows(&list, &seen), [("web".to_string(), 15, vec![15], vec![])]);
+    }
+
+    #[test]
+    fn what_outlives_a_terminal_in_its_unit_is_not_the_terminal() {
+        let list = [d("kitty", "/usr/bin/kitty", &[], true), d("org.gnome.Terminal", "/usr/bin/gnome-terminal", &[], true)];
+        let mut seen = table(&[
+            (10, 2, "/usr/bin/kitty", &[], 0, "app.slice/app-gnome-kitty-10.scope"), (11, 10, "/usr/bin/bash", &[], 5, "app.slice/app-gnome-kitty-10.scope"),
+            (12, 2, "/usr/bin/tmux", &["tmux", "new"], 0, "app.slice/app-gnome-kitty-10.scope"), (13, 12, "/usr/bin/vim", &[], 6, "app.slice/app-gnome-kitty-10.scope"),
+            (20, 2, "/usr/libexec/gnome-terminal-server", &[], 0, "app.slice/app-org.gnome.Terminal.slice/gnome-terminal-server.service"), (21, 20, "/usr/bin/bash", &[], 7, "app.slice/app-org.gnome.Terminal.slice/vte-spawn-1.scope"),
+            (22, 2, "/usr/bin/tmux", &["tmux", "new"], 0, "app.slice/app-org.gnome.Terminal.slice/vte-spawn-1.scope"), (23, 2, "/usr/bin/node", &["node", "server.js"], 0, "app.slice/app-org.gnome.Terminal.slice/vte-spawn-1.scope"),
+        ]);
+        assert_eq!(rows(&list, &seen), [("kitty".to_string(), 10, vec![10], vec![11, 12, 13]), ("org.gnome.Terminal".to_string(), 20, vec![20], vec![21])]);
+        seen.remove(&10); // closed: tmux doesn't become it
+        assert_eq!(rows(&list, &seen).iter().map(|r| r.1).collect::<Vec<_>>(), [20]);
+    }
+
+    #[test]
+    fn quit_reaches_the_app_and_not_its_helper() {
+        let mut pak = d("org.x.Pak", "/usr/bin/flatpak", &["run", "org.x.Pak"], true);
+        pak.file = "/var/lib/flatpak/exports/share/applications/org.x.Pak.desktop".into();
+        let list = [d("goland", "/opt/goland/bin/goland", &[], true), d("old-ide", "/opt/old/bin/ide.sh", &[], true), pak, d("google-chrome", "/opt/google/chrome/google-chrome", &[], true)];
+        let mut seen = table(&[
+            (10, 2, "/opt/goland/bin/goland", &[], 0, "app.slice/app-gnome-goland-10.scope"), (11, 10, "/opt/goland/bin/fsnotifier", &[], 0, "app.slice/app-gnome-goland-10.scope"),
+            (20, 2, "/usr/bin/bash", &["/bin/sh", "/opt/old/bin/ide.sh"], 0, "app.slice/app-gnome-old\\x2dide-20.scope"), (21, 20, "/opt/old/jbr/bin/java", &["/opt/old/jbr/bin/java", "Main"], 0, "app.slice/app-gnome-old\\x2dide-20.scope"),
+            (22, 21, "/opt/old/bin/fsnotifier", &[], 0, "app.slice/app-gnome-old\\x2dide-20.scope"),
+            (30, 2, "/usr/bin/bwrap", &[], 0, "app.slice/app-flatpak-org.x.Pak-30.scope"), (31, 30, "/usr/bin/bwrap", &[], 0, "app.slice/app-flatpak-org.x.Pak-30.scope"), (32, 31, "/usr/bin/python3.12", &["python3", "/app/bin/pak"], 0, "app.slice/app-flatpak-org.x.Pak-30.scope"),
+        ]);
+        for (pid, f) in [(10, 0), (20, 1), (30, 2)] { seen.get_mut(&pid).unwrap().launched = Some(list[f].file.clone()); }
+        for pid in [31, 32] { seen.get_mut(&pid).unwrap().flatpak = Some("org.x.Pak".into()); }
+        assert_eq!(rows(&list, &seen), [("goland".to_string(), 10, vec![10, 11], vec![]), ("old-ide".to_string(), 21, vec![20, 21, 22], vec![]), ("org.x.Pak".to_string(), 32, vec![30, 31, 32], vec![])]);
+        for (name, yes) in [("java", true), ("python3.12", true), ("goland", false), ("google-chrome", false), ("nodemon", false), ("rubymine", false)] { assert_eq!(launcher(name), yes, "{name}"); }
+    }
+
+    #[test]
+    fn apps_started_without_a_unit_are_known_by_their_folder() {
+        let list = [d("goland", "/opt/goland/bin/goland", &[], true), d("google-chrome", "/opt/google/chrome/google-chrome", &[], true), d("mail", "/opt/google/chrome/google-chrome", &["--app-id=m"], true)];
+        let mut seen = table(&[
+            (10, 9, "/opt/goland/bin/goland", &[], 3, "session.scope"), (20, 9, "/opt/google/chrome/chrome", &[], 0, "session.scope"), (21, 1, "/opt/google/chrome/chrome_crashpad_handler", &[], 0, "session.scope"),
+            (22, 20, "/opt/google/chrome/chrome", &["/opt/google/chrome/chrome --type=renderer --x"], 0, "session.scope"), (30, 9, "/opt/google/chrome/chrome", &["/opt/google/chrome/chrome", "--app-id=m"], 0, "session.scope"),
+            (31, 30, "/opt/google/chrome/chrome", &["/opt/google/chrome/chrome", "--type=renderer"], 0, "session.scope"),
+        ]);
+        seen.get_mut(&22).unwrap().exe = None; // a tab's is closed to others
+        assert_eq!(rows(&list, &seen), [("goland".to_string(), 10, vec![10], vec![]), ("google-chrome".to_string(), 20, vec![20, 21, 22], vec![]), ("mail".to_string(), 30, vec![30, 31], vec![])]);
+    }
+
+    #[test]
+    fn a_program_opened_from_an_app_is_not_a_part_of_it() {
+        let list = [d("org.gnome.Nautilus", "/usr/bin/nautilus", &[], true), d("ulauncher", "/usr/bin/ulauncher", &[], true)];
+        let seen = table(&[
+            (10, 2, "/usr/bin/nautilus", &[], 0, "app.slice/dbus-:1.2-org.gnome.Nautilus@0.service"), (11, 10, "/tmp/.mount_Kdenl/AppRun", &[], 0, "app.slice/dbus-:1.2-org.gnome.Nautilus@0.service"),
+            (12, 11, "/tmp/.mount_Kdenl/usr/bin/kdenlive", &[], 0, "app.slice/dbus-:1.2-org.gnome.Nautilus@0.service"), (13, 2, "/usr/bin/vlc", &[], 0, "app.slice/dbus-:1.2-org.gnome.Nautilus@0.service"),
+            (20, 2, "/usr/bin/python3.12", &["/usr/bin/python3", "/usr/bin/ulauncher"], 0, "app.slice/app-ulauncher@autostart.service"), (21, 20, "/usr/bin/python3.12", &["python3", "/home/me/bin/notes.py"], 0, "app.slice/app-ulauncher@autostart.service"),
+            (22, 20, "/usr/bin/python3.12", &["/usr/bin/python3", "-c", "from multiprocessing.spawn import x"], 0, "app.slice/app-ulauncher@autostart.service"),
+        ]);
+        assert_eq!(rows(&list, &seen), [("org.gnome.Nautilus".to_string(), 10, vec![10], vec![11, 12, 13]), ("ulauncher".to_string(), 20, vec![20, 22], vec![21])]);
+    }
+
+    #[test]
+    fn an_entry_that_starts_false_is_not_every_cat_and_sleep() {
+        let list = [d("agent", "/usr/bin/false", &[], false)];
+        let exe = |n: &str| std::fs::canonicalize(format!("/usr/bin/{n}")).unwrap().to_string_lossy().into_owned();
+        let (cat, sleep) = (exe("cat"), exe("sleep"));
+        assert_eq!(rows(&list, &table(&[(10, 2, &cat, &["cat"], 0, "session.scope"), (11, 2, &sleep, &["sleep", "9"], 0, "session.scope")])), []);
+    }
+
+    #[test]
+    fn a_folder_many_programs_share_is_nobodys() {
+        for (exe, dir) in [("/opt/x/bin/x", Some("/opt/x")), ("/usr/lib/x/x", Some("/usr/lib/x")), ("/opt/google/chrome/chrome", Some("/opt/google/chrome")), ("/snap/code/12/usr/share/code/code", Some("/snap/code")), ("/app/bin/x", Some("/app")), ("/tmp/.mount_X1/AppRun", Some("/tmp/.mount_X1")),
+            ("/usr/bin/x", None), ("/usr/local/bin/x", None), ("/usr/libexec/x", None), ("/usr/lib/x86_64-linux-gnu/x", None), ("/opt/x", None), ("/opt/bin/x", None), ("/snap/bin/x", None), ("/bin/x", None), ("/tmp/x", None), ("/home/me/x", None), ("/home/me/Apps/x", None)] {
+            assert_eq!(install(Path::new(exe)), dir.map(PathBuf::from), "{exe}");
+        }
+        assert_eq!([home().join("bin/x"), home().join(".local/bin/x"), home().join("Downloads/x")].map(|p| install(&p)), [None, None, None]);
+    }
+
+    #[test]
+    fn the_session_is_told_by_name_unit_login_or_screen_and_a_doubt_is_no() {
+        let s = |exe: &str, cgroup: &str| Seen { name: basename(exe).into(), exe: Some(exe.into()), cgroup: cgroup.into(), ..Default::default() };
+        let app = "/user.slice/user-1000.slice/user@1000.service/app.slice/app-gnome-x-1.scope";
+        for exe in ["/usr/bin/gnome-shell", "/usr/bin/kwin_wayland", "/usr/bin/plasmashell", "/usr/bin/Xwayland", "/usr/libexec/gnome-session-binary"] { assert_eq!(verdict(&s(exe, app), false, Some(false)), Some(true), "{exe}"); }
+        for unit in ["session.slice/org.gnome.Shell@wayland.service", "session.slice/plasma-kwin_wayland.service", "app.slice/org.gnome.Shell@x11.service", "init.scope"] { assert_eq!(verdict(&s("/opt/x", &format!("/user@1000.service/{unit}")), false, Some(false)), Some(true), "{unit}"); }
+        assert_eq!(verdict(&s("/opt/x", "/user.slice/session-2.scope"), true, Some(false)), Some(true), "the login's first process");
+        assert_eq!(verdict(&s("/opt/x", app), false, Some(true)), Some(true), "holds the screen's socket");
+        assert_eq!([verdict(&s("/opt/x", "/user.slice/session-2.scope"), false, Some(false)), verdict(&s("/opt/x", app), false, None)], [Some(false); 2]);
+        assert_eq!(verdict(&s("/opt/x", "/user.slice/session-2.scope"), false, None), None);
+        for exe in ["/usr/bin/gnome-shell-extension-prefs", "/usr/bin/gnome-text-editor", "/usr/bin/kate"] { assert_eq!(verdict(&s(exe, app), false, Some(false)), Some(false), "{exe}"); }
+    }
+
+    #[test]
+    fn the_screens_sockets() {
+        let r = "/run/user/1000";
+        let is = |p: &str, w: Option<&str>, x: Option<&str>| screen(p, r, w, x);
+        assert!(is("/run/user/1000/wayland-0", Some("wayland-0"), Some(":0")) && is("@/tmp/.X11-unix/X0", Some("wayland-0"), Some(":0")) && is("/tmp/.X11-unix/X1", None, Some(":1.0")) && is("/x/way", Some("/x/way"), None));
+        assert!(!is("/run/user/1000/wayland-1", Some("wayland-0"), None) && !is("/tmp/.X11-unix/X10", None, Some(":1")) && !is("/run/user/1000/bus", None, None) && !is("/tmp/.X11-unix/X10", None, Some("localhost:10.0")));
+        assert!(is("/run/user/1000/wayland-1", None, None) && is("@/tmp/.X11-unix/X7", None, None), "no screen of our own: any");
+        // a real one: this process listens as a screen would
+        let dir = tempfile::tempdir().unwrap();
+        let _held = std::os::unix::net::UnixListener::bind(dir.path().join("s")).unwrap();
+        let inode = std::fs::read_to_string("/proc/net/unix").unwrap().lines().find(|l| l.ends_with(dir.path().join("s").to_str().unwrap())).unwrap().split_whitespace().nth(6).unwrap().to_string();
+        let me = std::process::id() as i32;
+        assert_eq!([holds(me, Some(&HashSet::from([format!("socket:[{inode}]")]))), holds(me, Some(&HashSet::new())), holds(me, None)], [Some(true), Some(false), None]);
     }
 
     #[test]
