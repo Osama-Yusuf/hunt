@@ -12,26 +12,36 @@ type Swaps = &'static [(&'static str, &'static [(&'static str, &'static str)])];
 /// Lines left out of a file: every line that holds the text
 const DROP: Drops = &[
     ("public/index.html", &[
-        r#"data-tab="apps""#, r#"data-tab="coding""#, r#"data-tab="machines""#, r#"data-tab="storage""#,
+        r#"data-tab="apps""#, r#"data-tab="machines""#, r#"data-tab="storage""#,
         r#"<button data-pane="disk">"#, r#"<button data-pane="alerts">"#, r#"src="/js/alerts.js""#, r#"<button data-pane="editor">"#, r#"<button data-pane="agents">"#,
         r#"src="/js/views/app-market.js""#, r#"src="/js/views/clusters.js""#, "document.documentElement.classList.add('app')", // room for the Mac's window buttons
         "0.05% CPU", // measured on a Mac
         "Ask Hunt about this Mac", "Turn a discovered pattern", "Ask an agent about the selection",
     ]),
-    ("js/tabprefs.js", &["{ id: 'apps'", "{ id: 'coding'", "{ id: 'machines'", "{ id: 'storage'"]),
+    ("js/tabprefs.js", &["{ id: 'apps'", "{ id: 'machines'", "{ id: 'storage'"]),
     ("js/shortcuts.js", &["cmd: 'ask'"]),
     ("js/settings.js", &["  loadAgentModels();"]),
     ("js/views/containers.js", &["act: ['Browse apps', 'AppMarket.open()'],"]),
     ("js/views/vitals.js", &["net: { label: 'Network'"]),
+    ("js/views/coding.js", &[r#"'<div class="actions-divider"></div>',"#]), // what's above it is hidden
 ];
 
 /// Sessions on Windows are tmux's inside WSL, so without a distribution there is no such tab
 const NO_SESSIONS: Drops = &[("public/index.html", &[r#"data-tab="sessions""#, "Click a <b>session</b>"]), ("js/tabprefs.js", &["{ id: 'sessions'"])];
 
+/// With one, agents may run inside it, where Hunt doesn't look yet
+const WSL: Swaps = &[
+    ("js/views/coding.js", &[("ports and whether it needs you.'", "ports and whether it needs you. Agents inside WSL aren\\'t shown yet.'")]),
+    ("js/views/home.js", &[
+        ("agents. Nothing needs you.`", "agents. Nothing needs you. Agents inside WSL aren't shown yet.`"),
+        ("<label>Agents · servers</label>", r#"<label title="Agents inside WSL aren't counted yet">Agents · servers</label>"#),
+    ]),
+];
+
 /// Text changed in one file
 const SWAP: Swaps = &[
     ("public/index.html", &[
-        ("Switch within a tab: grouping, multiplexer, Containers/Images, app kind, agent state", "Switch within a tab: grouping, Containers/Images"),
+        ("Switch within a tab: grouping, multiplexer, Containers/Images, app kind, agent state", "Switch within a tab: grouping, Containers/Images, agent state"),
         ("(also &#8997;[ &#8997;], or &#8963;1 &ndash; &#8963;<span data-k8s-n>9</span>)", "(also Alt [ Alt ])"),
         ("Hold &#8984; &#8997; &#8963;", "Hold Ctrl or Alt"),
         ("to copy it, right-click to open a terminal there.", "to copy it."),
@@ -45,7 +55,7 @@ const SWAP: Swaps = &[
         ("menu.querySelector('button')?.focus()", "shownIn(menu, 'button')[0]?.focus()"),
     ]),
     ("js/keys.js", &[("{ Meta: 'meta', Alt: 'alt', Control: 'ctrl' }", "{ Control: 'meta', Alt: 'alt' }")]),
-    ("js/onboarding.js", &[(", ['coding', 'coding agents']", ""), (", ['apps', 'apps open']", "")]),
+    ("js/onboarding.js", &[(", ['apps', 'apps open']", "")]),
     ("js/tabprefs.js", &[("Docker containers and Kubernetes", "Docker and Podman containers, and Kubernetes")]),
     ("js/views/containers.js", &[
         (", act: ['Browse apps', 'AppMarket.open()']", ""),
@@ -56,16 +66,17 @@ const SWAP: Swaps = &[
         ("Resource group  ⌃1–${KGROUPS.length}  ", "Resource group  "),
         ("docker compose pull && up -d`", "docker compose up -d --pull always`"),
     ]),
+    ("js/views/coding.js", &[
+        (", ['worktrees', 'Worktrees']", ""),
+        ("return !!w?.app;", "return false;"), // no window to jump to on every desktop
+        ("return 'no terminal';", "return w.detached ? 'no terminal' : 'terminal unknown';"),
+        ("!canJump(a) && !a.where?.background &&", "a.where?.detached &&"),
+    ]),
     ("js/history.js", &[(r#" oncontextmenu="event.preventDefault();openTerminal(this.dataset.path)""#, ""), (" · Right-click to open terminal", "")]),
     ("js/views/servers.js", &[
         (r#"'oncontextmenu="event.preventDefault();openTerminal(this.dataset.path)"', 'Click to copy \u00B7 Right-click to open terminal'"#, "'', 'Click to copy'"),
     ]),
     ("js/views/home.js", &[
-        ("<label>Agents · servers</label>", "<label>Servers</label>"),
-        ("value(agents, v.agents || 0, ` agents · ${v.servers || 0} servers`)", "value(agents, v.servers || 0, ' running')"),
-        ("servers and ${v.agents || 0} agents. Nothing", "servers. Nothing"),
-        ("`servers + agents: ${", "`servers: ${"), ("'servers + agents: '", "'servers: '"),
-        ("Your servers and coding agents, including", "Your servers, including"),
         ("enableTile(net, 'net', !!network)", "enableTile(net, 'net', false)"),
         ("Click for who's using it", "The interface that reaches the internet"),
     ]),
@@ -94,6 +105,7 @@ const LINUX_DROP: Drops = &[
 const LINUX: Swaps = &[
     ("public/index.html", &[("Scheduled jobs: launchd and cron", "Scheduled jobs: systemd and cron")]),
     ("js/tabprefs.js", &[("tmux, Zellij, screen, Herdr, Rex · in Ghostty, iTerm2 and more", "tmux, Zellij, screen and herdr, attached or not"), ("Scheduled jobs: launchd and cron", "Scheduled jobs: systemd and cron")]),
+    ("js/views/coding.js", &[("'Claude Code sessions can be resumed later", "'Servers its tools started may keep running. Claude Code sessions can be resumed later")]),
     ("js/views/sessions.js", &[
         ("[['Get tmux', 'brew install tmux'], ['Or Zellij', 'brew install zellij']]", "[]"),
         ("Install a terminal multiplexer and its sessions show up here", "Install tmux, Zellij or screen and its sessions show up here"),
@@ -202,6 +214,8 @@ const WINDOWS: Swaps = &[
          "[...d.muxes.filter(m => m.error).map(m => `${m.label} gave an error: ${m.error}`), ...d.muxes.filter(m => !m.available).map(m => `tmux isn't installed in ${m.mux.slice(5)}.`), 'tmux sessions inside WSL show up here, attached or not, while their distribution runs. Hunt never starts one that is stopped.'].join(' ')"),
     ]),
     ("public/index.html", &[("Scheduled jobs: launchd and cron", "Scheduled tasks"), ("Type <b>orphan</b> or <b>idle</b> in search", "Type <b>idle</b> in search"), ("CPU, memory, disk and", "CPU, memory and")]),
+    ("js/views/coding.js", &[("'Claude Code sessions can be resumed later", "'Windows ends an agent at once, with the servers and shells it started. A window it opened can close too, so save your work there first. Claude Code sessions can be resumed later"),
+        ("`cd ${HuntRow.shq(a.cwd)} && claude --resume ${HuntRow.shq(a.sessionId)}`", "`Set-Location -LiteralPath '${(a.cwd || '.').replaceAll(\"'\", \"''\")}'; claude --resume '${a.sessionId.replaceAll(\"'\", \"''\")}'`")]), // PowerShell's own
     ("js/views/servers.js", &[("['none', 'project', 'session']", "['none', 'project']")]),
     ("js/views/home.js", &[
         ("The whole Mac, like Activity Monitor's CPU load.", "The whole computer, all cores together."),
@@ -231,11 +245,11 @@ const WORDS: &[(&str, &str)] = &[
 
 /// Buttons and rows for what isn't here yet, inside markup too long to take out line by line
 const HIDE: &str = "#orbBtn, #usageReveal, #updateCheck, #autoUpdateRow, .settings-row:has(#rexHintToggle), .settings-row:has(#netAlwaysToggle), .settings-row:has(#notificationsToggle), \
-    .ob-tile[data-free], #homeView .hagents, [onclick^=\"openEditor(\"], .actions-menu [onclick^=\"openTerminal(\"], [onclick^=\"startServer(\"], [onclick^=\"HuntRuns.\"], \
+    .ob-tile[data-free], [onclick^=\"openEditor(\"], .actions-menu [onclick^=\"openTerminal(\"], [onclick^=\"startServer(\"], [onclick^=\"HuntRuns.\"], \
     [onclick^=\"HuntViews.containers.locate(\"], [onclick^=\"HuntViews.containers.openCompose(\"]";
 /// Windows has no SIGHUP, can't show where a process writes, and has one way to end it
 const HIDE_WINDOWS: &str = ", [onclick^=\"restartProcess(\"], [onclick^=\"openLogs(\"], .tp-proc button.danger, .actions-menu [onclick^=\"HuntViews.vitals.killGroup\"][onclick$=\",true)\"], \
-    .jobs-recipes, .jc-card:not([data-tpl=\"custom\"]):not([data-tpl=\"script\"]), .jc-browse, .jc-envbox, .jc-logbox, [data-try], [data-preview]";
+    .jobs-recipes, .jc-card:not([data-tpl=\"custom\"]):not([data-tpl=\"script\"]), .jc-browse, .jc-envbox, .jc-logbox, [data-try], [data-preview], [onclick^=\"HuntViews.coding.stop(\"][onclick$=\"true)\"]";
 
 fn is(path: &str, file: &str) -> bool { path == file || path.ends_with(&format!("/{file}")) }
 
@@ -244,13 +258,14 @@ fn without(path: &str, text: &str, drops: Drops) -> String {
     text.split_inclusive('\n').filter(|l| !drops.iter().any(|d| l.contains(d))).collect()
 }
 
+fn swapped(path: &str, text: &str, swaps: Swaps) -> String {
+    swaps.iter().filter(|r| is(path, r.0)).flat_map(|r| r.1).fold(text.into(), |t: String, (from, to)| t.replace(from, to))
+}
+
 fn change(path: &str, text: &str, windows: bool) -> String {
     let path = path.replace('\\', "/");
-    let of = |file: &str| is(&path, file);
     let mut out = without(&path, &without(&path, text, DROP), if windows { WINDOWS_DROP } else { LINUX_DROP });
-    for (_, swaps) in SWAP.iter().chain(if windows { WINDOWS } else { LINUX }).filter(|r| of(r.0)) {
-        for (from, to) in *swaps { out = out.replace(from, to); }
-    }
+    out = swapped(&path, &swapped(&path, &out, SWAP), if windows { WINDOWS } else { LINUX });
     for (from, to) in WORDS { out = out.replace(from, to); }
     if path.ends_with(".html") {
         let hide = format!("<style>{HIDE}{} {{ display: none !important; }}</style>\n</head>", if windows { HIDE_WINDOWS } else { "" });
@@ -262,7 +277,11 @@ fn change(path: &str, text: &str, windows: bool) -> String {
 pub fn html(path: &str, text: &str) -> String {
     let out = change(path, text, cfg!(windows));
     #[cfg(windows)]
-    if crate::sources::sessions::distributions().is_empty() { return without(&path.replace('\\', "/"), &out, NO_SESSIONS); }
+    {
+        let path = path.replace('\\', "/");
+        return if crate::sources::sessions::distributions().is_empty() { without(&path, &out, NO_SESSIONS) } else { swapped(&path, &out, WSL) };
+    }
+    #[cfg(not(windows))]
     out
 }
 
@@ -287,7 +306,7 @@ mod tests {
         for (f, drops) in DROP.iter().chain(LINUX_DROP).chain(WINDOWS_DROP).chain(NO_SESSIONS) {
             for d in *drops { assert!(file(f).lines().any(|l| l.contains(d)), "{f} has no line with {d}"); }
         }
-        for (f, swaps) in SWAP.iter().chain(LINUX).chain(WINDOWS) {
+        for (f, swaps) in SWAP.iter().chain(LINUX).chain(WINDOWS).chain(WSL) {
             for (from, _) in *swaps { assert!(file(f).contains(from), "{f} doesn't have {from}"); }
         }
         for id in ["orbBtn", "usageReveal", "updateCheck", "autoUpdateRow", "rexHintToggle", "netAlwaysToggle", "notificationsToggle"] {
@@ -299,7 +318,7 @@ mod tests {
     fn no_mac_words_are_left_where_people_look() {
         for windows in [false, true] {
             for f in ["public/index.html", "views/history.html", "views/lock.html", "js/tabprefs.js", "js/onboarding.js", "js/keys.js", "js/history.js", "js/menus.js", "js/view-helpers.js",
-                "js/view-registry.js", "js/settings.js", "js/views/home.js", "js/views/servers.js", "js/views/vitals.js", "js/views/containers.js", "js/views/sessions.js", "js/terminal.js", "js/views/jobs.js"] {
+                "js/view-registry.js", "js/settings.js", "js/views/home.js", "js/views/servers.js", "js/views/vitals.js", "js/views/containers.js", "js/views/sessions.js", "js/views/coding.js", "js/terminal.js", "js/views/jobs.js"] {
                 for (n, l) in change(f, &file(f), windows).lines().enumerate() {
                     if l.trim_start().starts_with("//") { continue; } // and the notes at the end of a line
                     let l = l.split(" // ").next().unwrap().replace("BlinkMacSystemFont", "");
@@ -318,6 +337,14 @@ mod tests {
         let tab = |t: &str| t.contains("data-tab=\"sessions\"") || t.contains("Click a <b>session</b>");
         let (f, page) = ("public/index.html", file("public/index.html"));
         assert!(tab(&change(f, &page, false)) && tab(&change(f, &page, true)) && !tab(&without(f, &change(f, &page, true), NO_SESSIONS)));
+    }
+
+    #[test]
+    fn agents_inside_wsl_are_said_to_be_missing() {
+        for (f, says) in [("js/views/coding.js", r"needs you. Agents inside WSL aren\'t shown yet.'"), ("js/views/home.js", "needs you. Agents inside WSL aren't shown yet.`"), ("js/views/home.js", "title=\"Agents inside WSL")] {
+            let page = change(f, &file(f), true);
+            assert!(!page.contains(says) && swapped(f, &page, WSL).contains(says), "{f}: {says}");
+        }
     }
 
     #[test]

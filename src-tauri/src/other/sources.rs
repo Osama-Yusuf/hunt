@@ -41,12 +41,10 @@ not_yet! {
             false
         }
     }
-    coding Coding { impl Coding { pub fn last(&self) -> Vec<Value> { vec![] } } }
     agents Agents { impl Agents {
         pub fn any_running(&self) -> bool { false }
         pub fn terminal(&self, _: &Ctx, _: &Value) -> Option<TermSpec> { None }
     } }
-    limits Limits { impl Limits { pub fn last(&self) -> Option<Value> { None } } }
     machines Machines { impl Machines {
         pub async fn record_minutes(&'static self, _: &'static Ctx) {}
         pub(crate) fn reset_minutes(&self) {}

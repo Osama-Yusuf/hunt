@@ -3,6 +3,7 @@
 //!   Codex:  ~/.codex/auth.json -> ChatGPT's usage call; else the last snapshot in Codex's session logs
 //! Tokens are only read and only sent to their own provider. Never refreshed: that would rotate the CLI's login.
 use crate::state::Ctx;
+#[cfg_attr(not(target_os = "macos"), allow(unused_imports))]
 use crate::util::{home, now_ms, run, secs, ApiResult};
 use base64::Engine;
 use serde_json::{json, Value};
@@ -129,8 +130,12 @@ fn plan_of(sub: &Value) -> Value {
 }
 
 async fn claude(c: &Ctx) -> Option<Value> {
+    #[cfg(target_os = "macos")]
     let k = run("/usr/bin/security", &["find-generic-password", "-s", "Claude Code-credentials", "-w"], secs(30)).await;
+    #[cfg(target_os = "macos")]
     let raw = if k.code == 0 { Some(k.stdout) } else { std::fs::read_to_string(home().join(".claude/.credentials.json")).ok() };
+    #[cfg(not(target_os = "macos"))]
+    let raw = std::fs::read_to_string(home().join(".claude/.credentials.json")).ok();
     let creds = raw.and_then(|r| serde_json::from_str::<Value>(&r).ok()).map(|v| v["claudeAiOauth"].clone())?;
     let token = creds["accessToken"].as_str().filter(|t| !t.is_empty())?; // not signed in with a plan: nothing to show
     let mut tool = json!({ "tool": "Claude Code", "plan": plan_of(&creds["subscriptionType"]), "limits": [] });

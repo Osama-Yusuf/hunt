@@ -128,6 +128,10 @@ jobs:
       - name: Serve once and compare with the system's tools
         if: ${{ !cancelled() }}
         run: node scripts/cross-platform/check.mjs "src-tauri/target/debug/hunt" shots
+      - name: Agents against the real ones
+        if: ${{ !cancelled() }}
+        timeout-minutes: 10
+        run: node scripts/cross-platform/agents.mjs "src-tauri/target/debug/hunt" shots
       - name: Kubernetes against kubectl
         if: ${{ !cancelled() }}
         timeout-minutes: 12

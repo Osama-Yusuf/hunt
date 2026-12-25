@@ -33,10 +33,27 @@ fn versionish(s: &str) -> bool {
         && rest.iter().all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))
 }
 
+/// Elsewhere a program can be "C:/Users/me x/claude.exe", and npm ships Linux a "claude.exe" too: from its last folder on, without the ending
+#[cfg(not(target_os = "macos"))]
+fn program(comm: &str) -> &str {
+    let c = if comm.get(1..3) == Some(":/") { &comm[2..] } else { comm };
+    let end = c.len().saturating_sub(4);
+    if c.get(end..).is_some_and(|e| e.eq_ignore_ascii_case(".exe")) { &c[..end] } else { c }
+}
+#[cfg(not(target_os = "macos"))]
+#[cfg(test)]
+#[test]
+fn agents_with_an_ending() {
+    for c in ["C:/Users/me x/.local/bin/claude.exe", "claude.exe", "/usr/lib/node_modules/@anthropic-ai/claude-code/bin/claude.exe", "C:/Users/me/.local/share/claude/versions/2.1.322.EXE"] { assert_eq!(agent_of(c), Some("Claude Code"), "{c}"); }
+    assert_eq!((agent_of("C:/Program Files/nodejs/node.exe"), agent_of("é.exe"), agent_of("exe")), (None, None, None));
+}
+
 /// Agent name for a process's name, or None. A path is the whole name (it can hold spaces:
 /// ".../Application Support/Claude/claude-code/..."); a retitled process is its first word
 /// ("claude bg-pty-host"). ".../claude/versions/2.1.322" -> "claude"
 pub fn agent_of(comm: &str) -> Option<&'static str> {
+    #[cfg(not(target_os = "macos"))]
+    let comm = program(comm);
     let c = if comm.starts_with('/') { comm } else { comm.split(' ').next().unwrap_or("") };
     let mut base = basename(c).to_lowercase();
     if versionish(&base) { base = basename(dirname(dirname(c))).to_lowercase(); }
