@@ -139,7 +139,7 @@ foreach ($round in 'keep the data', 'delete it', 'delete it with a file in use',
     $held.Close()
     Check "only what is in use is left: $(Get-ChildItem $own -Recurse -Force -Name)" ("$(Get-ChildItem $own -Recurse -Force -Name)" -eq 'held.txt')
     Remove-Item $own -Recurse
-  } else { Check 'the data goes when you ask' (-not (Test-Path $own) -and -not (Test-Path $web)) }
+  } else { Check "the data goes when you ask $($own, $web | Where-Object { Test-Path $_ } | Get-ChildItem -Recurse -Force | Select-Object -First 5 | ForEach-Object FullName)" (-not (Test-Path $own) -and -not (Test-Path $web)) }
   Check 'another folder in HUNT_DATA stays' (Test-Path "$data\hunt-settings.json")
   Check 'what a link leads to stays' ((Get-Content "$kept\file.txt") -eq 'yours')
 }
