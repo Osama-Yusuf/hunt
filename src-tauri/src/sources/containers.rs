@@ -21,9 +21,16 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+#[cfg_attr(not(target_os = "macos"), path = "../other/market.rs")]
 mod market;
+#[cfg(not(target_os = "macos"))]
+#[path = "../other/docker.rs"]
+mod elsewhere;
+#[cfg(not(target_os = "macos"))]
+use elsewhere::{host, reason};
 
 const PINNED_API: f64 = 1.47; // stable /system/df shape; older daemons get their own version
+#[cfg(target_os = "macos")]
 const SOCKETS: [&str; 5] = ["~/.orbstack/run/docker.sock", "~/.docker/run/docker.sock", "/var/run/docker.sock", "~/.colima/default/docker.sock", "~/.rd/docker.sock"];
 const SHELL: &str = "command -v bash >/dev/null 2>&1 && exec bash || exec sh";
 const KEEP_MS: i64 = 15 * 60_000;
@@ -286,11 +293,20 @@ pub fn state_text(s: &Value) -> String {
     l.join("\n")
 }
 
+#[cfg(target_os = "macos")]
+fn host(socket: &str) -> String { format!("unix://{socket}") }
+#[cfg(target_os = "macos")]
+fn reason() -> &'static str { "Docker isn't running" }
+
+#[cfg(not(target_os = "macos"))]
+fn docker() -> ApiResult<String> { elsewhere::cli().ok_or_else(|| err(400, "The docker command isn't installed")) }
+#[cfg(target_os = "macos")]
 fn docker() -> ApiResult<String> { find_bin("docker").ok_or_else(|| err(400, "The docker command isn't installed")) }
 
 impl Containers {
     /// DOCKER_HOST, then the active docker context, then the usual sockets.
     /// ponytail: unix sockets only; a tcp:// DOCKER_HOST reports Docker as unavailable.
+    #[cfg(target_os = "macos")]
     async fn connect(&self) -> Option<Conn> {
         if let Some(c) = self.conn.lock().unwrap().clone().filter(|c| Path::new(&c.socket).exists()) { return Some(c); }
         *self.conn.lock().unwrap() = None;
@@ -321,7 +337,7 @@ impl Containers {
             *self.last.lock().unwrap() = Some(d.clone());
             return Ok(d);
         }
-        let Some(conn) = self.connect().await else { return Ok(json!({ "available": false, "reason": "Docker isn't running" })) };
+        let Some(conn) = self.connect().await else { return Ok(json!({ "available": false, "reason": reason() })) };
         let down = |d: &Value| {
             *self.conn.lock().unwrap() = None;
             Ok(json!({ "available": false, "reason": d["message"].as_str().unwrap_or("Docker isn't answering") }))
@@ -355,6 +371,8 @@ impl Containers {
         // kubectl context of the cluster these k8s containers belong to, so commands never hit
         // whatever context is current. ponytail: OrbStack and Docker Desktop only, by socket path.
         out["k8sContext"] = if conn.socket.contains("/.orbstack/") { json!("orbstack") } else if conn.socket.contains("/.docker/") { json!("docker-desktop") } else { Value::Null };
+        #[cfg(windows)]
+        if conn.socket.contains("dockerDesktop") { out["k8sContext"] = json!("docker-desktop"); }
         // the whole cluster can be stopped only where its runtime has a CLI for it: OrbStack's orbctl
         out["k8sStop"] = json!(out["k8sContext"] == "orbstack" && containers.iter().any(|c| !c["k8s"].is_null()) && find_bin("orbctl").is_some());
         out["containers"] = json!(containers);
@@ -386,6 +404,8 @@ impl Containers {
         let (mut raw, mut usage) = (self.raw.lock().unwrap(), self.usage.lock().unwrap());
         for (i, body) in live.into_iter().zip(bodies) {
             let id = containers[i].str_of("id").to_string();
+            #[cfg(windows)]
+            let body = elsewhere::stats(body);
             let (cur, u) = rate(&body, raw.get(&id).copied(), now);
             if let Some(cur) = cur { raw.insert(id.clone(), cur); }
             let Some(u) = u else { continue };
@@ -453,7 +473,7 @@ impl Containers {
     /// `docker compose` for one stack. -p alone is enough to start, stop, restart or take down
     /// what's running; pulling and recreating needs the compose files it was started from.
     fn compose(&self, s: &Value, with_files: bool) -> Vec<String> {
-        let mut a = vec!["-H".to_string(), format!("unix://{}", self.socket()), "compose".into(), "-p".into(), s.str_of("name").into()];
+        let mut a = vec!["-H".to_string(), host(&self.socket()), "compose".into(), "-p".into(), s.str_of("name").into()];
         if with_files {
             a.extend(["--project-directory".into(), s.str_of("dir").into()]);
             for f in s["filesFound"].as_array().into_iter().flatten() { a.extend(["-f".into(), f.as_str().unwrap_or("").into()]); }
@@ -470,7 +490,7 @@ impl Containers {
         // the CLI demuxes the log stream; -H pins it to the daemon this source reads
         let logs = match find_bin("docker") {
             Some(bin) => {
-                let o = run(&bin, &["-H", &format!("unix://{}", conn.socket), "logs", "--tail", "30", "--timestamps", id], secs(10)).await;
+                let o = run(&bin, &["-H", &host(&conn.socket), "logs", "--tail", "30", "--timestamps", id], secs(10)).await;
                 (o.stdout + &o.stderr).trim().split('\n')
                     .map(|l| if l.chars().count() > 300 { format!("{}…", l.chars().take(300).collect::<String>()) } else { l.to_string() })
                     .collect::<Vec<_>>().join("\n")
@@ -488,12 +508,17 @@ impl Containers {
             "shell" => {
                 let item = self.running(c, p.str_of("id")).await?;
                 // bash if the image has it, else sh; values ride as argv, never inside the script
-                let args = ["-H", &format!("unix://{}", self.socket()), "exec", "-it", item.str_of("id"), "sh", "-c", SHELL].map(String::from).to_vec();
+                let args = ["-H", &host(&self.socket()), "exec", "-it", item.str_of("id"), "sh", "-c", SHELL].map(String::from).to_vec();
                 Ok(Some(TermSpec { file: docker()?, args, ..Default::default() }))
             }
             "update" => {
                 let s = self.stack(c, p.str_of("stack")).await?;
                 if s["filesFound"].as_array().is_none_or(|f| f.is_empty()) { return Err(err(400, format!("Can't find {}'s compose file", s.str_of("name")))); }
+                // one command that needs no shell
+                if cfg!(not(target_os = "macos")) {
+                    let args = self.compose(&s, true).into_iter().chain(["up", "-d", "--pull", "always"].map(String::from)).collect();
+                    return Ok(Some(TermSpec { file: docker()?, cwd: Some(s.str_of("dir").into()), args, keep: true, ..Default::default() }));
+                }
                 if s["app"].is_object() { self.update_compose(c, s.str_of("name"))?; }
                 let mut args = vec!["-c".to_string(), "\"$0\" \"$@\" pull && \"$0\" \"$@\" up -d && echo && echo \"Updated. Close with ⌘.\"".into(), docker()?];
                 args.extend(self.compose(&s, true));
@@ -577,7 +602,7 @@ impl Containers {
                     return Ok(json!({ "ok": ok }));
                 }
                 let item = self.running(c, id).await?;
-                let r = run(&docker()?, &["-H", &format!("unix://{}", self.socket()), "exec", item.str_of("id"), "sh", "-c", "exit 0"], secs(8)).await;
+                let r = run(&docker()?, &["-H", &host(&self.socket()), "exec", item.str_of("id"), "sh", "-c", "exit 0"], secs(8)).await;
                 Ok(json!({ "ok": r.code == 0 }))
             }
             // stops OrbStack's Kubernetes, all of its pods with it; `orbctl start k8s` or OrbStack brings it back
@@ -632,7 +657,11 @@ async fn api(conn: &Conn, method: &str, path: &str, timeout: u64) -> (u16, Value
 /// Status and JSON body (or the text as a string); a failure reads as status 0 with its message
 async fn request(conn: &Conn, method: &str, path: &str, timeout: u64) -> (u16, Value) {
     let m = reqwest::Method::from_bytes(method.as_bytes()).unwrap_or(reqwest::Method::GET);
-    let sent = conn.http.request(m, format!("http://docker{path}")).timeout(Duration::from_secs(timeout)).send().await;
+    let req = conn.http.request(m, format!("http://docker{path}")).timeout(Duration::from_secs(timeout));
+    #[cfg(target_os = "macos")]
+    let sent = req.send().await;
+    #[cfg(not(target_os = "macos"))]
+    let sent = elsewhere::send(req).await;
     match sent {
         Ok(r) => {
             let status = r.status().as_u16();

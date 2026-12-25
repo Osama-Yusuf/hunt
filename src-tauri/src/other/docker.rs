@@ -1,0 +1,100 @@
+//! Reaching Docker or Podman on Linux and Windows, for sources/containers.rs.
+use super::*;
+
+/// Where they listen when neither DOCKER_HOST nor the docker context says: Docker's places, then Podman's
+#[cfg(target_os = "linux")]
+fn sockets() -> Vec<String> {
+    let h = home().to_string_lossy().into_owned();
+    let run = std::env::var("XDG_RUNTIME_DIR").ok().filter(|r| !r.is_empty());
+    let mine = |p: &str| run.iter().map(|r| format!("{r}/{p}")).collect::<Vec<_>>();
+    [vec!["/var/run/docker.sock".into()], mine("docker.sock"), ["desktop", "run"].map(|d| format!("{h}/.docker/{d}/docker.sock")).to_vec(),
+        vec![format!("{h}/.rd/docker.sock"), format!("{h}/.colima/default/docker.sock")], mine("podman/podman.sock"), vec!["/run/podman/podman.sock".into()]].concat()
+}
+#[cfg(windows)]
+fn sockets() -> Vec<String> { ["docker_engine", "dockerDesktopLinuxEngine", "podman-machine-default"].map(|p| format!("//./pipe/{p}")).to_vec() }
+
+const SCHEME: &str = if cfg!(windows) { "npipe://" } else { "unix://" };
+
+/// What `docker -H` takes
+pub(super) fn host(socket: &str) -> String { format!("{SCHEME}{socket}") }
+
+/// The docker command, or Podman's, which takes the same arguments
+pub(super) fn cli() -> Option<String> { find_bin("docker").or_else(|| find_bin("podman")) }
+
+/// Why there is nothing to list. Someone who isn't in the docker group sees a socket that turns them away
+pub(super) fn reason() -> &'static str {
+    #[cfg(target_os = "linux")]
+    if sockets().iter().any(|s| std::os::unix::net::UnixStream::connect(s).is_err_and(|e| e.kind() == std::io::ErrorKind::PermissionDenied)) { return "Your user isn't allowed to use Docker"; }
+    "Neither Docker nor Podman is running"
+}
+
+fn client(socket: &str) -> Option<reqwest::Client> {
+    let b = reqwest::Client::builder().no_proxy();
+    #[cfg(windows)]
+    let b = b.windows_named_pipe(socket.replace('/', "\\"));
+    #[cfg(not(windows))]
+    let b = b.unix_socket(socket);
+    b.build().ok()
+}
+
+/// A Windows pipe takes one new client at a time and tells the rest to come back in a moment
+pub(super) async fn send(req: reqwest::RequestBuilder) -> reqwest::Result<reqwest::Response> {
+    fn busy(e: &reqwest::Error) -> bool {
+        const ERROR_PIPE_BUSY: i32 = 231;
+        std::iter::successors(Some(e as &(dyn std::error::Error + 'static)), |e| e.source())
+            .any(|e| e.downcast_ref::<std::io::Error>().is_some_and(|e| e.raw_os_error() == Some(ERROR_PIPE_BUSY)))
+    }
+    for _ in 0..100 {
+        let Some(again) = req.try_clone().filter(|_| cfg!(windows)) else { break };
+        match again.send().await { Err(e) if busy(&e) => tokio::time::sleep(Duration::from_millis(20)).await, r => return r }
+    }
+    req.send().await
+}
+
+/// A Windows container reports no system CPU time and counts its own in 100 ns steps. In the shape of a
+/// Linux one, against the clock: 100% is one busy core, and memory is what it holds alone, like `docker stats`
+pub(super) fn stats(mut s: Value) -> Value {
+    let mem = s["memory_stats"]["privateworkingset"].clone();
+    let Some(read) = s["read"].as_str().and_then(parse_time).filter(|_| mem.is_number()) else { return s };
+    s["cpu_stats"]["cpu_usage"]["total_usage"] = json!(num(&s["cpu_stats"]["cpu_usage"]["total_usage"]) * 100.0);
+    s["cpu_stats"]["system_cpu_usage"] = json!(read as f64 * 1e6);
+    s["cpu_stats"]["online_cpus"] = json!(1);
+    s["memory_stats"]["usage"] = mem;
+    s
+}
+
+impl Containers {
+    /// DOCKER_HOST, then the active docker context, then the usual places: the first that answers.
+    /// ponytail: sockets and pipes only, as on a Mac; a tcp:// or ssh:// host is passed over.
+    pub(super) async fn connect(&self) -> Option<Conn> {
+        if let Some(c) = self.conn.lock().unwrap().clone().filter(|c| cfg!(windows) || Path::new(&c.socket).exists()) { return Some(c); }
+        *self.conn.lock().unwrap() = None;
+        let mut host = std::env::var("DOCKER_HOST").unwrap_or_default();
+        if host.is_empty() {
+            if let Some(d) = find_bin("docker") { host = run(&d, &["context", "inspect", "--format", "{{.Endpoints.docker.Host}}"], secs(10)).await.stdout.trim().to_string(); }
+        }
+        for socket in host.strip_prefix(SCHEME).map(String::from).into_iter().chain(sockets()) {
+            if !cfg!(windows) && !Path::new(&socket).exists() { continue; }
+            let Some(http) = client(&socket) else { continue };
+            let mut conn = Conn { socket, prefix: String::new(), http };
+            let (status, v) = request(&conn, "GET", "/version", 10).await;
+            if status != 200 { continue; }
+            conn.prefix = prefix(v.str_of("ApiVersion"));
+            *self.conn.lock().unwrap() = Some(conn.clone());
+            return Some(conn);
+        }
+        None
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn a_windows_container_reads_like_a_linux_one() {
+    let body = |at: &str, cpu: u64| stats(json!({ "read": at, "num_procs": 4, "cpu_stats": { "cpu_usage": { "total_usage": cpu } },
+        "memory_stats": { "commitbytes": 9e9, "privateworkingset": 3 * 1048576 }, "networks": { "nat": { "rx_bytes": 0, "tx_bytes": 0 } } }));
+    let first = rate(&body("2026-11-26T16:21:36.000000000Z", 10_000_000), None, 0).0;
+    let u = rate(&body("2026-11-26T16:21:38.0000000Z", 25_000_000), first, 2000).1.unwrap(); // 1.5 s of CPU in 2 s
+    assert!((u.cpu - 75.0).abs() < 0.01 && u.mem == 3.0 && u.limit == 0.0, "{u:?}");
+    let linux = json!({ "read": "2026-11-26T16:21:36Z", "cpu_stats": { "system_cpu_usage": 5 }, "memory_stats": { "usage": 7 } });
+    assert_eq!(stats(linux.clone()), linux);
+}

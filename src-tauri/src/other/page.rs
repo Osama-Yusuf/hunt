@@ -12,22 +12,23 @@ type Swaps = &'static [(&'static str, &'static [(&'static str, &'static str)])];
 /// Lines left out of a file: every line that holds the text
 const DROP: Drops = &[
     ("public/index.html", &[
-        r#"data-tab="containers""#, r#"data-tab="apps""#, r#"data-tab="coding""#, r#"data-tab="machines""#, r#"data-tab="storage""#, r#"data-tab="jobs""#,
+        r#"data-tab="apps""#, r#"data-tab="coding""#, r#"data-tab="machines""#, r#"data-tab="storage""#, r#"data-tab="jobs""#,
         r#"<button data-pane="disk">"#, r#"<button data-pane="alerts">"#, r#"src="/js/alerts.js""#, r#"<button data-pane="editor">"#, r#"<button data-pane="agents">"#,
-        "document.documentElement.classList.add('app')", // room for the Mac's window buttons
+        r#"src="/js/views/app-market.js""#, "document.documentElement.classList.add('app')", // room for the Mac's window buttons
         "0.05% CPU", // measured on a Mac
         "Ask Hunt about this Mac", "Turn a discovered pattern", "Kubernetes: ", "Ask an agent about the selection",
     ]),
-    ("js/tabprefs.js", &["{ id: 'containers'", "{ id: 'apps'", "{ id: 'coding'", "{ id: 'machines'", "{ id: 'storage'", "{ id: 'jobs'"]),
+    ("js/tabprefs.js", &["{ id: 'apps'", "{ id: 'coding'", "{ id: 'machines'", "{ id: 'storage'", "{ id: 'jobs'"]),
     ("js/shortcuts.js", &["cmd: 'ask'"]),
     ("js/settings.js", &["  loadAgentModels();"]),
+    ("js/views/containers.js", &["act: ['Browse apps', 'AppMarket.open()'],"]),
     ("js/views/vitals.js", &["net: { label: 'Network'"]),
 ];
 
 /// Text changed in one file
 const SWAP: Swaps = &[
     ("public/index.html", &[
-        ("Switch within a tab: grouping, multiplexer, Containers/Images, app kind, agent state", "Switch within a tab"),
+        ("Switch within a tab: grouping, multiplexer, Containers/Images, app kind, agent state", "Switch within a tab: grouping, Containers/Images"),
         ("Hold &#8984; &#8997; &#8963;", "Hold Ctrl or Alt"),
         ("to copy it, right-click to open a terminal there.", "to copy it."),
         ("before, with restart<", "before<"),
@@ -40,7 +41,15 @@ const SWAP: Swaps = &[
         ("menu.querySelector('button')?.focus()", "shownIn(menu, 'button')[0]?.focus()"),
     ]),
     ("js/keys.js", &[("{ Meta: 'meta', Alt: 'alt', Control: 'ctrl' }", "{ Control: 'meta', Alt: 'alt' }")]),
-    ("js/onboarding.js", &[(", ['containers', 'containers running']", ""), (", ['coding', 'coding agents']", ""), (", ['apps', 'apps open']", "")]),
+    ("js/onboarding.js", &[(", ['coding', 'coding agents']", ""), (", ['apps', 'apps open']", "")]),
+    ("js/tabprefs.js", &[("Docker containers and Kubernetes", "Docker and Podman containers")]),
+    ("js/views/containers.js", &[
+        (", act: ['Browse apps', 'AppMarket.open()']", ""),
+        ("tools.html = appsBtn + ", "tools.html = "),
+        ("Looking for Docker", "Looking for Docker and Podman"),
+        ("volumes and Kubernetes pods show up", "and volumes show up"),
+        ("docker compose pull && up -d`", "docker compose up -d --pull always`"),
+    ]),
     ("js/history.js", &[(r#" oncontextmenu="event.preventDefault();openTerminal(this.dataset.path)""#, ""), (" · Right-click to open terminal", "")]),
     ("js/views/servers.js", &[
         (r#"'oncontextmenu="event.preventDefault();openTerminal(this.dataset.path)"', 'Click to copy \u00B7 Right-click to open terminal'"#, "'', 'Click to copy'"),
@@ -80,6 +89,8 @@ const LINUX: Swaps = &[
         ("[['Get tmux', 'brew install tmux'], ['Or Zellij', 'brew install zellij']]", "[]"),
         ("Install a terminal multiplexer and its sessions show up here", "Install tmux, Zellij or screen and its sessions show up here"),
     ]),
+    ("js/views/containers.js", &[("hints: [['OrbStack', 'open -a OrbStack'], ['Docker Desktop', 'open -a Docker'], ['Colima', 'colima start']]",
+        "hints: [['Docker', 'sudo systemctl start docker'], ['Podman', 'systemctl --user start podman.socket'], ['Let your user use Docker, then sign in again', 'sudo usermod -aG docker $USER']]")]),
     ("js/dashboard.js", &[("Output goes to a pipe owned by its parent app,", "Output goes to a pipe or the system journal,")]),
     ("js/views/home.js", &[
         ("The whole Mac, like Activity Monitor's CPU load.", "The whole computer, all cores together."),
@@ -104,6 +115,8 @@ const WINDOWS_DROP: Drops = &[
 
 const WINDOWS: Swaps = &[
     ("js/onboarding.js", &[(", ['sessions', 'terminal sessions']", "")]),
+    ("js/views/containers.js", &[("hints: [['OrbStack', 'open -a OrbStack'], ['Docker Desktop', 'open -a Docker'], ['Colima', 'colima start']]",
+        "hints: [['Docker Desktop', 'docker desktop start'], ['Podman', 'podman machine start']]")]),
     ("public/index.html", &[("Type <b>orphan</b> or <b>idle</b> in search", "Type <b>idle</b> in search"), ("CPU, memory, disk and", "CPU, memory and")]),
     ("js/views/servers.js", &[("['none', 'project', 'session']", "['none', 'project']")]),
     ("js/views/home.js", &[
@@ -134,7 +147,8 @@ const WORDS: &[(&str, &str)] = &[
 
 /// Buttons and rows for what isn't here yet, inside markup too long to take out line by line
 const HIDE: &str = "#orbBtn, #usageReveal, #updateCheck, #autoUpdateRow, .settings-row:has(#rexHintToggle), .settings-row:has(#netAlwaysToggle), .settings-row:has(#notificationsToggle), \
-    .ob-tile[data-free], #homeView .hagents, [onclick^=\"openEditor(\"], .actions-menu [onclick^=\"openTerminal(\"], [onclick^=\"startServer(\"], [onclick^=\"HuntRuns.\"]";
+    .ob-tile[data-free], #homeView .hagents, [onclick^=\"openEditor(\"], .actions-menu [onclick^=\"openTerminal(\"], [onclick^=\"startServer(\"], [onclick^=\"HuntRuns.\"], \
+    [onclick^=\"HuntViews.containers.locate(\"], [onclick^=\"HuntViews.containers.openCompose(\"]";
 /// Windows has no SIGHUP, can't show where a process writes, and has one way to end it
 const HIDE_WINDOWS: &str = ", [onclick^=\"restartProcess(\"], [onclick^=\"openLogs(\"], .tp-proc button.danger, .actions-menu [onclick^=\"HuntViews.vitals.killGroup\"][onclick$=\",true)\"]";
 
@@ -189,7 +203,7 @@ mod tests {
     fn no_mac_words_are_left_where_people_look() {
         for windows in [false, true] {
             for f in ["public/index.html", "views/history.html", "views/lock.html", "js/tabprefs.js", "js/onboarding.js", "js/keys.js", "js/history.js", "js/menus.js", "js/view-helpers.js",
-                "js/view-registry.js", "js/settings.js", "js/views/home.js", "js/views/servers.js", "js/views/vitals.js"].into_iter().chain((!windows).then_some(["js/terminal.js", "js/views/sessions.js"]).into_iter().flatten()) {
+                "js/view-registry.js", "js/settings.js", "js/views/home.js", "js/views/servers.js", "js/views/vitals.js", "js/views/containers.js", "js/terminal.js"].into_iter().chain((!windows).then_some("js/views/sessions.js")) {
                 for (n, l) in change(f, &file(f), windows).lines().enumerate() {
                     if l.trim_start().starts_with("//") { continue; } // and the notes at the end of a line
                     let l = l.split(" // ").next().unwrap().replace("BlinkMacSystemFont", "");

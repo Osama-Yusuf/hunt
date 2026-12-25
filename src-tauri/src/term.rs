@@ -108,6 +108,19 @@ pub async fn open(c: &Ctx, m: &Value, out: UnboundedSender<String>) -> Option<Te
     let (writer, child, open) = (term.writer.clone(), term.child.clone(), term.open.clone());
     let (when, keep) = (spec.input_when.clone(), spec.keep);
     let demo_machine = c.demo.then(|| params["id"].clone());
+    // Windows leaves the pty open when its program ends, so the read below never does: someone else has to see it go
+    #[cfg(windows)]
+    {
+        let (child, open, out) = (child.clone(), open.clone(), out.clone());
+        std::thread::spawn(move || loop {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            if !open.load(Ordering::SeqCst) { return; }
+            let code = match child.lock().unwrap().try_wait() { Ok(None) => continue, Ok(Some(s)) => s.exit_code(), Err(_) => 1 };
+            std::thread::sleep(std::time::Duration::from_millis(300)); // its last words are still on their way
+            if open.swap(false, Ordering::SeqCst) { send(&out, generation, json!({ "type": "term-exit", "reason": if keep || code != 0 { "Ended" } else { "Detached" }, "code": code })); }
+            return;
+        });
+    }
     std::thread::spawn(move || {
         let mut buf = [0u8; 16384];
         let mut utf8 = Utf8Stream::default();
@@ -120,9 +133,11 @@ pub async fn open(c: &Ctx, m: &Value, out: UnboundedSender<String>) -> Option<Te
             if when.as_deref().is_some_and(|w| data.contains(w)) {
                 if let Some(i) = input.take() { let _ = writer.send(i.into_bytes()); }
             }
+            if cfg!(windows) && !open.load(Ordering::SeqCst) { continue; } // closing a pty waits until all it wrote is read
             if !open.load(Ordering::SeqCst) { return; }
             send(&out, generation, json!({ "type": "term-out", "data": data }));
         }
+        if cfg!(windows) { return; }
         // a one-shot command (an install) or a failure keeps its output on screen; a detach just closes
         // never block holding the child: closing the page kills it through the same lock
         let mut code = 1;

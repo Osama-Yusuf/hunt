@@ -29,10 +29,6 @@ not_yet! {
 }
 
 not_yet! {
-    containers Containers { impl Containers {
-        pub fn last(&self) -> Option<Value> { None }
-        pub async fn terminal(&self, _: &Ctx, _: &Value) -> ApiResult<Option<TermSpec>> { Ok(None) }
-    } }
     apps Apps {
         impl Apps {
             pub fn last(&self) -> Vec<Value> { vec![] }
