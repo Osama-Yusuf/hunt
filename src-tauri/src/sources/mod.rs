@@ -41,7 +41,8 @@ pub mod servers;
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
 #[cfg_attr(windows, path = "../windows/sessions.rs")]
 pub mod sessions;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
+#[cfg_attr(windows, path = "../windows/storage.rs")]
 pub mod storage;
 #[cfg(target_os = "macos")]
 pub mod dupes;
