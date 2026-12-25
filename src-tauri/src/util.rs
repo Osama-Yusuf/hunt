@@ -100,6 +100,8 @@ pub async fn run(file: &str, args: &[&str], timeout: Duration) -> Out {
 
 pub async fn run_env(file: &str, args: &[&str], timeout: Duration, env: &[(&str, &str)]) -> Out {
     let mut cmd = tokio::process::Command::new(file);
+    #[cfg(target_os = "linux")]
+    crate::desktop::clean(cmd.as_std_mut());
     cmd.args(args).env("PATH", search_path()).kill_on_drop(true).stdin(std::process::Stdio::null());
     for (k, v) in env { cmd.env(k, v); }
     #[cfg(windows)]

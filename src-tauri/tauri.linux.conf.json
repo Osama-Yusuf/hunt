@@ -1,8 +1,19 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "bundle": {
-    "active": false,
+    "active": true,
+    "targets": [
+      "deb",
+      "appimage"
+    ],
     "createUpdaterArtifacts": false,
+    "shortDescription": "Everything running on this computer, in one place",
+    "longDescription": "Hunt shows the dev servers, terminal sessions, apps and scheduled jobs running on this computer, and lets you open, stop and change them.",
+    "linux": {
+      "deb": {
+        "section": "devel"
+      }
+    },
     "resources": {
       "../native/hunt-key": null,
       "../native/hunt-media": null,

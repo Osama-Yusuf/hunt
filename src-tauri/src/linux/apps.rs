@@ -356,7 +356,7 @@ async fn version(d: &Desktop) -> Option<String> {
 /// An app keeps the output of what opened it, so that goes nowhere: a pipe would stay open as long as the app
 fn start(opener: &str, args: &[&str]) -> std::io::Result<std::process::Child> {
     use std::process::{Command, Stdio};
-    Command::new(opener).args(args).current_dir(home()).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn()
+    crate::desktop::clean(&mut Command::new(opener)).args(args).current_dir(home()).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn()
 }
 
 /// Left to run on its own: some desktops' xdg-open stays until what it opened is closed

@@ -86,6 +86,8 @@ pub async fn open(c: &Ctx, m: &Value, out: UnboundedSender<String>) -> Option<Te
         cmd.args(&spec.args);
         cmd.cwd(spec.cwd.clone().map(std::path::PathBuf::from).unwrap_or_else(crate::util::home));
         for k in NESTING_VARS { cmd.env_remove(k); }
+        #[cfg(target_os = "linux")]
+        for (k, v) in crate::desktop::outside() { match v { Some(v) => cmd.env(k, v), None => cmd.env_remove(k) } }
         cmd.env("TERM", "xterm-256color");
         cmd.env("PATH", crate::util::search_path());
         let child = pair.slave.spawn_command(cmd).map_err(|e| e.to_string())?;

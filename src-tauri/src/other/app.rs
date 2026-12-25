@@ -49,8 +49,10 @@ fn show(app: &AppHandle) {
 /// one argument to a program, never text for a shell.
 fn open_in_browser(u: &tauri::Url) {
     if !matches!(u.scheme(), "http" | "https") { return; }
-    let _ = if cfg!(windows) { std::process::Command::new("rundll32").args(["url.dll,FileProtocolHandler", u.as_str()]).spawn() }
-        else { std::process::Command::new("xdg-open").arg(u.as_str()).spawn() };
+    #[cfg(windows)]
+    let _ = std::process::Command::new("rundll32").args(["url.dll,FileProtocolHandler", u.as_str()]).spawn();
+    #[cfg(not(windows))]
+    let _ = crate::sources::apps::open(u.as_str());
 }
 
 /// Say why Hunt can't run, and end. Started from a menu, nobody sees stderr.

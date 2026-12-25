@@ -15,6 +15,31 @@ const WATCHER: &str = "org.kde.StatusNotifierWatcher";
 
 fn bus() -> zbus::Result<Connection> { Builder::session()?.method_timeout(Duration::from_secs(1)).build() }
 
+// ── an AppImage's own environment ────────────────────────────────────
+/// An AppImage points the loader, GTK and Python at the libraries it carries. Hunt's web view needs that;
+/// what Hunt starts (tmux, your browser, an app opened again) must run with the system's
+fn undo(vars: impl Iterator<Item = (String, String)>, appdir: Option<&str>) -> Vec<(String, Option<String>)> {
+    let Some(dir) = appdir.filter(|d| d.len() > 1) else { return vec![] };
+    vars.filter_map(|(k, v)| {
+        // the runtime's own, and two GTK settings its start script makes without a path in them
+        if k.starts_with("APPIMAGE") || matches!(k.as_str(), "APPDIR" | "ARGV0" | "OWD" | "GDK_BACKEND" | "GTK_THEME") { return Some((k, None)); }
+        if !v.contains(dir) { return None; }
+        let rest: Vec<&str> = v.split(':').filter(|p| !p.is_empty() && !p.starts_with(dir)).collect();
+        Some((k, (!rest.is_empty()).then(|| rest.join(":"))))
+    }).collect()
+}
+
+/// What to change in the environment of a program that isn't Hunt's: nothing unless Hunt runs from an AppImage
+pub fn outside() -> &'static [(String, Option<String>)] {
+    static VARS: std::sync::OnceLock<Vec<(String, Option<String>)>> = std::sync::OnceLock::new();
+    VARS.get_or_init(|| undo(std::env::vars_os().filter_map(|(k, v)| Some((k.into_string().ok()?, v.into_string().ok()?))), std::env::var("APPDIR").ok().as_deref()))
+}
+
+pub fn clean(cmd: &mut std::process::Command) -> &mut std::process::Command {
+    for (k, v) in outside() { match v { Some(v) => cmd.env(k, v), None => cmd.env_remove(k) }; }
+    cmd
+}
+
 // ── tray ─────────────────────────────────────────────────────────────
 /// The library that draws it is loaded as it's needed, and Hunt would end without it
 fn library() -> bool {
@@ -106,6 +131,15 @@ pub fn start_notifying() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn programs_get_the_systems_libraries_not_an_appimages() {
+        let vars = [("LD_LIBRARY_PATH", "/tmp/.mount_H/usr/lib/:/tmp/.mount_H/lib/:"), ("XDG_DATA_DIRS", "/tmp/.mount_H/usr/share:/usr/share"), ("GDK_BACKEND", "x11"), ("APPIMAGE", "/home/me/Hunt.AppImage"), ("HOME", "/home/me")];
+        let mine = |d| undo(vars.iter().map(|(k, v)| (k.to_string(), v.to_string())), d);
+        let to = |k: &str, v: Option<&str>| (k.to_string(), v.map(String::from));
+        assert_eq!(mine(Some("/tmp/.mount_H")), [to("LD_LIBRARY_PATH", None), to("XDG_DATA_DIRS", Some("/usr/share")), to("GDK_BACKEND", None), to("APPIMAGE", None)]);
+        assert!(mine(None).is_empty());
+    }
+
     #[test]
     fn text_from_programs_is_not_markup_and_an_item_names_its_owner() {
         assert_eq!((plain("<a href=x>&", true), plain("<b>", false)), ("&lt;a href=x&gt;&amp;".into(), "<b>".into()));
