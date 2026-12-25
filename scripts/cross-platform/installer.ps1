@@ -1,0 +1,57 @@
+# CI, on a machine that is thrown away: install Hunt from its installer, start it, and uninstall it.
+# WebView2 is made to look missing first, so the installer has to fetch it. Never run this on your own PC.
+param([string]$Setup, [string]$Version)
+$ErrorActionPreference = 'Stop'
+if (-not $env:CI) { throw 'Only on a CI machine: it changes the registry and installs programs' }
+$script:bad = 0
+function Check($what, $ok) { if ($ok) { "ok    $what" } else { "MISS  $what"; $script:bad = 1 } }
+function Until($test, $seconds = 60) { foreach ($i in 1..($seconds * 2)) { if (& $test) { return $true }; Start-Sleep -Milliseconds 500 }; $false }
+$dir = "$env:LOCALAPPDATA\Hunt"; $exe = "$dir\Hunt.exe"
+$entry = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Hunt'
+$toasts = 'HKCU:\Software\Classes\AppUserModelId\com.hunt.desktop'
+$link = "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Hunt.lnk"
+$client = '\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}'
+$keys = "HKLM:\SOFTWARE\WOW6432Node$client", "HKLM:\SOFTWARE$client", "HKCU:\Software$client"
+function Runtime { $keys | ForEach-Object { (Get-ItemProperty $_ -ErrorAction SilentlyContinue).pv } | Where-Object { $_ } | Select-Object -First 1 }
+
+"$(Split-Path -Leaf $Setup): $([math]::Round((Get-Item $Setup).Length / 1MB, 1)) MB, signature: $((Get-AuthenticodeSignature $Setup).Status)"
+"WebView2 $(Runtime)"
+foreach ($k in $keys) { if (Test-Path $k) { Remove-ItemProperty $k pv -ErrorAction SilentlyContinue } }
+Check 'WebView2 looks missing' (-not (Runtime))
+$p = Start-Process $Setup '/S' -PassThru -Wait
+Check "the installer ends with $($p.ExitCode)" ($p.ExitCode -eq 0)
+Check "it fetched WebView2 $(Runtime)" ([bool](Runtime))
+Check 'the program and its pages are there' ((Test-Path $exe) -and (Test-Path "$dir\public\index.html") -and (Test-Path "$dir\views") -and (Test-Path "$dir\build.json"))
+Check "Installed apps lists $((Get-ItemProperty $entry).DisplayVersion)" ((Get-ItemProperty $entry).DisplayVersion -eq $Version)
+Check 'the Start menu has it' (Test-Path $link)
+Check 'no Mac files came along' (-not (Get-ChildItem $dir -Recurse | Where-Object { $_.Name -in 'hunt-key', 'hunt-media', 'install-agent.sh' }))
+
+# a PC without WebView2: say so, don't open an empty window
+$data = Join-Path $env:RUNNER_TEMP 'hunt installed'
+New-Item -ItemType Directory $data, "$data\none" | Out-Null
+'{"onboarded":true}' | Set-Content "$data\hunt-settings.json"
+$env:HUNT_DATA = $data; $env:HUNT_PORT = '4605'
+Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+$env:WEBVIEW2_BROWSER_EXECUTABLE_FOLDER = "$data\none"
+$p = Start-Process $exe -PassThru
+$words = { [Windows.Automation.AutomationElement]::RootElement.FindAll('Children', (New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::ProcessIdProperty, $p.Id))) |
+  ForEach-Object { $_.FindAll('Descendants', [Windows.Automation.Condition]::TrueCondition) } | ForEach-Object { $_.Current.Name } | Where-Object { $_ -like '*WebView2*' } }
+Check "without WebView2 it says: $(if (Until $words) { & $words })" ([bool](& $words))
+$p.Refresh(); [void]$p.CloseMainWindow()
+Check 'and ends' (Until { $p.HasExited })
+Remove-Item Env:WEBVIEW2_BROWSER_EXECUTABLE_FOLDER
+
+$p = Start-Process $exe -PassThru -RedirectStandardOutput "$data\out.txt"
+Check 'the page in its window connects' (Until { (Get-Content "$data\out.txt" -Raw) -match 'the page is connected' })
+Check "it answers and is named Hunt" ((Invoke-RestMethod 'http://127.0.0.1:4605/api/ping').ok -and (Get-Process -Id $p.Id).MainWindowTitle -eq 'Hunt')
+Check 'no console window' (-not (Get-CimInstance Win32_Process -Filter "Name='conhost.exe' AND ParentProcessId=$($p.Id)"))
+Check 'its notifications have a name' ((Get-ItemProperty $toasts).DisplayName -eq 'Hunt')
+
+# uninstalled while it runs. The uninstaller goes on in a copy of itself, so wait for the folder
+Start-Process "$dir\uninstall.exe" '/S' -Wait
+Check 'uninstalling removes the folder' (Until { -not (Test-Path $dir) })
+if (Test-Path $dir) { Get-ChildItem $dir -Recurse | Select-Object -First 20 FullName }
+Check 'and ends Hunt' ($p.HasExited)
+Check 'and leaves nothing listed' (-not (Test-Path $entry) -and -not (Test-Path $link) -and -not (Test-Path $toasts))
+Check 'your settings stay' (Test-Path "$data\hunt-settings.json")
+exit $script:bad
