@@ -83,7 +83,7 @@ export async function jobs({ source, check, base, headers, data }) {
   await fetch(`${base}/api/settings`, { method: 'PUT', headers, body: JSON.stringify({ hiddenTabs: [] }) });
   await until(() => find('\\hunt check'), 90000);
 
-  const theirs = JSON.parse(ps(`ConvertTo-Json -Compress @(Get-ScheduledTask | ForEach-Object { $i = $_ | Get-ScheduledTaskInfo; @{ p = $_.TaskPath + $_.TaskName; on = [string]$_.State -ne 'Disabled'; r = $i.LastTaskResult; n = if ($i.NextRunTime) { $i.NextRunTime.ToString('s') } } })`));
+  const theirs = JSON.parse(ps(`ConvertTo-Json -Compress @(Get-ScheduledTask | ForEach-Object { $i = $_ | Get-ScheduledTaskInfo; @{ p = $_.TaskPath + $_.TaskName; on = [string]$_.State -ne 'Disabled'; r = $i.LastTaskResult; n = "$(if ($i.NextRunTime) { $i.NextRunTime.ToString('s') })" } })`));
   const missing = theirs.filter(t => !find(t.p)).length, extra = all().filter(j => !theirs.some(t => t.p === j.path)).length;
   check('scheduled tasks', `${all().length} listed`, `${theirs.length}, ${missing} missing, ${extra} extra`, 'Get-ScheduledTask', missing + extra === 0);
   // Windows' own tasks run and move on while this reads them one by one
