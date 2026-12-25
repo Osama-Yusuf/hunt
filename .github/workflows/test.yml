@@ -96,6 +96,20 @@ jobs:
           curl -fsSLo "$RUNNER_TEMP/zellij.tar.gz" https://github.com/zellij-org/zellij/releases/download/v0.46.2/zellij-x86_64-unknown-linux-musl.tar.gz
           echo "f2b958c18cbb44dd05b6bc470e49fa96e1e20954de2b7c6436f9e8f2afc0e838  $RUNNER_TEMP/zellij.tar.gz" | sha256sum -c
           sudo tar -xzf "$RUNNER_TEMP/zellij.tar.gz" -C /usr/local/bin zellij
+      - name: Set up WSL with tmux
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          $env:WSL_UTF8 = '1'
+          cd $env:RUNNER_TEMP
+          curl.exe -fsSLo alpine.tar.gz https://dl-cdn.alpinelinux.org/alpine/v3.25/releases/x86_64/alpine-minirootfs-3.25.1-x86_64.tar.gz
+          if ((Get-FileHash alpine.tar.gz).Hash -ne 'b1382140c8e6c1b83d2aa7a1e2f1ea96d049110e9e75f79ea64af63ec0fa5a53') { throw 'Another file than expected' }
+          wsl --version
+          wsl --import hunt-test "$env:RUNNER_TEMP\hunt-wsl" alpine.tar.gz --version 2
+          if ($LASTEXITCODE) { wsl --import hunt-test "$env:RUNNER_TEMP\hunt-wsl" alpine.tar.gz --version 1 }
+          wsl -d hunt-test --exec /sbin/apk add --no-cache tmux
+          if ($LASTEXITCODE) { throw 'No tmux in WSL' }
       - name: Prepare
         run: |
           npm ci

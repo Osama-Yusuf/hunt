@@ -9,6 +9,14 @@ const run = (cmd, ...args) => { try { return execFileSync(cmd, args, { stdio: ['
 const until = async (what, ms = 15000) => { for (const end = Date.now() + ms; Date.now() < end; await sleep(300)) { const v = await what(); if (v) return v; } return null; };
 const NAME = 'hunt check', PORT = 45873;
 
+/** Ctrl Shift C in the page's terminal, which shows copy-me */
+export async function copies(page, check) {
+  await page.run(`document.addEventListener('copy', e => { window.copied = e.clipboardData.getData('text/plain'); }); term.selectAll()`);
+  await page.key('C', 67, 'ctrl', 'shift');
+  const copied = await page.run('window.copied');
+  check('in the page: Ctrl Shift C copies', copied?.includes('copy-me') ? 'the text' : String(copied), 'the text', 'its copy event', !!copied?.includes('copy-me'));
+}
+
 export async function sessions({ api, check, project, url, headers, page }) {
   const seen = new Map();
   let started = 0, shown = '';
@@ -88,10 +96,7 @@ export async function sessions({ api, check, project, url, headers, page }) {
     const interrupted = await until(() => existsSync(paged) && readFileSync(paged, 'utf8').trim());
     check('in the page: typing, and Ctrl C reaches the session', interrupted ?? 'nothing', 'interrupted', 'what its shell wrote', interrupted === 'interrupted');
     await page.picture('sessions-terminal');
-    await page.run(`document.addEventListener('copy', e => { window.copied = e.clipboardData.getData('text/plain'); }); term.selectAll()`);
-    await page.key('C', 67, 'ctrl', 'shift');
-    const copied = await page.run('window.copied');
-    check('in the page: Ctrl Shift C copies', copied?.includes('copy-me') ? 'the text' : String(copied), 'the text', 'its copy event', !!copied?.includes('copy-me'));
+    await copies(page, check);
     await page.key('.', 190, 'ctrl');
     const closed = await page.run(`document.getElementById('termModal').style.display`);
     check('in the page: Ctrl . closes it', closed, 'none', 'expected', closed === 'none');
