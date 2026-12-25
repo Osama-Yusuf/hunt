@@ -1,6 +1,8 @@
 // What check.mjs checks on Windows only. The CI job sets up a WSL distribution named hunt-test with tmux in it.
 import { execFileSync } from 'node:child_process';
 import { copies } from './sessions.mjs';
+import { readdirSync } from 'node:fs';
+import { join } from 'node:path';
 
 const DISTRO = 'hunt-test', MUX = `tmux:${DISTRO}`, ONE = 'hunt one';
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -104,4 +106,137 @@ export async function sessions({ ws, source, check, base, headers, page }) {
   // none running isn't an error
   const quiet = await until(() => source.sessions?.muxes.length === 0, 45000);
   check('once none runs', JSON.stringify(source.sessions?.muxes), '[]', 'expected', !!quiet);
+}
+
+const ps = cmd => execFileSync('powershell', ['-NoProfile', '-Command', `$ErrorActionPreference = 'Stop'; ${cmd}`], { maxBuffer: 1 << 26 }).toString().trim();
+
+/** Scheduled tasks. Everything changed here is a task this made. */
+export async function jobs({ source, check, base, headers, data, page }) {
+  const all = () => source.jobs?.jobs ?? [];
+  const find = path => all().find(j => j.path === path);
+  const act = async (action, body) => { const r = await fetch(`${base}/api/sources/jobs/${action}`, { method: 'POST', headers, body: JSON.stringify(body) }); return { status: r.status, ...await r.json() }; };
+  const same = (what, hunt, theirs, tool) => check(what, String(hunt), String(theirs), tool, String(hunt) === String(theirs));
+  const task = (path, get) => { const i = path.lastIndexOf('\\') + 1; return ps(`$t = Get-ScheduledTask -TaskPath '${path.slice(0, i)}' -TaskName '${path.slice(i)}'; $i = $t | Get-ScheduledTaskInfo; ${get}`).replaceAll('\r', ''); };
+
+  // someone's own task, with a condition and a description that an edit must leave alone
+  ps(`$s = New-ScheduledTaskSettingsSet -WakeToRun; $g = New-ScheduledTaskTrigger -Weekly -DaysOfWeek Monday,Friday -At 07:15; $g.StartBoundary = '2026-01-05T07:15:00'
+    Register-ScheduledTask -TaskName 'hunt check' -Description 'kept' -Settings $s -Action (New-ScheduledTaskAction -Execute 'cmd.exe' -Argument '/c exit 0') -Trigger $g | Out-Null
+    Register-ScheduledTask -TaskName 'hunt check system' -User SYSTEM -Action (New-ScheduledTaskAction -Execute 'cmd.exe') | Out-Null`);
+  await fetch(`${base}/api/settings`, { method: 'PUT', headers, body: JSON.stringify({ hiddenTabs: [] }) });
+  await until(() => find('\\hunt check'), 90000);
+
+  const theirs = JSON.parse(ps(`ConvertTo-Json -Compress @(Get-ScheduledTask | ForEach-Object { $i = $_ | Get-ScheduledTaskInfo; $again = $_ | Get-ScheduledTaskInfo; @{ p = $_.TaskPath + $_.TaskName; on = [string]$_.State -ne 'Disabled'; r = $i.LastTaskResult; n = "$(if ($i.NextRunTime) { $i.NextRunTime.ToString('s') })"; any = $i.NextRunTime -ne $again.NextRunTime -or [bool]($_.Triggers | Where-Object { $_.RandomDelay }) -or [bool]$_.Settings.MaintenanceSettings } })`));
+  const missing = theirs.filter(t => !find(t.p)).length, extra = all().filter(j => !theirs.some(t => t.p === j.path)).length;
+  check('scheduled tasks', `${all().length} listed`, `${theirs.length}, ${missing} missing, ${extra} extra`, 'Get-ScheduledTask', missing + extra === 0);
+  // Windows' own tasks run and move on while this reads them one by one
+  const off = (what, bad) => { const n = theirs.filter(t => find(t.p) && bad(find(t.p), t)); check(what, `${theirs.length - n.length} agree`, `${theirs.length}, 4 may have moved on`, 'Get-ScheduledTaskInfo', n.length <= 4); if (n.length) console.log(what, n.map(t => [t, find(t.p).lastExit, find(t.p).nextRun, find(t.p).loaded])); };
+  off('on or off', (j, t) => j.loaded !== t.on);
+  off('last result', (j, t) => j.lastExit != null && j.lastExit !== t.r);
+  // Windows picks a new moment each time it's asked about a task with a random delay
+  off('next run', (j, t) => !t.any && (j.nextRun ?? '').slice(0, 16) !== (t.on && t.n || '').slice(0, 16));
+  const mine = find('\\hunt check');
+  same('a weekly task', JSON.stringify([mine.schedule, mine.program, mine.scope, mine.app]), JSON.stringify([{ calendar: [1, 5].map(Weekday => ({ Weekday, Hour: 7, Minute: 15 })) }, 'cmd.exe /c exit 0', 'user', true]), 'as it was made');
+
+  // a new one
+  const PATH = '\\Hunt\\check-job', made = { scheduler: 'task', label: 'check-job', command: 'cmd /c "echo a b & exit 3"', schedule: { StartCalendarInterval: [1, 2, 3, 4, 5].map(Weekday => ({ Weekday, Hour: 9, Minute: 30 })) }, advanced: { cwd: '~/', timeout: 60 } };
+  same('new job', JSON.stringify(await act('create', made)), '{"status":200,"ok":true}', 'expected');
+  same('as Windows has it', task(PATH, `$a = $t.Actions[0]; $g = $t.Triggers[0]; ($a.Execute.ToLower(), $a.Arguments, $a.WorkingDirectory.ToLower().TrimEnd('\\'), $g.DaysOfWeek, $g.StartBoundary.Substring(11), $t.Settings.ExecutionTimeLimit, $t.Principal.LogonType, $t.Principal.RunLevel, $i.LastTaskResult) -join '|'`),
+    [`${process.env.SystemRoot}\\system32\\cmd.exe`.toLowerCase(), '/c "echo a b & exit 3"', process.env.USERPROFILE.toLowerCase(), 62, '09:30:00', 'PT1M', 'Interactive', 'Limited', 267011].join('|'), 'Get-ScheduledTask');
+  await until(() => find(PATH));
+  same('not run yet', `${find(PATH)?.lastExit} ${find(PATH)?.lastRun}`, 'null null', 'expected');
+  same('the same label again', (await act('create', made)).status, 400, 'expected');
+  same('run now', (await act('run', { id: PATH })).status, 200, 'expected');
+  let end;
+  await until(() => (end = task(PATH, '$i.LastTaskResult')) === '3', 40000);
+  for (let i = 0; i < 5 && find(PATH)?.lastExit !== 3; i++) { await act('name', { label: 'x' }); await act('toggle', { id: PATH, enable: true }); await sleep(1500); }
+  same('how it ended', find(PATH)?.lastExit, end, 'Get-ScheduledTaskInfo');
+
+  // every three hours counts from midnight, which has passed: saving it must not start it
+  same('every 3 hours', (await act('create', { scheduler: 'task', label: 'check-hours', command: 'cmd /c exit 0', schedule: { StartCalendarInterval: Array.from({ length: 8 }, (_, i) => ({ Hour: i * 3, Minute: 5 })) } })).status, 200, 'expected');
+  await sleep(8000);
+  same('it waits for its time', task('\\Hunt\\check-hours', '$i.LastTaskResult'), 267011, 'has not run yet');
+  await until(() => find('\\Hunt\\check-hours')?.nextRun);
+  const next = new Date(); next.setSeconds(0, 0); next.setMinutes(next.getMinutes() + 1); while (next.getHours() % 3 || next.getMinutes() !== 5) next.setMinutes(next.getMinutes() + 1);
+  same('its next run', new Date(find('\\Hunt\\check-hours')?.nextRun).toISOString(), next.toISOString(), 'worked out here');
+
+  // edits keep what they don't touch, and the ten versions before them
+  for (let i = 0; i < 12; i++) { const r = await act('save', { id: '\\hunt check', schedule: { StartCalendarInterval: { Hour: 6, Minute: i } }, ...(i === 11 && { command: 'cmd.exe /c exit 1' }) }); if (r.status !== 200) check('edit', JSON.stringify(r), '200', 'expected', false); }
+  same('edited', task('\\hunt check', `($t.Triggers[0].StartBoundary.Substring(11), $t.Triggers.Count, $t.Actions[0].Arguments, $t.Description, $t.Settings.WakeToRun) -join '|'`), '06:11:00|1|/c exit 1|kept|True', 'Get-ScheduledTask');
+  const backups = readdirSync(join(data, 'jobs-backup')).filter(f => f.startsWith('task.hunt_check.')).sort();
+  same('versions kept', backups.length, 10, 'expected');
+  ps(`Register-ScheduledTask -TaskName 'hunt check back' -Xml (Get-Content -Raw '${join(data, 'jobs-backup', backups[0])}') | Out-Null`);
+  same('one of them put back', task('\\hunt check back', `($t.Triggers[0].StartBoundary.Substring(11), $t.Description) -join '|'`), '06:01:00|kept', 'Register-ScheduledTask -Xml');
+
+  // one whose program is gone: its schedule can still change
+  ps(`Register-ScheduledTask -TaskName 'hunt check gone' -Action (New-ScheduledTaskAction -Execute 'C:\\Gone Away\\app.exe' -Argument '--x') -Trigger (New-ScheduledTaskTrigger -Daily -At 07:00) | Out-Null`);
+  await act('save', { id: PATH, schedule: made.schedule }); // looks again
+  await until(() => find('\\hunt check gone'));
+  same('a missing program', (await act('save', { id: '\\hunt check gone', schedule: { StartCalendarInterval: { Hour: 8, Minute: 0 } } })).status, 200, 'expected');
+  same('keeps its command', task('\\hunt check gone', `($t.Actions[0].Execute, $t.Actions[0].Arguments, $t.Triggers[0].StartBoundary.Substring(11)) -join '|'`), 'C:\\Gone Away\\app.exe|--x|08:00:00', 'Get-ScheduledTask');
+  await act('delete', { id: '\\hunt check gone' });
+
+  // the page: a job made in its form, changed and deleted from its row
+  const F = `document.querySelector('.job-form')`;
+  const fill = (name, value) => page.run(`{ const i = ${F}.elements[${JSON.stringify(name)}]; i.value = ${JSON.stringify(value)}; i.dispatchEvent(new Event('input', { bubbles: true })); i.dispatchEvent(new Event('change', { bubbles: true })); }`);
+  const row = id => `[...document.querySelectorAll('tr.job-row')].find(r => r.dataset.key === ${JSON.stringify(id)})`;
+  await page.click('#tabs [data-tab="jobs"]', 1500);
+  await page.click('#viewTools .madd-icon', 1000);
+  await page.picture('jobs-new');
+  await page.click('[data-tpl="custom"]', 1000);
+  await fill('command', 'C:\\Program Files\\Hunt Check\\app.exe --x');
+  await page.click('.job-form [data-next]', 1000);
+  await page.click('.job-form .jc-seg [data-k="daily"]');
+  await fill('time', '09:45');
+  await page.picture('jobs-when');
+  await page.click('.job-form [data-next]', 1000);
+  await page.click('.job-form [data-create]', 2000);
+  const refused = await page.run(`${F}?.querySelector('.job-form-err').textContent`);
+  check('in the page: a path that needs quotes', refused ?? 'no form', 'says so', 'expected', !!refused?.includes('quotes around'));
+  await page.click('.job-form [data-go="what"]', 1000);
+  await fill('command', 'cmd /c "exit 0"');
+  await page.click('.job-form [data-go="review"]', 1000);
+  await page.picture('jobs-review');
+  const label = await page.run(`${F}?.label.value`), FORM = `\\Hunt\\${label}`;
+  await page.click('.job-form [data-create]', 2000);
+  const shown = await until(() => page.run(`${row(FORM)}?.innerText`));
+  check('in the page: a new job', shown ? 'listed' : `${label}: ${await page.run(`${F}?.querySelector('.job-form-err').textContent`)}`, 'listed', 'expected', !!shown);
+  if (shown) {
+    const saved = () => task(FORM, `($t.Actions[0].Execute.ToLower(), $t.Actions[0].Arguments, $t.Triggers[0].StartBoundary.Substring(11)) -join '|'`), cmd = `${process.env.SystemRoot}\\system32\\cmd.exe`.toLowerCase();
+    same('in the page: as Windows has it', saved(), `${cmd}|/c "exit 0"|09:45:00`, 'Get-ScheduledTask');
+    await page.run(`${row(FORM)}.click()`);
+    await sleep(2500);
+    await page.picture('jobs-open');
+    const facts = await page.run(`document.querySelector('.job-detail')?.innerText`) ?? '';
+    check('in the page: its open row', ['Next run', 'Task definition', '<Task '].filter(x => !facts.toLowerCase().includes(x.toLowerCase())).join(', ') || 'all there', 'all there', 'expected', ['next run', 'task definition', '<task '].every(x => facts.toLowerCase().includes(x)));
+    await page.run(`[...document.querySelectorAll('.job-detail button')].find(b => b.textContent === 'Edit')?.click()`);
+    await sleep(1500);
+    await page.click('.job-form [data-go="when"]', 1000);
+    await fill('time', '10:15');
+    await page.click('.job-form [data-create]', 2500);
+    same('in the page: a new time', saved(), `${cmd}|/c "exit 0"|10:15:00`, 'Get-ScheduledTask');
+    if (!await page.run(`!!document.querySelector('.job-detail')`)) { await page.run(`${row(FORM)}.click()`); await sleep(1500); }
+    await page.run(`[...document.querySelectorAll('.job-detail button')].find(b => b.textContent === 'Delete')?.click()`);
+    await sleep(700);
+    await page.picture('jobs-delete');
+    await page.click('#confirmYes', 2500);
+    same('in the page: deleted', `${await until(async () => !await page.run(`!!${row(FORM)}`)) ? 'gone' : 'listed'}, ${ps(`@(Get-ScheduledTask | Where-Object TaskName -eq '${label}').Count`)}`, 'gone, 0', 'Get-ScheduledTask');
+  }
+  check('script errors in the form', page.errors.join(' | ') || 'none', 'none', 'expected', !page.errors.length);
+
+  // what isn't yours stays as it is
+  const windows = theirs.find(t => t.p.startsWith('\\Microsoft\\') && t.on).p;
+  for (const id of ['\\hunt check system', windows]) for (const [a, more] of [['save', { command: 'cmd.exe' }], ['toggle', { enable: false }], ['run', {}], ['delete', {}], ['bulk', { op: 'delete', ids: [PATH, id] }]]) {
+    const r = await act(a, { id, ...more });
+    if (r.status !== 403) check(`${a} on ${id}`, JSON.stringify(r), '403', 'expected', false);
+  }
+  same('the system’s tasks', `${task('\\hunt check system', '$t.State')} ${task(windows, "[string]$t.State -ne 'Disabled'")} ${task(PATH, '$t.State')}`, 'Ready True Ready', 'untouched, Get-ScheduledTask');
+  same('one that isn’t listed', (await act('delete', { id: '\\nope' })).status, 404, 'expected');
+
+  same('turn off two', JSON.stringify(await act('bulk', { op: 'disable', ids: [PATH, '\\hunt check'] })), '{"status":200,"ok":true,"done":2,"failed":[]}', 'expected');
+  same('both are off', `${task(PATH, '$t.State')} ${task('\\hunt check', '$t.State')}`, 'Disabled Disabled', 'Get-ScheduledTask');
+  await act('toggle', { id: PATH, enable: true });
+  same('on again', task(PATH, '$t.State'), 'Ready', 'Get-ScheduledTask');
+  same('delete', JSON.stringify(await act('bulk', { op: 'delete', ids: [PATH, '\\Hunt\\check-hours', '\\hunt check'] })), '{"status":200,"ok":true,"done":3,"failed":[]}', 'expected');
+  same('what is left', ps(`(Get-ScheduledTask | Where-Object { $_.TaskPath -eq '\\Hunt\\' -or $_.TaskName -like 'hunt check*' } | ForEach-Object TaskName | Sort-Object) -join ','`), 'hunt check back,hunt check system', 'Get-ScheduledTask');
+  ps(`'hunt check back', 'hunt check system' | ForEach-Object { Unregister-ScheduledTask -TaskName $_ -Confirm:$false }`);
 }
