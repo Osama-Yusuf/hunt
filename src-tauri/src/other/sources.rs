@@ -23,6 +23,7 @@ macro_rules! not_yet {
     )*};
 }
 
+#[cfg(windows)]
 not_yet! {
     apps Apps {
         impl Apps {
@@ -41,6 +42,9 @@ not_yet! {
             false
         }
     }
+}
+
+not_yet! {
     coding Coding { impl Coding { pub fn last(&self) -> Vec<Value> { vec![] } } }
     agents Agents { impl Agents {
         pub fn any_running(&self) -> bool { false }
