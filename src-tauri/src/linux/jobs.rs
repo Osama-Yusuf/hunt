@@ -458,12 +458,12 @@ impl Jobs {
         let path = self.job(p)?["path"].as_str().map(String::from).ok_or_else(|| ApiErr::bad("No file for this job"))?;
         if c.demo { return Err(ApiErr::bad("Not in the demo")); }
         if !Path::new(&path).exists() { return Err(ApiErr::gone("It's gone")); }
-        open(crate::util::dirname(&path)).await
+        crate::sources::apps::open(crate::util::dirname(&path))
     }
 
     pub(super) async fn open_log(&self, p: &Value) -> ApiResult<Value> {
         let j = self.job(p)?;
-        open(j["stdout"].as_str().filter(|l| Path::new(l).is_file()).ok_or_else(|| ApiErr::gone("No log written yet"))?).await
+        crate::sources::apps::open(j["stdout"].as_str().filter(|l| Path::new(l).is_file()).ok_or_else(|| ApiErr::gone("No log written yet"))?)
     }
 
     /// Paths are typed here, with completion
@@ -663,14 +663,6 @@ impl Jobs {
 }
 
 fn gone_ok(r: std::io::Result<()>) -> ApiResult<()> { match r { Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(io(e)), _ => Ok(()) } }
-
-/// Left to run on its own: some desktops' xdg-open stays until what it opened is closed
-async fn open(path: &str) -> ApiResult<Value> {
-    let mut o = std::process::Command::new("xdg-open").arg(path).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn()
-        .map_err(|e| ApiErr::new(500, format!("Couldn't open it with xdg-open: {e}")))?;
-    std::thread::spawn(move || o.wait());
-    Ok(json!({}))
-}
 
 // ── the folder clean ─────────────────────────────────────────────────
 /// The one gate for a folder a clean job empties: inside your downloads folder, ~/.cache or a folder of /tmp that is

@@ -81,7 +81,7 @@ fn start(res: PathBuf) {
     tauri::async_runtime::spawn(c.ports_loop());
     tauri::async_runtime::spawn(c.housekeeping());
     // only the sources this system has
-    for id in if cfg!(windows) { &["home"][..] } else { &["home", "sessions", "jobs"] } { tauri::async_runtime::spawn(c.sources.run(c, id)); }
+    for id in if cfg!(windows) { &["home"][..] } else { &["home", "sessions", "jobs", "apps"] } { tauri::async_runtime::spawn(c.sources.run(c, id)); }
 }
 
 fn bind() -> std::net::TcpListener {

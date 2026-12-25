@@ -27,13 +27,6 @@ macro_rules! not_yet {
 not_yet! {
     sessions Sessions { impl Sessions { pub async fn terminal(&self, _: &Ctx, _: &Value) -> ApiResult<Option<TermSpec>> { Ok(None) } } }
     jobs Jobs {}
-}
-
-not_yet! {
-    containers Containers { impl Containers {
-        pub fn last(&self) -> Option<Value> { None }
-        pub async fn terminal(&self, _: &Ctx, _: &Value) -> ApiResult<Option<TermSpec>> { Ok(None) }
-    } }
     apps Apps {
         impl Apps {
             pub fn last(&self) -> Vec<Value> { vec![] }
@@ -51,6 +44,13 @@ not_yet! {
             false
         }
     }
+}
+
+not_yet! {
+    containers Containers { impl Containers {
+        pub fn last(&self) -> Option<Value> { None }
+        pub async fn terminal(&self, _: &Ctx, _: &Value) -> ApiResult<Option<TermSpec>> { Ok(None) }
+    } }
     coding Coding { impl Coding { pub fn last(&self) -> Vec<Value> { vec![] } } }
     agents Agents { impl Agents {
         pub fn any_running(&self) -> bool { false }

@@ -12,13 +12,13 @@ type Swaps = &'static [(&'static str, &'static [(&'static str, &'static str)])];
 /// Lines left out of a file: every line that holds the text
 const DROP: Drops = &[
     ("public/index.html", &[
-        r#"data-tab="containers""#, r#"data-tab="apps""#, r#"data-tab="coding""#, r#"data-tab="machines""#, r#"data-tab="storage""#,
+        r#"data-tab="containers""#, r#"data-tab="coding""#, r#"data-tab="machines""#, r#"data-tab="storage""#,
         r#"<button data-pane="disk">"#, r#"<button data-pane="alerts">"#, r#"src="/js/alerts.js""#, r#"<button data-pane="editor">"#, r#"<button data-pane="agents">"#,
         "document.documentElement.classList.add('app')", // room for the Mac's window buttons
         "0.05% CPU", // measured on a Mac
         "Ask Hunt about this Mac", "Turn a discovered pattern", "Kubernetes: ", "Ask an agent about the selection",
     ]),
-    ("js/tabprefs.js", &["{ id: 'containers'", "{ id: 'apps'", "{ id: 'coding'", "{ id: 'machines'", "{ id: 'storage'"]),
+    ("js/tabprefs.js", &["{ id: 'containers'", "{ id: 'coding'", "{ id: 'machines'", "{ id: 'storage'"]),
     ("js/shortcuts.js", &["cmd: 'ask'"]),
     ("js/settings.js", &["  loadAgentModels();"]),
     ("js/views/vitals.js", &["net: { label: 'Network'"]),
@@ -40,7 +40,7 @@ const SWAP: Swaps = &[
         ("menu.querySelector('button')?.focus()", "shownIn(menu, 'button')[0]?.focus()"),
     ]),
     ("js/keys.js", &[("{ Meta: 'meta', Alt: 'alt', Control: 'ctrl' }", "{ Control: 'meta', Alt: 'alt' }")]),
-    ("js/onboarding.js", &[(", ['containers', 'containers running']", ""), (", ['coding', 'coding agents']", ""), (", ['apps', 'apps open']", "")]),
+    ("js/onboarding.js", &[(", ['containers', 'containers running']", ""), (", ['coding', 'coding agents']", "")]),
     ("js/history.js", &[(r#" oncontextmenu="event.preventDefault();openTerminal(this.dataset.path)""#, ""), (" · Right-click to open terminal", "")]),
     ("js/views/servers.js", &[
         (r#"'oncontextmenu="event.preventDefault();openTerminal(this.dataset.path)"', 'Click to copy \u00B7 Right-click to open terminal'"#, "'', 'Click to copy'"),
@@ -68,6 +68,8 @@ const SWAP: Swaps = &[
 const LINUX_DROP: Drops = &[
     ("public/index.html", &[r#"src="/js/views/recipes.js""#]), // written for the Mac's tools and folders
     ("js/views/jobs.js", &["{ id: 'brew'", "{ id: 'xcode'"]),
+    // nothing raises another program's window, and nothing tells which is in front
+    ("js/views/apps.js", &["btn('show', a.pid", "['Architecture'", "menu bar</span>", "Live.text(menus", "menu: ['No menu bar apps'"]),
     ("js/views/sessions.js", &["HuntViews.sessions.show(this.dataset.key)"]), // nothing raises another program's window on every desktop
 ];
 
@@ -82,6 +84,21 @@ const LINUX: Swaps = &[
     ("js/views/sessions.js", &[
         ("[['Get tmux', 'brew install tmux'], ['Or Zellij', 'brew install zellij']]", "[]"),
         ("Install a terminal multiplexer and its sessions show up here", "Install tmux, Zellij or screen and its sessions show up here"),
+    ]),
+    ("js/view-registry.js", &[("Search apps, bundle IDs, processes", "Search apps, app IDs, processes")]),
+    ("js/views/apps.js", &[
+        ("'Your apps, menu bar apps and background agents'], ['app', 'Apps', 'Apps with a Dock icon'], ['menu', 'Menu bar', 'Menu bar apps and agents without a Dock icon'], ['background', 'Background', 'Background-only processes macOS tracks as apps'], ['system', 'System', \"macOS's own menu bar items and background helpers\"]",
+         "'Your apps and what they leave running'], ['app', 'Apps', 'Apps in your menu'], ['background', 'Background', 'Yours, started with the session or kept out of the menu'], ['system', 'System', \"The desktop's own background helpers\"]"),
+        ("const [apps, menus, memory]", "const [apps, memory]"),
+        ("a.path?.endsWith('.app') && btn('reveal', a.pid, ICON.finder, 'Show in Finder')", "a.path && btn('reveal', a.pid, ICON.finder, 'Show its folder')"),
+        ("'Bundle ID')", "'App ID')"), ("Copy bundle ID", "Copy app ID"), ("['Bundle ID', a.bundleId]", "['App ID', a.bundleId]"), ("'bundle id': a.bundleId", "'app id': a.bundleId"),
+        ("a.kind === 'menu' ? 'No Dock icon: lives in the menu bar or runs as an agent' : 'Background only'", "'Not in the menu'"),
+        (" macOS services for it", " helpers"),
+        ("A service macOS runs for this app alone, like WebKit\\'s page, GPU and network processes. Counted in its memory\">macOS service<", "Counted in its memory\">helper<"),
+        ("Not part of the app: something it started, like a terminal\\'s shell.", "Runs in a terminal inside the app, like a shell."),
+        ("It can ask to save first, like quitting from the Dock.", "Tells it to stop. Some apps close without asking to save."),
+        ("No apps with a Dock icon", "No apps running"), ("Background-only helpers macOS tracks as apps show up here.", "Your apps that run without being in the menu show up here."),
+        ("macOS's own menu bar items and background helpers show up here.", "The desktop's own background helpers show up here."),
     ]),
     ("js/views/jobs.js", &[
         ("return parts.join(' · ') || 'On demand';", "if (s.on) parts.push(s.on);\n    return parts.join(' · ') || 'On demand';"),
@@ -119,6 +136,7 @@ const LINUX: Swaps = &[
          "The disk your system is on. 1 GB is a billion bytes, as df -H counts it. Click for what's reading and writing it"),
     ]),
     ("js/views/vitals.js", &[
+        ("item('Show', `${V}.app('show','${g.pid}')`),", ""), ("'<div class=\"actions-divider\"></div>', item('Quit', `${V}.app(", "item('Quit', `${V}.app("),
         ("like Activity Monitor. Grouped", "like top. Grouped"),
         (r"Memory like Activity Monitor. macOS processes show resident memory: macOS doesn\'t share their exact footprint.",
          "Memory each process holds alone. Libraries and files it shares with others aren\\'t counted, so top\\'s RES is higher."),
@@ -127,13 +145,13 @@ const LINUX: Swaps = &[
 ];
 
 const WINDOWS_DROP: Drops = &[
-    ("public/index.html", &[r#"data-tab="jobs""#, r#"data-tab="sessions""#, r#"data-g="session""#, "Click a <b>session</b>"]),
-    ("js/tabprefs.js", &["{ id: 'sessions'", "{ id: 'jobs'"]),
+    ("public/index.html", &[r#"data-tab="jobs""#, r#"data-tab="apps""#, r#"data-tab="sessions""#, r#"data-g="session""#, "Click a <b>session</b>"]),
+    ("js/tabprefs.js", &["{ id: 'sessions'", "{ id: 'jobs'", "{ id: 'apps'"]),
     ("js/views/vitals.js", &["disk: { label: 'Disk'", "disk: 'Reads and writes"]),
 ];
 
 const WINDOWS: Swaps = &[
-    ("js/onboarding.js", &[(", ['sessions', 'terminal sessions']", "")]),
+    ("js/onboarding.js", &[(", ['sessions', 'terminal sessions']", ""), (", ['apps', 'apps open']", "")]),
     ("public/index.html", &[("Type <b>orphan</b> or <b>idle</b> in search", "Type <b>idle</b> in search"), ("CPU, memory, disk and", "CPU, memory and")]),
     ("js/views/servers.js", &[("['none', 'project', 'session']", "['none', 'project']")]),
     ("js/views/home.js", &[
@@ -219,7 +237,7 @@ mod tests {
     fn no_mac_words_are_left_where_people_look() {
         for windows in [false, true] {
             for f in ["public/index.html", "views/history.html", "views/lock.html", "js/tabprefs.js", "js/onboarding.js", "js/keys.js", "js/history.js", "js/menus.js", "js/view-helpers.js",
-                "js/view-registry.js", "js/settings.js", "js/views/home.js", "js/views/servers.js", "js/views/vitals.js"].into_iter().chain((!windows).then_some(["js/terminal.js", "js/views/sessions.js", "js/views/jobs.js"]).into_iter().flatten()) {
+                "js/view-registry.js", "js/settings.js", "js/views/home.js", "js/views/servers.js", "js/views/vitals.js"].into_iter().chain((!windows).then_some(["js/terminal.js", "js/views/sessions.js", "js/views/jobs.js", "js/views/apps.js"]).into_iter().flatten()) {
                 for (n, l) in change(f, &file(f), windows).lines().enumerate() {
                     if l.trim_start().starts_with("//") { continue; } // and the notes at the end of a line
                     let l = l.split(" // ").next().unwrap().replace("BlinkMacSystemFont", "");

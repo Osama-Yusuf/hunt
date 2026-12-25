@@ -6,6 +6,7 @@ import { appendFileSync, mkdirSync, mkdtempSync, openSync, realpathSync, rmSync,
 import { homedir, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { openPage } from './browser.mjs';
+import { apps } from './apps.mjs';
 import { jobs } from './jobs.mjs';
 import { sessions } from './sessions.mjs';
 
@@ -124,13 +125,14 @@ try {
   mkdirSync(shots, { recursive: true });
   const page = await openPage(link, shots);
   const seen = await page.tour();
-  const TABS = win ? 'home servers' : 'home servers sessions jobs';
+  const TABS = win ? 'home servers' : 'home servers sessions apps jobs';
   check('tabs in the page', seen.tabs.join(' '), TABS, 'expected', seen.tabs.join(' ') === TABS);
   check('script errors in the page', seen.errors.join(' | ') || 'none', 'none', 'expected', !seen.errors.length);
   check('our server on the page', seen.ports.some(p => p.includes(String(OURS))) ? 'listed' : 'missing', 'listed', 'expected', seen.ports.some(p => p.includes(String(OURS))));
   check('arrow keys in a row menu', seen.arrows ? 'move' : 'stuck', 'move', 'expected', seen.arrows);
   if (!win) await sessions({ api, check, project, url: `ws://127.0.0.1:${PORT}/`, headers, page });
   if (!win) await jobs({ api, check, data, url: `ws://127.0.0.1:${PORT}/`, headers, page });
+  if (!win) await apps({ api, check, project, url: `ws://127.0.0.1:${PORT}/`, base, headers, page });
   await page.close();
 
   // stop: only the process that was picked
