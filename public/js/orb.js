@@ -7,6 +7,7 @@ const HuntOrb = (() => {
   const ICON = {
     close: svg('<path d="M6 6l12 12M18 6 6 18"/>'), fresh: svg('<path d="M12 5v14M5 12h14"/>'), 
     send: svg('<path d="M12 19V5M6 11l6-6 6 6"/>', 15), stop: '<svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor"><rect x="4" y="4" width="16" height="16" rx="3"/></svg>',
+    dig: '<svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor"><path d="M12 1.5c.9 6.4 3.2 8.7 9.6 9.6v1.8c-6.4.9-8.7 3.2-9.6 9.6h0c-.9-6.4-3.2-8.7-9.6-9.6v-1.8c6.4-.9 8.7-3.2 9.6-9.6Z"/></svg>',
     check: svg('<path d="m5 12.5 4.5 4.5L19 7.5"/>', 12),
   };
   const AREAS = { mac: 'This Mac', ports: 'Dev servers', agents: 'Coding agents', containers: 'Containers', machines: 'Machines', jobs: 'Jobs', storage: 'Storage' };
@@ -56,17 +57,38 @@ const HuntOrb = (() => {
     return [lead, [first.slice(lead.length).trim(), ...rest].join('\n').trim()];
   }
 
-  const UNITS = ['cpu', 'mem', 'net', 'size'];
-  /** How the evidence is drawn: shares of a whole as gauges, numbers of one kind as bars on one scale, the rest as lines */
+  const UNITS = ['mem', 'cpu', 'net', 'size'];
+  /** How the evidence is drawn: shares of a whole as moons, amounts of one kind as planets on one
+      scale, the past as a line. Two drawings at most, the ones the answer names first; what's
+      left are rows, and all but the first of them wait under Details unless there's something to do */
   function charts(facts) {
     const one = f => f.bars?.length === 1 && !f.bars[0].name ? f.bars[0] : null; // a named one is a machine's meter
-    const gauges = facts.filter(f => one(f)?.unit === 'share');
-    const groups = UNITS.map(unit => {
-      const rows = facts.filter(f => one(f)?.unit === unit).sort((a, b) => one(b).value - one(a).value);
-      // a lone number is never drawn as a full bar: CPU has a scale of its own, the others need something to compare with
-      return { unit, rows, max: unit === 'cpu' ? Math.max(100, ...rows.map(f => one(f).value)) : rows.length > 1 ? one(rows[0]).value : 0 };
-    }).filter(g => g.rows.length);
-    return { gauges, groups, lines: facts.filter(f => !one(f)) };
+    const past = f => f.trend?.points?.length > 1;
+    const able = facts.filter(f => f.acts?.length);
+    // buttons sit together under the drawing, unless their names wouldn't tell them apart: then each gets its row
+    const distinct = able.every(f => f.name.length <= 28) && new Set(able.map(f => f.name)).size === able.length;
+    const free = facts.filter(f => distinct || !f.acts?.length);
+    const at = b => Math.min(...b.rows.map(f => facts.indexOf(f)));
+    const moons = free.filter(f => !past(f) && one(f)?.unit === 'share').slice(0, 4);
+    const planets = UNITS.map(unit => {
+      const rows = free.filter(f => !past(f) && one(f)?.unit === unit).sort((a, b) => one(b).value - one(a).value).slice(0, 4);
+      return { as: 'planets', unit, rows, max: one(rows[0] || {})?.value };
+    }).filter(g => g.rows.length > 1); // a lone amount has nothing to be bigger than
+    const lines = free.filter(past).slice(0, 2);
+    const alone = !planets.length && !lines.length;
+    const art = [...(moons.length > 1 || (moons.length && alone) ? [{ as: 'moons', rows: moons }] : []), ...planets, ...lines.map(f => ({ as: 'line', rows: [f] }))]
+      .sort((a, b) => at(a) - at(b)).slice(0, 2);
+    const drawn = art.flatMap(b => b.rows), told = new Set(drawn.map(f => f.name));
+    const rest = facts.filter(f => !drawn.includes(f));
+    let room = art.length ? 1 : 2;
+    const rows = rest.filter(f => (f.acts?.length && !distinct) || f.sev || (!told.has(f.name) && room-- > 0));
+    return { art, rows, extra: rest.filter(f => !rows.includes(f)), able: distinct ? able : [] };
+  }
+
+  /** The outline of a moon with this share of its face lit: half a circle, plus or minus half an ellipse */
+  function phase(share, r = 46) {
+    const f = Math.max(0, Math.min(1, share)), rx = Math.abs(1 - 2 * f) * r;
+    return `M0 ${-r}A${r} ${r} 0 0 1 0 ${r}A${rx.toFixed(2)} ${r} 0 0 ${f < .5 ? 0 : 1} 0 ${-r}Z`;
   }
 
   /** Bold, code and bullets. The [f3] marks choose the rows under the answer and are never shown. Everything else stays text */
@@ -82,6 +104,7 @@ const HuntOrb = (() => {
   }
 
   // ── state ──────────────────────────────────────────────────────────
+  let dials = []; // the ones on the start screen, which has no turn
   let panel, thread, input, turns = [], agent, checked = false, review = null, ready = false, returnTo;
   const btn = () => $('orbBtn');
   const asking = () => turns.find(t => t.status === 'asking');
@@ -110,7 +133,7 @@ const HuntOrb = (() => {
       <div class="orb-thread" tabindex="-1"></div><div class="orb-gate" hidden></div>
       <div class="orb-foot">
         <div class="orb-review" hidden></div>
-        <form class="aw-bar"><textarea rows="1" maxlength="1000" placeholder="Ask anything about this Mac…" aria-label="Your question"></textarea><button class="aw-send" aria-label="Ask">${ICON.send}</button></form>
+        <form class="aw-bar"><textarea rows="1" maxlength="1000" placeholder="Ask about this Mac…" aria-label="Your question"></textarea><button class="aw-send" aria-label="Ask">${ICON.send}</button></form>
         <div class="orb-note"><button type="button" class="link-btn" data-do="review">See what will be sent</button></div>
       </div>
       <div class="orb-live" role="status"></div>`;
@@ -140,35 +163,38 @@ const HuntOrb = (() => {
     const logo = i.agent && AGENT_ICONS[i.agent] ? agentHTML(i.agent, i.agent) : RUNTIME_ICONS[i.runtime] ? runtimeIconHTML(i.runtime, esc(i.color || 'currentColor'), '', 15) : svg(GLYPH[f.area] || GLYPH.mac, 15);
     return `<span class="orb-ico" aria-hidden="true">${logo}</span>`;
   }
-  const full = b => b.unit === 'share' && b.value >= 90;
-  const track = (b, max) => `<span class="orb-track${full(b) ? ' is-full' : ''}" aria-hidden="true"><i style="width:${max > 0 ? Math.min(100, Math.max(b.value > 0 ? 1 : 0, b.value / max * 100)).toFixed(1) : 0}%"></i></span>`;
+  // macOS fills memory on purpose: nearly full is only bad news for a disk or a limit
+  const full = (f, b) => b.unit === 'share' && b.value >= 90 && f.kind !== 'mem' && !/^memory$/i.test(b.name || '');
   // cores say more than "246%" does
   const amount = b => b.unit === 'share' ? `${Math.round(b.value)}%` : b.unit !== 'cpu' ? b.label : b.value < 5 ? 'under 0.1 cores' : `${(b.value / 100).toFixed(1)} cores`;
-  /** One fact as a row that opens it in Hunt. What isn't needed at a glance waits for Details */
-  function factHTML(f, cls, inner, act = '') {
-    const show = canShow(f);
-    return `<li class="orb-fact ${cls}" data-fact="${esc(f.id)}" ${f.sev ? `data-sev="${esc(f.sev)}"` : ''}>
-      ${show ? '<button class="orb-what" data-do="show" title="Show it in Hunt">' : '<span class="orb-what">'}${iconHTML(f)}<span class="orb-body">${inner}</span>${show ? '</button>' : '</span>'}${act}</li>`;
+  const short = f => { const n = f.name.replace(/^This Mac's /, ''); return n === f.name ? n : n[0].toUpperCase() + n.slice(1); };
+  /** Opens where the fact lives in Hunt, when that tab is on */
+  const opens = (f, cls, inner, title = '') => canShow(f) ? `<button class="${cls}" data-fact="${esc(f.id)}" data-do="show" title="${esc(title || f.name)}">${inner}</button>` : `<span class="${cls}" title="${esc(title || f.name)}">${inner}</span>`;
+  const moonHTML = (value, red) => `<svg class="orb-phase${red ? ' is-full' : ''}" viewBox="-50 -50 100 100" aria-hidden="true"><circle r="46"/><path data-share="${(value / 100).toFixed(4)}" d="${phase(value / 100)}"/><g><circle cx="15" cy="-17" r="7"/><circle cx="25" cy="13" r="10"/><circle cx="3" cy="24" r="5"/><circle cx="-19" cy="-4" r="8"/><circle cx="-11" cy="-28" r="4"/></g></svg>`;
+  const moonsHTML = rows => `<div class="orb-moons">${rows.map(f => { const b = f.bars[0]; return opens(f, 'orb-dial', `${moonHTML(b.value, full(f, b))}<span><strong>${esc(amount(b))}</strong><b>${esc(short(f))}</b></span>`, `${f.name}: ${f.text}`); }).join('')}</div>`;
+  /** Areas in proportion, on one arc. The icon goes inside when it fits */
+  const planetsHTML = ({ rows, max }) => `<div class="orb-planets" style="--n:${rows.length}"><svg viewBox="0 -20 100 40" preserveAspectRatio="none" aria-hidden="true"><path pathLength="1" d="M0 12Q50 -12 100 12"/></svg>${rows.map((f, i) => {
+    const b = f.bars[0], d = Math.max(7, 66 * Math.sqrt(max > 0 ? b.value / max : 0)), u = (i + .5) / rows.length;
+    return opens(f, 'orb-planet', `<span class="orb-globe${f.sev === 'critical' ? ' is-red' : ''}" style="--d:${d.toFixed(1)}px;--y:${(12 * (1 - 2 * u) ** 2).toFixed(1)}px;--i:${i}"><i>${d >= 34 ? iconHTML(f) : ''}</i></span><strong>${esc(amount(b))}</strong><b>${esc(f.name)}</b>`, `${f.name}: ${f.text}`); }).join('')}</div>`;
+  function pastHTML(f) {
+    const { points, unit, from, to, span } = f.trend, top = Math.max(...points) * 1.12 || 1;
+    const xy = points.map((v, i) => [i / (points.length - 1) * 100, 40 - v / top * 38].map(n => n.toFixed(2)).join(' '));
+    return opens(f, 'orb-past', `<span class="orb-name"><b>${esc(f.name)}</b><em>${unit === 'mem' ? 'memory' : 'processor'}, ${esc(span)}</em></span>
+      <span class="orb-line"><svg viewBox="0 0 100 40" preserveAspectRatio="none" aria-hidden="true"><path class="is-under" d="M${xy.join('L')}L100 40L0 40Z"/><path class="is-over" pathLength="1" d="M${xy.join('L')}"/></svg><i style="top:${((40 - points.at(-1) / top * 38) / 40 * 100).toFixed(1)}%"></i></span>
+      <span class="orb-ends"><span>${esc(from)}</span><strong>${esc(to)}</strong></span>`, `${f.name}: ${f.text}`);
   }
-  const barHTML = (f, max, cls, act) => { const b = f.bars[0], rest = b.unit === 'share' && !b.label.endsWith('%') ? `${b.label} ${b.rest}` : b.rest;
-    return factHTML(f, `is-bar ${b.unit === 'share' ? 'is-share' : ''} ${cls}`, `<span class="orb-name"><b>${esc(f.name)}</b><strong>${esc(amount(b))}</strong></span>${max ? track(b, max) : ''}${rest ? `<small>${esc(rest)}</small>` : ''}`, act); };
-  const lineHTML = (f, cls, act) => factHTML(f, `is-line ${cls}`, `<span class="orb-name"><b>${esc(f.name)}</b></span>${f.bars?.length
-    ? `<span class="orb-minis">${f.bars.map(b => `<span title="${esc(b.name)}"><small>${esc(b.name.split('/').pop() || b.name)}</small><em>${esc(b.label)}</em>${track(b, 100)}</span>`).join('')}</span>` : ''}<small>${esc(f.bars?.length ? f.bars[0].rest : f.text)}</small>`, act);
-  /** Three rows at a glance, and any with something to do; the others keep the same scale under Details */
-  const atGlance = facts => [...facts].sort((a, b) => !!b.acts.length - !!a.acts.length).slice(0, Math.max(3, facts.filter(f => f.acts.length).length));
+  const ART = { moons: b => moonsHTML(b.rows), planets: planetsHTML, line: b => pastHTML(b.rows[0]) };
+  const actsHTML = (f, named) => (f.acts || []).map(a => { const label = a.do === 'stop' ? 'Stop' : named ? 'Jump to' : 'Jump to it';
+    return `<button class="hbtn ${a.do === 'stop' ? 'danger' : ''}" data-fact="${esc(f.id)}" data-do="${a.do === 'stop' ? 'halt' : 'jump'}"${named ? '' : ` aria-label="${esc(`${label}: ${f.name}`)}"`}>${label}${named ? ` ${esc(f.name)}` : ''}</button>`; }).join('');
+  function rowHTML(f, own) {
+    const b = f.bars?.[0], lone = b && !b.name, meters = b?.name ? `<span class="orb-minis">${f.bars.slice(0, 4).map(m => `<span title="${esc(m.name)}">${moonHTML(m.value, full(f, m))}<span><em>${esc(m.label)}</em><small>${esc(m.name.split('/').pop() || m.name)}</small></span></span>`).join('')}</span>` : '';
+    const note = lone ? b.unit === 'share' && !b.label.endsWith('%') ? `${b.label} ${b.rest}` : b.rest : meters ? b.rest : f.text;
+    return `<li class="orb-fact"${f.sev ? ` data-sev="${esc(f.sev)}"` : ''}>${opens(f, 'orb-what', `${iconHTML(f)}<span class="orb-body"><span class="orb-name"><b>${esc(f.name)}</b>${lone ? `<strong>${esc(amount(b))}</strong>` : ''}</span>${meters}${note ? `<small>${esc(note)}</small>` : ''}</span>`, f.text)}${own && f.acts?.length ? `<div class="orb-acts">${actsHTML(f)}</div>` : ''}</li>`;
+  }
+  const rowsHTML = (rows, own) => rows.length ? `<ul class="orb-facts">${rows.map(f => rowHTML(f, own)).join('')}</ul>` : '';
   function factsHTML(facts) {
-    const { gauges, groups, lines } = charts(facts), top = atGlance(facts), able = facts.filter(f => f.acts.length);
-    // the buttons sit together under the rows, unless their names wouldn't tell them apart
-    const distinct = able.every(f => f.name.length <= 28) && new Set(able.map(f => f.name)).size === able.length;
-    const acts = (f, name) => f.acts.map(a => { const label = a.do === 'stop' ? 'Stop' : name ? 'Jump to' : 'Jump to it';
-      return `<button class="hbtn ${a.do === 'stop' ? 'danger' : ''}" data-fact="${esc(f.id)}" data-do="${a.do === 'stop' ? 'halt' : 'jump'}"${name ? '' : ` aria-label="${esc(`${label}: ${f.name}`)}"`}>${label}${name ? ` ${esc(f.name)}` : ''}</button>`; }).join('');
-    const row = (f, max) => { const cls = top.includes(f) ? '' : 'is-extra', act = distinct || !f.acts.length ? '' : `<div class="orb-acts">${acts(f)}</div>`;
-      return max === undefined ? lineHTML(f, cls, act) : barHTML(f, max, cls, act); };
-    // kinds stay together, the one the answer names first on top
-    const at = k => Math.min(...k.rows.map(f => facts.indexOf(f)));
-    const kinds = [...groups, ...gauges.map(f => ({ rows: [f], max: 100 })), ...lines.map(f => ({ rows: [f] }))].sort((a, b) => at(a) - at(b));
-    return `<ul class="orb-facts">${kinds.map(k => k.rows.map(f => row(f, k.max)).join('')).join('')}</ul>
-      ${distinct && able.length ? `<div class="orb-acts">${kinds.flatMap(k => k.rows).map(f => acts(f, true)).join('')}</div>` : ''}`;
+    const { art, rows, able } = charts(facts);
+    return `${art.map(b => ART[b.as](b)).join('')}${rowsHTML(rows, !able.length)}${able.length ? `<div class="orb-acts">${able.map(f => actsHTML(f, true)).join('')}</div>` : ''}`;
   }
 
   function turnHTML(t, last) {
@@ -176,14 +202,13 @@ const HuntOrb = (() => {
     let body = t.note ? `<p class="orb-tip">${esc(t.note)}</p>` : '';
     const [lead, more] = headline(t.text);
     if (t.text) body += `<div class="orb-answer">${lead ? `<div class="orb-lead">${answerHTML(lead)}</div>` : ''}${answerHTML(more)}</div>`;
-    if (t.status === 'asking' && !t.text) body += `<div class="orb-wait">${t.sent ? `${esc(agent?.label || 'Your agent')} is thinking` : 'Looking at what Hunt knows'}</div>`;
     if (done && facts.length) body += factsHTML(facts);
     if (t.status === 'stopped') body += '<div class="orb-wait">Stopped.</div>';
     if (t.error) body += `<div class="orb-error"><b>${esc(t.error.title)}</b><p>${esc(t.error.hint)}</p><div>${errorActs(t.error)}</div></div>`;
-    if (last && done && t.next?.length) body += `<div class="orb-next">${t.next.slice(0, 2).map(q => `<button class="orb-ask" data-q="${esc(q)}"><span>${esc(q)}</span></button>`).join('')}</div>`;
-    const sent = t.sent && t.status !== 'asking', extra = done ? facts.length - atGlance(facts).length : 0;
-    if (sent || (done && facts.length)) body += `<details class="orb-more"><summary>Details${extra ? `, ${extra} more` : ''}</summary>${sent ? `<p>${t.text ? 'What was sent' : 'What may have been sent'} to ${esc(t.to)}, with all of its tools off.${t.adds ? ` ${esc(t.adds)}` : ''}</p><pre tabindex="0">${esc(t.sent)}</pre><details><summary>Hunt's instructions</summary><pre tabindex="0">${esc(t.system)}</pre></details>` : ''}</details>`;
-    return `<h3 class="orb-q">${esc(t.q)}</h3>${body}`;
+    if (last && done) body += `<div class="orb-next">${t.areas || t.dug || !t.to ? '' : `<button class="orb-chip is-dig" data-q="${esc(`Dig deeper: ${t.q}`)}">${ICON.dig}Dig deeper</button>`}${(t.next || []).slice(0, 2).map(q => `<button class="orb-chip" data-q="${esc(q)}">${esc(q)}</button>`).join('')}</div>`;
+    const sent = t.sent && t.status !== 'asking', { extra } = charts(done ? facts : []);
+    if (sent || extra.length) body += `<details class="orb-more"><summary>Details</summary>${rowsHTML(extra)}${sent ? `<p>${t.text ? 'What was sent' : 'What may have been sent'} to ${esc(t.to)}, with all of its tools off.${t.rounds > 1 ? ` It went in ${t.rounds} rounds as Hunt checked more; this is the last, with every fact from the others.` : ''}${t.adds ? ` ${esc(t.adds)}` : ''}</p><pre tabindex="0">${esc(t.sent)}</pre><details><summary>Hunt's instructions</summary><pre tabindex="0">${esc(t.system)}</pre></details>` : ''}</details>`;
+    return body;
   }
   function errorActs(e) {
     const b = (label, act, cls = '') => `<button class="hbtn ${cls}" data-do="${act}">${label}</button>`;
@@ -193,17 +218,86 @@ const HuntOrb = (() => {
     return retry;
   }
 
+  /** This Mac right now, from what Home last measured */
+  function nowHTML() {
+    const v = Hunt.sourceData.home?.vitals, m = v?.machine, show = key => ({ tab: 'home', key });
+    if (!m) return '';
+    const share = (kind, name, value, text) => value >= 0 ? [{ id: kind, kind, name, text, show: kind === 'disk' ? { tab: 'storage' } : show(kind), bars: [{ unit: 'share', value }] }] : [];
+    const now = [...share('cpu', 'CPU', m.cpu ?? -1, 'busy right now'), ...share('mem', 'Memory', v.totalMem ? m.mem / v.totalMem * 100 : -1, 'in use'), ...share('disk', 'Disk', m.disk?.total ? (1 - m.disk.free / m.disk.total) * 100 : -1, 'full')];
+    dials = now;
+    return now.length ? moonsHTML(now) : '';
+  }
+
   function startHTML() {
     if (!checked) return '';
     if (!agent) return emptyHero({ tab: 'coding', title: 'Connect a coding agent', text: 'Hunt answers through an agent you already use, on your own account. Install one, sign in to it, then check again.', hints: INSTALL, act: ['Check again', 'HuntOrb.check()'] });
     if (!agent.allowed) return `<div class="orb-consent"><h3>Answers come from ${esc(agent.label)}</h3>
-        <ul><li>Each question sends a short list of facts, like process names, CPU and memory, to ${esc(agent.provider)} through your own ${esc(agent.label)} account.</li>
+        <ul><li>Each question sends a short list of facts, like process names, folders, CPU and memory, to ${esc(agent.provider)} through your own ${esc(agent.label)} account.</li>
+        <li>To explain something, Hunt may check more on this Mac first. You see each check as it runs. They only read.</li>
         <li>Anything that looks like a password, token or environment value is removed first. Hunt never sends file contents or logs.</li>
-        <li>It can't run anything or change your Mac. You can read what was sent under every answer.</li>${agent.adds ? `<li>${esc(agent.adds)}</li>` : ''}</ul>
+        <li>The agent can't run anything or change your Mac. You can read what was sent under every answer.</li>${agent.adds ? `<li>${esc(agent.adds)}</li>` : ''}</ul>
         <button class="btn-primary" data-do="allow">Use ${esc(agent.label)}</button><button class="hbtn ghost" data-do="settings">Choose another agent</button></div>`;
     const list = suggest({ home: Hunt.sourceData.home, machines: tabShown('machines') ? Hunt.sourceData.machines : null, jobs: tabShown('jobs') ? Hunt.sourceData.jobs : null });
-    return `<div class="orb-start"><h3>${list.some(s => s.sev) ? 'Worth asking right now' : 'Ask about anything Hunt can see'}</h3>
+    return `<div class="orb-start">${nowHTML()}<h3>${list.some(s => s.sev) ? 'Worth asking right now' : 'Ask about anything Hunt can see'}</h3>
       ${list.map(s => `<button class="orb-ask" data-q="${esc(s.q)}" ${s.sev ? `data-sev="${s.sev}"` : ''}><span>${esc(s.q)}</span>${s.why ? `<em>${esc(s.why)}</em>` : ''}</button>`).join('')}</div>`;
+  }
+
+  function turnEl(t) {
+    const el = document.createElement('article');
+    el.className = 'orb-turn'; el._turn = t;
+    el.innerHTML = `<h3 class="orb-q"><button data-do="fold"><span>${esc(t.q)}</span><small></small></button></h3><div class="orb-looks"><button class="orb-looked" data-do="looks" aria-expanded="false"></button><ol></ol></div><div class="orb-said"></div>`;
+    return el;
+  }
+  // where each star of the trail sits: a hand-placed zigzag, not a list of bullets
+  const STARS = [6, 15, 9, 19, 11, 4, 14];
+  /** What Hunt did to find out, a star for each check. Stars are only ever added, so each one is drawn once */
+  function paintTrail(el, t) {
+    const list = el.querySelector('ol'), busy = t.status === 'asking' && !t.text, steps = [...(t.looks || [])];
+    if (busy) steps.push({ id: ' now', say: t.sent ? `${agent?.label || 'Your agent'} is thinking it over` : 'Looking at what Hunt knows' });
+    steps.forEach((s, i) => {
+      let li = [...list.children].find(x => x._id === s.id);
+      if (!li) { li = document.createElement('li'); li._id = s.id; li.innerHTML = '<svg viewBox="0 0 26 28" aria-hidden="true"><line pathLength="1"/></svg><i></i><span></span><em></em>'; }
+      if (list.children[i] !== li) list.insertBefore(li, list.children[i] || null);
+      const x = STARS[i % STARS.length], line = li.querySelector('line');
+      li.style.setProperty('--x', `${x}px`);
+      for (const [k, v] of Object.entries({ x1: i ? STARS[(i - 1) % STARS.length] : x, y1: 0, x2: x, y2: 28 })) line.setAttribute(k, v);
+      li.classList.toggle('is-first', !i); li.classList.toggle('is-on', s.found == null && t.status === 'asking');
+      li.children[2].textContent = s.say; li.children[3].textContent = s.found ?? '';
+    });
+    while (list.children.length > steps.length) list.lastElementChild.remove();
+    const n = t.looks?.length || 0, button = el.querySelector('.orb-looked'), open = busy || !!t.showLooks;
+    button.hidden = busy || !n;
+    button.innerHTML = n ? `<span aria-hidden="true">${'<i></i>'.repeat(Math.min(n, 7))}</span>Hunt checked ${n} ${n === 1 ? 'thing' : 'things'}` : '';
+    button.setAttribute('aria-expanded', open);
+    el.querySelector('.orb-looks').classList.toggle('is-open', open);
+    list.inert = !open;
+  }
+  function paintTurn(el, t, last) {
+    const folded = !last && !t.open, html = turnHTML(t, last), said = el.lastElementChild, lead = headline(t.text)[0] || t.text || t.error?.title || 'Stopped';
+    el.classList.toggle('is-folded', folded);
+    const fold = el.querySelector('.orb-q button');
+    fold.disabled = last; fold.setAttribute('aria-expanded', !folded);
+    fold.lastElementChild.textContent = folded ? answerHTML(lead).replace(/<[^>]+>/g, '').replace(/&(amp|lt|gt|quot|#39);/g, (_, c) => ({ amp: '&', lt: '<', gt: '>', quot: '"', '#39': "'" })[c]) : '';
+    paintTrail(el, t);
+    if (said._html === html) return;
+    said._html = html; said.innerHTML = html;
+    if (t.landed) land(said, t);
+  }
+  /** The drawings arrive once, when the answer does */
+  function land(said, t) {
+    t.landed = false;
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    said.classList.add('is-new'); setTimeout(() => said.classList.remove('is-new'), 1600);
+    wax(said);
+  }
+  function wax(root) {
+    const lit = [...root.querySelectorAll('.orb-phase path')], t0 = performance.now();
+    const step = now => {
+      const k = Math.min(1, (now - t0) / 900), e = 1 - (1 - k) ** 3;
+      for (const p of lit) p.setAttribute('d', phase(p.dataset.share * e));
+      if (k < 1 && root.isConnected) requestAnimationFrame(step);
+    };
+    if (lit.length) requestAnimationFrame(step);
   }
 
   function paint() {
@@ -211,11 +305,13 @@ const HuntOrb = (() => {
     const near = thread.scrollHeight - thread.scrollTop - thread.clientHeight < 60;
     if (!turns.length) thread.innerHTML = startHTML();
     else {
-      turns.forEach((t, i) => { // only turns that changed: an open "What was sent" and a text selection stay
+      turns.forEach((t, i) => { // only what changed: an open "Details" and a text selection stay
         let el = thread.children[i];
-        if (!el?.classList.contains('orb-turn')) { el?.remove(); el = document.createElement('article'); el.className = 'orb-turn'; thread.insertBefore(el, thread.children[i] || null); }
-        const html = turnHTML(t, i === turns.length - 1);
-        if (el._html !== html) { el._html = html; el.innerHTML = html; }
+        if (el?._turn !== t) { // turns are only added at the end and dropped from the front
+          while (thread.children[i] && thread.children[i]._turn !== t) thread.children[i].remove();
+          el = thread.children[i] || thread.appendChild(turnEl(t));
+        }
+        paintTurn(el, t, i === turns.length - 1);
       });
       while (thread.children.length > turns.length) thread.lastElementChild.remove();
       if (near) follow();
@@ -227,7 +323,7 @@ const HuntOrb = (() => {
     paintFoot(); paintMoon();
   }
   /** Down to the newest text, but never past its question: a long answer is read from the top */
-  const follow = () => { thread.scrollTop = Math.min(thread.scrollHeight, thread.lastElementChild.offsetTop - thread.offsetTop - 12); };
+  const follow = () => { thread.scrollTo({ top: Math.min(thread.scrollHeight, thread.lastElementChild.offsetTop - thread.offsetTop - 12), behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }); };
   function paintFoot() {
     const busy = !!asking(), send = panel.querySelector('.aw-send');
     panel.querySelector('.orb-foot').hidden = !agent?.allowed;
@@ -244,7 +340,7 @@ const HuntOrb = (() => {
     const at = el.contains(document.activeElement) && document.activeElement.dataset.area; // the keyboard stays on its toggle
     el.hidden = !review;
     if (review) el.innerHTML = `<div class="orb-areas" role="group" aria-label="What to include">${Object.entries(AREAS).map(([id, l]) => `<button type="button" class="orb-area" data-area="${id}"${review.id || review.areas.length ? '' : ' disabled'} aria-pressed="${review.areas.includes(id)}">${ICON.check}${l}</button>`).join('')}</div>
-      <pre tabindex="0" aria-label="Exactly what will be sent">${esc(review.text)}</pre>`;
+      <p class="orb-wait">Sent once, exactly as below. Hunt won't check anything more for it.</p><pre tabindex="0" aria-label="Exactly what will be sent">${esc(review.text)}</pre>`;
     if (review && at) el.querySelector(`[data-area=${at}]`).focus();
     paintFoot();
   }
@@ -252,7 +348,7 @@ const HuntOrb = (() => {
   // ── asking ─────────────────────────────────────────────────────────
   const post = (path, body, signal) => fetch(`/api/orb/${path}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal });
   // earlier answers only go back to where they came from
-  const history = () => turns.filter(t => t.status === 'done' && t.key === agent.key).slice(-3).map(t => ({ q: t.q, a: t.text.replace(/\s*\[f[\d, f]+\]/g, '') }));
+  const history = () => turns.filter(t => t.status === 'done' && t.key === agent.key).slice(-6).map(t => ({ q: t.q, a: t.text.replace(/\s*\[f[\d, f]+\]/g, ''), about: [...new Set(evidence(t).map(f => f.name))].slice(0, 8) }));
 
   async function ask(q) {
     q = q.trim();
@@ -261,7 +357,7 @@ const HuntOrb = (() => {
     // changed, failed, or a suggestion clicked under the review: show it first, with the same things left out
     if (seen && (seen.again || seen.q !== q)) { input.value = q; grow(); return void previewWith(seen.byHand ? seen.areas : undefined); }
     if (seen && !seen.id) return showToast('Still updating what will be sent', 'info', 'orb'); // never the list from before a toggle
-    const ctl = new AbortController(), t = { q, status: 'asking', ctl, key: agent.key, areas: seen?.areas };
+    const ctl = new AbortController(), t = { q, status: 'asking', ctl, key: agent.key, areas: seen?.areas, looks: [], rounds: 0, dug: /^Dig deeper\b/.test(q) };
     const body = { q, history: history(), to: agent.key, ...(seen && { review: seen.id }) };
     if (!turns.length) thread.replaceChildren();
     turns = [...turns.slice(-19), t];
@@ -290,9 +386,10 @@ const HuntOrb = (() => {
   }
   function take(t, m) {
     if (t.status !== 'asking') return;
-    if (m.t === 'facts') { t.facts = m.facts; t.note = m.note; if (m.sent) Object.assign(t, { sent: m.sent, system: m.system, to: m.to, adds: m.adds }); }
+    if (m.t === 'facts') { t.facts = m.facts; t.note = m.note; if (m.sent) { t.rounds++; Object.assign(t, { sent: m.sent, system: m.system, to: m.to, adds: m.adds }); } }
+    else if (m.t === 'look') { const l = t.looks.find(x => x.id === m.id); if (l) Object.assign(l, m); else t.looks.push(m); }
     else if (m.t === 'text') t.text = m.text;
-    else if (m.t === 'done') Object.assign(t, { status: 'done', text: m.text, acts: m.acts, next: m.next });
+    else if (m.t === 'done') Object.assign(t, { status: 'done', text: m.text, acts: m.acts, next: m.next, landed: true });
     else if (m.t === 'error') { fail(t, m); if (m.kind === 'none' || m.kind === 'consent') check(); }
   }
   const fail = (t, error) => Object.assign(t, { status: 'error', error });
@@ -351,9 +448,11 @@ const HuntOrb = (() => {
       const on = review.areas.includes(el.dataset.area);
       return void previewWith(Object.keys(AREAS).filter(a => a === el.dataset.area ? !on : review.areas.includes(a)));
     }
-    const f = t?.facts?.find(x => x.id === el.closest('[data-fact]')?.dataset.fact);
+    const f = (t ? t.facts : dials)?.find(x => x.id === el.closest('[data-fact]')?.dataset.fact);
     switch (el.dataset.do) {
       case 'close': return close();
+      case 'fold': t.open = !t.open; return paint();
+      case 'looks': t.showLooks = !t.showLooks; return paint();
       case 'fresh': cancel(); turns = []; review = null; input.value = ''; thread.replaceChildren(); paintReview(); grow(); check(); return input.focus();
       case 'review': input.focus(); return void previewWith();
       case 'allow': return void allow();
@@ -408,7 +507,7 @@ const HuntOrb = (() => {
     new MutationObserver(paintMoon).observe($('tabs'), { subtree: true, attributeFilter: ['data-alert', 'hidden'] });
     paintMoon();
   }
-  return { suggest, evidence, answerHTML, headline, charts, factsHTML, init, apply, check, toggle: () => isOpen() ? close() : open() };
+  return { suggest, evidence, answerHTML, headline, charts, factsHTML, phase, init, apply, check, toggle: () => isOpen() ? close() : open() };
 })();
 if (typeof module !== 'undefined') module.exports = HuntOrb;
 else (globalThis.HuntOrb = HuntOrb).init();

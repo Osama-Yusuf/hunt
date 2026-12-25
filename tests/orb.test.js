@@ -2,7 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { loadDashboardBase, loadDashboardView } = require('./helpers/dashboard');
 globalThis.esc = loadDashboardBase().esc;
-const { suggest, evidence, answerHTML, headline, charts, factsHTML } = loadDashboardView('../../public/js/orb.js');
+const { suggest, evidence, answerHTML, headline, charts, factsHTML, phase } = loadDashboardView('../../public/js/orb.js');
 
 test('first questions come from what is wrong right now, then the everyday ones', () => {
   const home = { items: [{ type: 'cpu', value: 246, subject: { name: 'next-server', ports: [3000] } }, { type: 'needs-you', subject: { name: 'payments' } }] };
@@ -41,28 +41,48 @@ test('the first sentence is the headline, with its evidence and nothing cut in h
   assert.deepEqual(headline(undefined), ['', '']);
 });
 
-test('numbers of one kind share a scale, biggest first; shares of a whole and the rest stay apart', () => {
-  const f = (id, unit, value) => ({ id, bars: unit ? [{ unit, value }] : [] });
-  const c = charts([f('a', 'cpu', 21), f('b', 'share', 52), f('c', 'cpu', 214), f('d'), f('e', 'mem', 9), { id: 'g', bars: [{ unit: 'share', value: 1 }, { unit: 'share', value: 2 }] }]);
-  assert.deepEqual(c.gauges.map(x => x.id), ['b']);
-  assert.deepEqual(c.groups.map(g => [g.unit, g.max, g.rows.map(x => x.id)]), [['cpu', 214, ['c', 'a']], ['mem', 0, ['e']]]);
-  assert.equal(charts([f('a', 'cpu', 12)]).groups[0].max, 100, 'a quiet process is not a full bar');
-  assert.equal(charts([f('a', 'mem', 12)]).groups[0].max, 0, 'nothing to compare with');
-  assert.equal(charts([{ id: 'm', bars: [{ name: 'CPU', unit: 'share', value: 12 }] }]).gauges.length, 0);
-  assert.deepEqual(c.lines.map(x => x.id), ['d', 'g']);
+const fact = (id, unit, value, more) => ({ id, name: id, text: `about ${id}`, bars: unit ? [{ unit, value, label: `${value}`, rest: '' }] : [], acts: [], ...more });
+
+test('shares, amounts and the past are each drawn their own way, biggest first, the rest as rows', () => {
+  const c = charts([fact('a', 'cpu', 21), fact('b', 'share', 52), fact('c', 'cpu', 214), fact('d'), fact('e', 'mem', 9), fact('p', '', 0, { trend: { unit: 'mem', points: [1, 2] } }), fact('q'), fact('r')]);
+  assert.deepEqual(c.art.map(x => [x.as, x.rows.map(f => f.id)]), [['planets', ['c', 'a']], ['line', ['p']]], 'two drawings, and a lone moon gives way');
+  assert.deepEqual(charts([fact('b', 'share', 52), fact('d', 'share', 5)]).art.map(x => x.as), ['moons']);
+  assert.equal(c.art[0].max, 214);
+  assert.deepEqual([c.rows.map(f => f.id), c.extra.map(f => f.id)], [['b'], ['d', 'e', 'q', 'r']], 'the rest waits under Details');
+  assert.deepEqual(charts([fact('e', 'mem', 9)]).art, [], 'a lone amount has nothing to compare with');
+  assert.equal(charts([fact('m', 'share', 12, { bars: [{ name: 'CPU', unit: 'share', value: 12 }] })]).art.length, 0, 'a machine has several');
+  const told = charts([fact('x', '', 0, { name: 'web', trend: { points: [1, 2] } }), fact('y', 'mem', 5, { name: 'web' })]);
+  assert.deepEqual(told.extra.map(f => f.id), ['y'], 'the line already says it');
+  assert.deepEqual(charts([fact('1'), fact('2'), fact('3'), fact('4', '', 0, { sev: 'critical' })]).rows.map(f => f.id), ['1', '2', '4'], 'what Hunt flagged is never tucked away');
+});
+
+test('the lit part of a moon is exactly its share', () => {
+  for (const share of [0, .14, .5, .81, 1]) {
+    const [, rx, sweep] = phase(share, 10).match(/A([\d.]+) 10 0 0 ([01]) 0 -10Z$/);
+    const lit = (Math.PI * 100 / 2 + (sweep === '1' ? 1 : -1) * Math.PI * 10 * rx / 2) / (Math.PI * 100);
+    assert.ok(Math.abs(lit - share) < .001, `${share} drawn as ${lit}`);
+  }
+  assert.equal(phase(1.4), phase(1));
 });
 
 test('buttons are always told apart, and what needs doing is never tucked away', () => {
   Object.assign(globalThis, { tabShown: () => true, AGENT_ICONS: {}, RUNTIME_ICONS: {} });
-  const f = (id, name, act) => ({ id, name, text: `in code/${id}`, bars: [], acts: act ? [{ do: act }] : [] });
-  const under = html => html.split('</ul>')[1], rows = html => html.split('</ul>')[0];
+  const f = (id, name, act) => fact(id, '', 0, { name, acts: act ? [{ do: act }] : [] });
   const two = factsHTML([f('a', 'web', 'stop'), f('b', 'payments', 'jump')]);
-  assert.match(under(two), />Stop web<.*>Jump to payments</s);
-  assert.ok(!rows(two).includes('hbtn'));
-  const same = factsHTML([f('x', 'quiet'), ...['a', 'b', 'c', 'd'].map(id => f(id, 'web', 'jump'))]);
-  assert.ok(!under(same).includes('hbtn'));
-  assert.equal(rows(same).split('>Jump to it<').length, 5, 'each in its own row');
-  assert.deepEqual([...same.matchAll(/is-line\s+(is-extra)?" data-fact="(\w)"/g)].filter(m => m[1]).map(m => m[2]), ['x']);
-  const limit = factsHTML([{ ...f('l', 'Codex'), bars: [{ unit: 'share', value: 12, label: '12%', rest: 'of its weekly limit used' }] }]);
-  assert.match(limit, /is-share.*of its weekly limit used/s);
+  assert.match(two.split('</ul>')[1], />Stop web<.*>Jump to payments</s);
+  assert.ok(!two.split('</ul>')[0].includes('hbtn'));
+  const four = factsHTML([f('a', 'web', 'stop'), f('b', 'x', 'jump'), f('c', 'y', 'jump'), f('d', 'z', 'jump')]);
+  assert.equal(four.match(/hbtn/g).length, 4, 'a button each, even without a row');
+  const same = factsHTML(['a', 'b', 'c', 'd'].map(id => f(id, 'web', 'jump')));
+  assert.equal(same.split('</ul>')[0].split('>Jump to it<').length, 5, 'each in its own row');
+  assert.match(factsHTML([fact('l', 'share', 12, { name: 'Codex' })]), /orb-dial.*12%.*Codex/s);
+});
+
+test('nearly full is red for a disk, not for memory, and names stay text', () => {
+  const html = factsHTML([fact('d', 'share', 95, { name: "This Mac's disk", kind: 'disk' }), fact('m', 'share', 95, { name: "This Mac's memory", kind: 'mem' })]);
+  assert.equal(html.match(/is-full/g).length, 1);
+  assert.match(html, />Memory</);
+  const evil = '<img src=x onerror=alert(1)>"';
+  const all = factsHTML([fact('a', 'mem', 5, { name: evil }), fact('b', 'mem', 9, { name: evil, text: evil }), fact('t', '', 0, { name: evil, trend: { unit: 'mem', points: [1, 2], from: evil, to: evil, span: evil } }), fact('z', '', 0, { name: evil, text: evil })]);
+  assert.ok(!all.includes('<img src=x'));
 });

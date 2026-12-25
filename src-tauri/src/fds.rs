@@ -112,6 +112,12 @@ pub fn describe(pid: i32, which: &[i32]) -> Vec<Fd> {
     out
 }
 
+/// Paths of the regular files a process has open
+pub fn files(pid: i32) -> Vec<String> {
+    let open: Vec<i32> = fds(pid, 4096).into_iter().filter(|f| matches!(f.1, ProcFDType::VNode)).map(|f| f.0).collect();
+    describe(pid, &open).into_iter().filter(|f| f.kind == "REG").filter_map(|f| f.path).collect()
+}
+
 #[cfg(test)]
 mod tests {
     /// tests that read this process's own sockets, one at a time: one holds 300 files open
