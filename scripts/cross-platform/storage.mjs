@@ -20,7 +20,7 @@ export async function storage({ api, check, project, url, headers, page }) {
   const act = (name, body = {}) => api(`/api/sources/storage/${name}`, body);
   const no = async (name, body) => { try { await act(name, body); return 'done'; } catch (e) { return e.message.match(/: (\d+) /)?.[1] ?? e.message; } };
   const folder = async (path, volume) => { const t = await act('tree', { path, depth: 1, volume }); return [t.f, t.s]; };
-  const img = join(project, 'disk.img'), at = join(project, 'a disk');
+  const img = join(project, 'disk.img'), at = join(project, 'a disk'), part = join(project, 'part');
   let mounted = false;
   try {
     // things in the way: a memory disk, a folder of this disk mounted a second time, a link
@@ -57,12 +57,12 @@ export async function storage({ api, check, project, url, headers, page }) {
     // Btrfs: / and /home as subvolumes of one disk, as Fedora has them, and a snapshot nothing mounted
     run('truncate', '-s', '400M', img);
     run('mkfs.btrfs', '-q', img);
-    mkdirSync(at);
-    run('sudo', 'sh', '-ec', `mount -o loop "$1" "$2"; cd "$2"; btrfs subvolume create @; btrfs subvolume create @home; mkdir @/home; chown -R ${process.getuid()} @ @home
+    mkdirSync(at); mkdirSync(part);
+    run('sudo', 'sh', '-ec', `mount -o loop "$1" "$2"; cd "$2"; btrfs subvolume create @; btrfs subvolume create @home; btrfs subvolume create @part; mkdir @/home; chown -R ${process.getuid()} @ @home
       head -c 30000000 /dev/urandom > @/root.bin; head -c 50000000 /dev/urandom > @home/home.bin; btrfs subvolume snapshot @ @/snap; sync; cd /; umount "$2"
-      mount -o loop,subvol=@ "$1" "$2"; mount -o subvol=@home "$(findmnt -nvo SOURCE "$2")" "$2/home"`, 'sh', img, at);
+      mount -o loop,subvol=@ "$1" "$2"; mount -o subvol=@home "$(findmnt -nvo SOURCE "$2")" "$2/home"; mount -o subvol=@part "$(findmnt -nvo SOURCE "$2")" "$3"`, 'sh', img, at, part);
     const vols = await until(async () => { const { list: v } = await act('volumes'); return v.some(x => x.path === at) && v; }) ?? [];
-    check('the disks to pick from', vols.map(v => v.path).filter(p => !names.includes(p)).join(', '), at, 'just mounted', vols.filter(v => !names.includes(v.path)).map(v => v.path).join() === at);
+    check('the disks to pick from', vols.filter(v => !names.includes(v.path)).map(v => `${v.path} with ${v.with.join()}`).join(', '), `${at} with ${part}, ${part} with ${at}`, 'just mounted: one disk in two places, and one more inside the first', vols.filter(v => !names.includes(v.path)).map(v => `${v.path}:${v.with}`).join() === `${at}:${part},${part}:${at}`);
     await act('scan', { volume: at });
     await until(() => now?.vol?.path === at && now.vol.scan.at && !now.vol.scan.running, 60000);
     const b = await act('tree', { path: '/', depth: 2, volume: at }).catch(() => null);
@@ -79,11 +79,12 @@ export async function storage({ api, check, project, url, headers, page }) {
     await page.picture('storage-other-disk');
     const other = await page.run(`document.getElementById('storageView').innerText`);
     check('in the page: the other disk', /home/.test(other) && /root\.bin/.test(other) ? 'its files' : other.slice(0, 200), 'its files', 'expected', /home/.test(other) && /root\.bin/.test(other));
+    check('in the page: what the two share', `${/Used on the whole disk/.test(other)} ${await page.run(`document.getElementById('stVol').selectedOptions[0].text`)}`, `true ${at} · Shares its disk with ${part}`, 'expected', /Used on the whole disk/.test(other) && (await page.run(`document.getElementById('stVol').selectedOptions[0].text`)).endsWith(`Shares its disk with ${part}`));
     const { errors } = page;
     check('script errors in the Storage tab', errors.join(' | ') || 'none', 'none', 'expected', !errors.length);
   } finally {
     ws.close();
-    if (mounted) execFileSync('sudo', ['sh', '-c', 'umount "$2/home" "$2" "$1/ram" "$1/again" 2>/dev/null; true', 'sh', join(project, 'odd'), at]);
+    if (mounted) execFileSync('sudo', ['sh', '-c', 'umount "$3" "$2/home" "$2" "$1/ram" "$1/again" 2>/dev/null; true', 'sh', join(project, 'odd'), at, part]);
     rmSync(img, { force: true });
   }
 }

@@ -6,7 +6,7 @@ mod view;
 
 use crate::state::Ctx;
 use crate::util::{ApiErr, ApiResult, Get, dirname, now_ms};
-use crate::walk::{Progress, Tree, mounts, walk};
+use crate::walk::{Mount, Progress, Tree, holds, mounts, walk};
 use serde_json::{Value, json};
 use std::ffi::CString;
 use std::path::PathBuf;
@@ -45,17 +45,36 @@ fn space(path: &str) -> Option<(u64, u64, u64)> {
     Some((b(s.f_blocks), b(s.f_bavail), b(s.f_blocks - s.f_bfree)))
 }
 
-/// The other disks with files of yours: mounted, on a drive of this computer, each once. Network drives aren't asked
-fn others(text: &str) -> Vec<String> {
+/// A disk to pick, and the names of others in the list that share its space
+#[derive(Debug, PartialEq)]
+struct Offer { path: String, with: Vec<String> }
+
+/// The disk / is on, then those with other files of yours: on a drive of this computer, network drives aren't asked.
+/// One disk can be mounted in parts. A part is left out only when the scan of a listed one has its files already
+fn disks(text: &str) -> Vec<Offer> {
     let all = mounts(text);
-    let boot = all.iter().find(|m| m.path == "/").map(|m| m.source.clone()).unwrap_or_default();
-    let mut seen = std::collections::HashSet::from([boot]);
-    all.into_iter().filter(|m| m.source.starts_with("/dev/") || m.kind == "zfs")
+    let mut some: Vec<&Mount> = all.iter().filter(|m| m.path == "/" || m.source.starts_with("/dev/") || m.kind == "zfs")
         // a snap's or a disc's files can't be cleaned, and what the computer starts from isn't yours to
-        .filter(|m| !matches!(m.kind.as_str(), "squashfs" | "erofs" | "iso9660" | "udf") && !["/boot", "/efi"].iter().any(|b| m.path == *b || m.path.starts_with(&format!("{b}/"))))
-        .filter(|m| seen.insert(m.source.clone())).map(|m| m.path).collect()
+        .filter(|m| m.path == "/" || !matches!(m.kind.as_str(), "squashfs" | "erofs" | "iso9660" | "udf") && !["/boot", "/efi"].iter().any(|b| holds(b, &m.path))).collect();
+    // the widest first, so that the order they were mounted in doesn't matter
+    some.sort_by_key(|m| (m.path != "/", m.folder.len(), m.path.len(), &m.path));
+    let mut list: Vec<&Mount> = vec![];
+    for m in some { if !list.iter().any(|l| (&l.source, &l.part) == (&m.source, &m.part) && holds(&l.folder, &m.folder)) { list.push(m); } }
+    // the walk goes on from one Btrfs subvolume into those mounted in it
+    let reached = |m: &Mount| {
+        let mut m = m;
+        while let Some(up) = all.iter().filter(|u| u.path != m.path && holds(&u.path, &m.path)).max_by_key(|u| u.path.len()).filter(|u| m.kind == "btrfs" && u.source == m.source) {
+            if list.iter().any(|l| l.path == up.path) { return true; }
+            m = up;
+        }
+        false
+    };
+    let mut list: Vec<&Mount> = list.iter().filter(|m| !reached(m)).copied().collect();
+    list.sort_by_key(|m| &m.path);
+    list.iter().map(|m| Offer { path: m.path.clone(), with: list.iter().filter(|o| o.path != m.path && o.source == m.source && m.source.starts_with("/dev/")).map(|o| label(&o.path).into()).collect() }).collect()
 }
-fn listed() -> Vec<String> { others(&std::fs::read_to_string("/proc/self/mountinfo").unwrap_or_default()) }
+fn label(path: &str) -> &str { if path == "/" { "System drive" } else { path } }
+fn listed() -> Vec<Offer> { disks(&std::fs::read_to_string("/proc/self/mountinfo").unwrap_or_default()) }
 
 impl Scan {
     fn json(&self) -> Value {
@@ -114,7 +133,7 @@ impl Storage {
             "scan" if vol.is_empty() => { self.boot.clone().start(); Ok(json!({})) }
             "scan" => {
                 let v = vol.to_string();
-                if !tokio::task::spawn_blocking(move || listed().contains(&v)).await.unwrap_or(false) { return Err(ApiErr::gone("That disk isn't mounted any more")); }
+                if !tokio::task::spawn_blocking(move || listed().iter().any(|d| d.path == v)).await.unwrap_or(false) { return Err(ApiErr::gone("That disk isn't mounted any more")); }
                 let mut other = self.other.lock().unwrap();
                 // one other disk at a time: a map is most of Hunt's memory
                 if other.as_ref().is_none_or(|s| s.path != vol) {
@@ -133,10 +152,10 @@ impl Storage {
                 if let Some(s) = self.of(vol) { s.used.store(now_ms(), Ordering::Relaxed); } // the page is looking at it
                 let demo = c.demo;
                 Ok(tokio::task::spawn_blocking(move || {
-                    let row = |name: &str, path: &str| { let (total, free, used) = space(path)?; Some(json!({ "name": name, "path": path, "boot": path == "/", "kind": "disk", "total": total, "free": free, "used": used })) };
-                    let more = if demo { vec![] } else { listed() };
+                    let row = |d: &Offer| { let (total, free, used) = space(&d.path)?; Some(json!({ "name": label(&d.path), "path": d.path, "boot": d.path == "/", "kind": "disk", "with": d.with, "total": total, "free": free, "used": used })) };
+                    let list = if demo { vec![Offer { path: "/".into(), with: vec![] }] } else { listed() };
                     // an action answers with an object: server.rs makes a bare list empty
-                    json!({ "list": row("System drive", "/").into_iter().chain(more.iter().filter_map(|p| row(p, p))).collect::<Vec<_>>() })
+                    json!({ "list": list.iter().filter_map(row).collect::<Vec<_>>() })
                 }).await.unwrap_or(json!({})))
             }
             "reveal" => {
@@ -215,12 +234,51 @@ pub fn full_disk_access() -> bool { true }
 mod tests {
     use super::*;
 
+    fn at(folder: &str, path: &str, kind: &str, source: &str, more: &str) -> String { format!("22 1 0:30 {folder} {path} rw shared:1 - {kind} {source} rw,relatime{more}\n") }
+    /// what's offered, whatever order it was mounted in, and what shares a disk
+    fn offered(lines: &[String]) -> (Vec<String>, Vec<(String, String)>) {
+        let mut back = lines.to_vec();
+        back.reverse();
+        let (one, other) = (disks(&lines.concat()), disks(&back.concat()));
+        assert_eq!(one, other, "the order must not matter");
+        (one.iter().map(|d| d.path.clone()).collect(), one.iter().filter(|d| !d.with.is_empty()).map(|d| (d.path.clone(), d.with.join(", "))).collect())
+    }
+
     #[test]
     fn other_disks_are_drives_of_this_computer_each_once() {
-        let at = |n: u32, path: &str, kind: &str, source: &str| format!("{n} 1 0:{n} / {path} rw - {kind} {source} rw\n");
-        let text = [at(1, "/", "ext4", "/dev/sda2"), at(2, "/proc", "proc", "proc"), at(3, "/boot/efi", "vfat", "/dev/sda1"), at(4, "/home", "ext4", "/dev/sdb1"), at(5, "/srv/again", "ext4", "/dev/sdb1"),
-            at(6, "/snap/core/1", "squashfs", "/dev/loop0"), at(7, "/mnt/nas", "nfs4", "nas:/x"), at(8, "/run/media/me/USB\\040STICK", "exfat", "/dev/sdc1"), at(9, "/var/snap", "ext4", "/dev/sda2")].concat();
-        assert_eq!(others(&text), ["/home", "/run/media/me/USB STICK"]);
+        let (paths, shared) = offered(&[at("/", "/", "ext4", "/dev/sda2", ""), at("/", "/proc", "proc", "proc", ""), at("/", "/boot/efi", "vfat", "/dev/sda1", ""), at("/", "/home", "ext4", "/dev/sdb1", ""),
+            at("/", "/srv/again", "ext4", "/dev/sdb1", ""), at("/me/files", "/srv/files", "ext4", "/dev/sdb1", ""), at("/", "/snap/core/1", "squashfs", "/dev/loop0", ""), at("/", "/mnt/nas", "nfs4", "nas:/x", ""),
+            at("/", "/run/media/me/USB\\040STICK", "exfat", "/dev/sdc1", ""), at("/var/snap", "/var/snap", "ext4", "/dev/sda2", "")]);
+        assert_eq!((paths, shared.len()), (vec!["/".into(), "/home".into(), "/run/media/me/USB STICK".into()], 0));
+    }
+
+    #[test]
+    fn subvolumes_of_one_disk_are_each_offered_unless_a_scan_goes_into_them() {
+        let sub = |folder: &str, path: &str, part: &str| at(folder, path, "btrfs", "/dev/sdb1", &format!(",subvolid=256,subvol={part}"));
+        // / on another disk
+        let (paths, shared) = offered(&[at("/", "/", "ext4", "/dev/sda2", ""), sub("/@home", "/home", "/@home"), sub("/@data", "/data", "/@data"), sub("/@data/films", "/films", "/@data"), sub("/@home/x", "/home/me/x", "/@home")]);
+        assert_eq!(paths, ["/", "/data", "/home"]);
+        assert_eq!(shared, [("/data".into(), "/home".into()), ("/home".into(), "/data".into())]);
+        // Fedora Workstation, and a disk whose top is mounted too: its subvolumes aren't gone into from there
+        assert_eq!(offered(&[sub("/root", "/", "/root"), sub("/home", "/home", "/home")]).0, ["/"]);
+        let (paths, shared) = offered(&[sub("/@", "/", "/@"), sub("/", "/mnt/top", "/"), at("/", "/srv", "nfs4", "nas:/x", ""), sub("/@www", "/srv/www", "/@www")]);
+        assert_eq!((paths, &*shared[0].1), (vec!["/".into(), "/srv/www".into()], "/srv/www"));
+    }
+
+    #[test]
+    fn atomic_desktops_offer_what_holds_the_home_folder() {
+        const DEPLOY: &str = "/ostree/deploy/fedora";
+        // one Btrfs disk, /var in the system's subvolume or in one of its own
+        let sub = |folder: String, path: &str, part: &str| at(&folder, path, "btrfs", "/dev/sda3", &format!(",subvolid=256,subvol={part}"));
+        let small = at("/", "/", "overlay", "composefs", ",lowerdir=/run/ostree/.private/cfsroot-lower");
+        let top = [small.clone(), sub(format!("/root{DEPLOY}/deploy/abc.0/etc"), "/etc", "/root"), sub("/root".into(), "/sysroot", "/root"), sub("/home".into(), "/var/home", "/home")];
+        let (paths, shared) = offered(&[&top[..], &[sub(format!("/root{DEPLOY}/var"), "/var", "/root")]].concat());
+        assert_eq!(paths, ["/", "/sysroot", "/var/home"]);
+        assert_eq!(shared[1], ("/var/home".into(), "/sysroot".into()));
+        assert_eq!(offered(&[&top[..], &[sub("/var".into(), "/var", "/var")]].concat()).0, ["/", "/sysroot", "/var"], "a scan of /var goes into /var/home");
+        // ext4: all of it is one folder tree
+        let ext = |folder: &str, path: &str| at(folder, path, "ext4", "/dev/sda3", "");
+        assert_eq!(offered(&[small, ext(&format!("{DEPLOY}/deploy/abc.0/etc"), "/etc"), ext("/", "/sysroot"), ext(&format!("{DEPLOY}/var"), "/var")]).0, ["/", "/sysroot"]);
     }
 
     #[test]

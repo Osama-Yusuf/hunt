@@ -107,7 +107,7 @@ const SWAP: Swaps = &[
         ("+ (demo ? '' : `<option value=\"${FOLDER}\">Scan a folder…</option>`)", ""),
         ("name: 'Macintosh HD'", "name: 'System drive'"), ("tree.n === 'Macintosh HD' ? 'Macintosh HD' : tree.n", "tree.n"),
         ("['macOS', d.system", "['System', d.system"), ("n: 'macOS'", "n: 'System'"), ("macOS: 'system'", "System: 'system'"),
-        ("[vol ? 'Used' : 'Your files', files", "[vol ? 'Used' : 'Files', files"),
+        ("[vol ? 'Used' : 'Your files', files", "[vol ? roots().find(v => v.path === vol)?.with?.length ? 'Used on the whole disk' : 'Used' : 'Files', files"),
         ("Hidden by macOS", "Not counted"),
         ("Hard links and clones that", "Files with several names that"),
         ("Memory macOS moved to disk", "Memory moved to disk"),
@@ -130,8 +130,8 @@ const LINUX: Swaps = &[
     // each disk has its map
     ("js/views/storage.js", &[
         ("if (seq === volsSeq) setVols(v);", "if (seq === volsSeq) setVols(v?.list);"),
-        ("VOL_KIND[volKind(v)] || 'External'", "VOL_KIND[volKind(v)] || 'Disk'"),
-        ("Show what the scan could identify", "In folders only another user or root may read, or kept by the file system"),
+        ("VOL_KIND[volKind(v)] || 'External'", "VOL_KIND[volKind(v)] || (v.with?.length ? `Shares its disk with ${esc(v.with.join(', '))}` : 'Disk')"),
+        ("Show what the scan could identify", "In folders only another user or root may read, in another part of this disk, or kept by the file system"),
         ("macOS keeps this one private", "Not read: closed to you, or another disk"),
         ("const s = S(), notes = [];", "const s = S(), notes = [];\n    if (s.scan?.scanned > s.disk?.data * 1.02) notes.push('<div class=\"st-note\"><span>The files add up to more than the disk has in use: it compresses them, or copies share their space.</span></div>');"),
         ("Show in Finder</button>", "Show in file manager</button>"),

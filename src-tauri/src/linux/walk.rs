@@ -7,7 +7,9 @@ use std::os::unix::fs::MetadataExt;
 use std::sync::Mutex;
 use std::sync::atomic::Ordering;
 
-pub struct Mount { pub path: String, pub source: String, pub kind: String }
+pub struct Mount { pub path: String, pub source: String, pub kind: String,
+    /// the Btrfs subvolume, or "", and the folder of the disk that is mounted
+    pub part: String, pub folder: String }
 
 /// Spaces and the like are written as \040
 fn plain(s: &str) -> String {
@@ -24,14 +26,19 @@ pub fn mounts(text: &str) -> Vec<Mount> {
     let mut all: Vec<Mount> = vec![];
     for l in text.lines() {
         let Some((left, right)) = l.split_once(" - ") else { continue };
-        let (Some(path), mut r) = (left.split(' ').nth(4), right.split(' ')) else { continue };
+        let mut l = left.split(' ').skip(3);
+        let (Some(folder), Some(path), mut r) = (l.next(), l.next(), right.split(' ')) else { continue };
         let (Some(kind), Some(source)) = (r.next(), r.next()) else { continue };
         let path = plain(path);
         all.retain(|m| m.path != path);
-        all.push(Mount { path, source: plain(source), kind: kind.into() });
+        let part = r.next().and_then(|o| o.split(',').find_map(|o| o.strip_prefix("subvol="))).unwrap_or("");
+        all.push(Mount { path, source: plain(source), kind: kind.into(), part: plain(part), folder: plain(folder) });
     }
     all
 }
+
+/// A folder is another one, or inside it
+pub fn holds(a: &str, b: &str) -> bool { a == "/" || b.strip_prefix(a).is_some_and(|r| r.is_empty() || r.starts_with('/')) }
 
 /// Which mounts belong to the disk being walked. Btrfs gives every subvolume a device number of its own,
 /// so / and /home can be one disk with two; each is gone into once.
@@ -47,7 +54,6 @@ impl Disk {
     pub(super) fn of(root: &str) -> Disk { Self::from(root, mounts(&std::fs::read_to_string("/proc/self/mountinfo").unwrap_or_default())) }
     fn from(root: &str, all: Vec<Mount>) -> Disk {
         let root = if root.len() > 1 { root.trim_end_matches('/') } else { root };
-        let holds = |a: &str, b: &str| a == "/" || b.strip_prefix(a).is_some_and(|r| r.is_empty() || r.starts_with('/'));
         let mine = all.iter().filter(|m| holds(&m.path, root)).max_by_key(|m| m.path.len()).map(|m| m.source.clone());
         let mut seen: HashSet<u64> = std::fs::symlink_metadata(root).map(|m| m.dev()).into_iter().collect();
         let mut d = Disk::default();

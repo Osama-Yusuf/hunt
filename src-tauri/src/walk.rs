@@ -16,7 +16,7 @@ mod os;
 #[cfg(not(target_os = "macos"))]
 use os::read_dir;
 #[cfg(target_os = "linux")]
-pub use os::mounts;
+pub use os::{Mount, holds, mounts};
 
 /// Files at least this big are kept by name; the rest of a folder is one "smaller files" total
 const BIG: u64 = 1 << 20;
