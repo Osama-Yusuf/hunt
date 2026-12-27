@@ -123,6 +123,9 @@ try {
   const top = (await api('/api/sources/home/top', { by: 'mem' })).groups.find(g => g.pid == pid);
   const mem = win ? num(`(Get-CimInstance Win32_PerfRawData_PerfProc_Process -Filter 'IDProcess=${pid}').WorkingSetPrivate / 1MB`) : num(`awk '/^Anonymous:/{print $2/1024}' /proc/${pid}/smaps_rollup`);
   near('its memory, MB', top?.mem, mem, win ? 'WorkingSetPrivate counter' : 'smaps_rollup Anonymous', Math.max(8, mem * 0.08));
+  // memory freed since Hunt's last look isn't Hunt's mistake: compare with one made just now
+  home.length = 0;
+  for (let i = 0; i < 80 && !home.length; i++) await sleep(250);
   const used = win ? num('$o = Get-CimInstance Win32_OperatingSystem; ($o.TotalVisibleMemorySize - $o.FreePhysicalMemory) / 1024') : num(`free -b | awk '/^Mem:/{print ($2-$7)/1048576}'`);
   near('whole computer memory, MB', home.at(-1)?.machine.mem, used, win ? 'Win32_OperatingSystem' : 'free', Math.max(150, used * 0.06));
 
