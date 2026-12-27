@@ -82,8 +82,8 @@ fn sandbox(name: &str) -> bool { matches!(name, "bwrap" | "flatpak" | "xdg-dbus-
 /// What draws an app's web pages, installed once for all of them. The kernel cuts names at 15 bytes
 fn engine(name: &str) -> bool { name.starts_with("WebKit") && name.contains("Proces") || name.starts_with("QtWebEngineProc") }
 
-/// Steam's games are in Steam's own folder, and not Steam: one may hold unsaved progress
-fn game(s: &Seen) -> bool { s.path().is_some_and(|p| p.contains("/steamapps/")) }
+/// Steam's games are in Steam's own folder, and not Steam: one may hold unsaved progress. So are what waits for a game and what runs Windows' ones
+fn game(s: &Seen) -> bool { s.path().is_some_and(|p| p.contains("/steamapps/") || p.contains("/compatibilitytools.d/") || p.ends_with("/ubuntu12_32/reaper")) }
 
 /// A folder many programs share: being in it says nothing
 fn shared(dir: &Path) -> bool {
@@ -233,7 +233,8 @@ impl<'a> Known<'a> {
         if game(s) { return false; }
         if engine(s.called()) || s.called() == "steamwebhelper" && self.steam(i) { return true; }
         let run = s.path().filter(|p| launcher(basename(p))).and_then(|_| script(&s.argv));
-        sandbox(s.called()) || [s.path(), run].into_iter().flatten().any(|p| {
+        // Steam's sandboxes hold its games
+        sandbox(s.called()) && !self.steam(i) || [s.path(), run].into_iter().flatten().any(|p| {
             let p = Path::new(p);
             let named = |d: &Path| { // /usr/bin/x starts /usr/lib/x/x; gnome-terminal is gnome-terminal-server
                 let (d, n) = (basename(d.to_str().unwrap_or("")), basename(p.to_str().unwrap_or("")));
@@ -479,6 +480,8 @@ fn group(known: &Known, seen: &BTreeMap<i32, Seen>) -> Vec<Group> {
         let main = if !wrapper(seen[&start].called()) { start } else { inside(wrapper).or_else(|| inside(sandbox)).unwrap_or(start) };
         // left by an app that's gone: its crash reporter, a web page, or the sandbox it drew an icon in
         if seen[&main].called().contains("crashpad") || engine(seen[&main].called()) || sandbox(seen[&main].called()) { return None; }
+        // a game in a sandbox of its own, which Flatpak gives Steam's id
+        if game(&seen[&main]) || known.steam(app) && pids.iter().any(|p| game(&seen[p])) && !pids.iter().any(|p| seen[p].called() == "steam") { return None; }
         let folder = seen[&main].path().filter(|p| !launcher(basename(p))).and_then(|p| install(Path::new(p)));
         // Steam's pages run in a container of its own, below programs that aren't Steam's
         let own = |pid: i32| known.steam(app) && seen[&pid].called() == "steamwebhelper" || std::iter::once(pid).chain(above(seen, pid)).take_while(|p| pids.contains(p)).collect::<Vec<_>>().split_inclusive(|p| *p == main).next().unwrap_or_default().iter().all(|p| {
@@ -946,10 +949,31 @@ mod tests {
             (22, 21, "/usr/libexec/srt-bwrap", &[], 0, "app.slice/app-gnome-steam-20.scope"), (23, 22, "/home/me/.local/share/Steam/ubuntu12_64/steamwebhelper", &[], 0, "app.slice/app-gnome-steam-20.scope"),
             (24, 21, "/home/me/.local/share/Steam/steamapps/common/Game/game", &[], 0, "app.slice/app-gnome-steam-20.scope"), (25, 24, "/home/me/.local/share/Steam/steamapps/common/Game/QtWebEngineProcess", &[], 0, "app.slice/app-gnome-steam-20.scope"),
             (26, 24, "/usr/lib/qt6/QtWebEngineProcess", &[], 0, "app.slice/app-gnome-steam-20.scope"),
+            // another game, in the system's bwrap, and one GE-Proton runs without a container
+            (27, 21, "/home/me/.local/share/Steam/ubuntu12_32/reaper", &[], 0, "app.slice/app-gnome-steam-20.scope"), (28, 27, "/usr/bin/bwrap", &[], 0, "app.slice/app-gnome-steam-20.scope"), (29, 28, "/usr/lib/pressure-vessel/from-host/bin/pv-adverb", &[], 0, "app.slice/app-gnome-steam-20.scope"),
+            (30, 21, "/home/me/.local/share/Steam/compatibilitytools.d/GE-Proton10/files/bin/wine64-preloader", &[], 0, "app.slice/app-gnome-steam-20.scope"),
         ]);
-        assert_eq!(rows(&list, &seen), [("org.gnome.Epiphany".to_string(), 10, vec![10, 11, 12, 13], vec![]), ("steam".to_string(), 21, vec![20, 21, 23], vec![22, 24, 25, 26])]);
-        for p in 20..24 { seen.remove(&p); } // Steam ended and the game goes on: it's no Steam
+        assert_eq!(rows(&list, &seen), [("org.gnome.Epiphany".to_string(), 10, vec![10, 11, 12, 13], vec![]), ("steam".to_string(), 21, vec![20, 21, 23], vec![22, 24, 25, 26, 27, 28, 29, 30])]);
+        for p in 20..24 { seen.remove(&p); } // Steam ended and the games go on: they're no Steam
         assert_eq!(rows(&list, &seen).iter().map(|r| r.1).collect::<Vec<_>>(), [10]);
+        // Flatpak's Steam opens a game in a sandbox of its own, under the same id
+        let id = "com.valvesoftware.Steam";
+        let mut pak = d(id, "/usr/bin/flatpak", &["run", id], true);
+        pak.file = format!("/var/lib/flatpak/exports/share/applications/{id}.desktop");
+        let (steam, game) = ("app.slice/app-flatpak-com.valvesoftware.Steam-40.scope", "app.slice/app-flatpak-com.valvesoftware.Steam-50.scope");
+        let mut seen = table(&[
+            (40, 2, "/usr/bin/bwrap", &[], 0, steam), (41, 40, "/usr/bin/bwrap", &[], 0, steam), (42, 41, "/home/me/.var/app/com.valvesoftware.Steam/.local/share/Steam/ubuntu12_32/steam", &[], 0, steam),
+            (43, 42, "/home/me/.var/app/com.valvesoftware.Steam/.local/share/Steam/ubuntu12_64/steamwebhelper", &[], 0, steam),
+            (50, 2, "/usr/bin/bwrap", &[], 0, game), (51, 50, "/usr/bin/bwrap", &[], 0, game), (52, 51, "/usr/lib/pressure-vessel/from-host/bin/pv-adverb", &[], 0, game),
+            (53, 52, "/home/me/.var/app/com.valvesoftware.Steam/.local/share/Steam/steamapps/common/Game/game", &[], 0, game),
+        ]);
+        for pid in [41, 42, 43, 51, 52, 53] { seen.get_mut(&pid).unwrap().flatpak = Some(id.into()); }
+        let list = [pak];
+        let one = |seen: &BTreeMap<i32, Seen>| { let r = rows(&list, seen); assert_eq!(r.iter().map(|r| r.1).collect::<Vec<_>>(), [42]); assert!(r[0].2.contains(&43) && !r[0].2.iter().chain(&r[0].3).any(|p| *p >= 50)); };
+        one(&seen);
+        seen.remove(&52); // the game itself comes first in there
+        seen.get_mut(&53).unwrap().ppid = 51;
+        one(&seen);
     }
 
     #[test]
