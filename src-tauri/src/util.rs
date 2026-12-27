@@ -34,6 +34,8 @@ pub fn bin_dirs() -> Vec<PathBuf> {
 pub fn search_path() -> String {
     let mut parts: Vec<String> = bin_dirs().iter().map(|d| d.to_string_lossy().into_owned()).collect();
     for p in std::env::var("PATH").unwrap_or_default().split(':').chain(["/usr/bin", "/bin", "/usr/sbin", "/sbin"]) {
+        #[cfg(target_os = "linux")]
+        if crate::desktop::carried(p) { continue; }
         if !p.is_empty() && !parts.iter().any(|x| x == p) { parts.push(p.to_string()); }
     }
     parts.join(":")

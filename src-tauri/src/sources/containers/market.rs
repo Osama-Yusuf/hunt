@@ -666,7 +666,7 @@ impl Containers {
     /// `docker compose` on an app's own folder. Dropped midway, it takes the whole process group down.
     async fn compose_app(&self, c: &Ctx, name: &str, args: &[&str], timeout: u64) -> ApiResult<()> {
         let dir = root(c).join(name);
-        let mut cmd = std::process::Command::new(docker()?);
+        let mut cmd = std::process::Command::new(docker()?); // on Linux, before this runs there: desktop::clean(&mut cmd)
         cmd.args(["-H", &format!("unix://{}", self.socket()), "compose", "-p", name, "--project-directory"]).arg(&dir).arg("-f").arg(dir.join("compose.yaml"));
         cmd.args(args).current_dir(&dir).env("PATH", crate::util::search_path()).stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).process_group(0);

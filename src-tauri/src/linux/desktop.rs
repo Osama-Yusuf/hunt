@@ -22,15 +22,28 @@ fn bus() -> zbus::Result<Connection> { Builder::session()?.method_timeout(Durati
 /// An AppImage points the loader, GTK and Python at the libraries it carries. Hunt's web view needs that;
 /// what Hunt starts (tmux, your browser, an app opened again) must run with the system's
 fn undo(vars: impl Iterator<Item = (String, String)>, appdir: Option<&str>) -> Vec<(String, Option<String>)> {
-    let Some(dir) = appdir.filter(|d| d.len() > 1) else { return vec![] };
+    let Some(dir) = appdir else { return vec![] };
     vars.filter_map(|(k, v)| {
-        // the runtime's own, and two GTK settings its start script makes without a path in them
-        if k.starts_with("APPIMAGE") || matches!(k.as_str(), "APPDIR" | "ARGV0" | "OWD" | "GDK_BACKEND" | "GTK_THEME") { return Some((k, None)); }
-        if !v.contains(dir) { return None; }
-        let rest: Vec<&str> = v.split(':').filter(|p| !p.is_empty() && !p.starts_with(dir)).collect();
+        // the runtime's own, and settings its start scripts make without a path in them
+        if k.starts_with("APPIMAGE") || matches!(k.as_str(), "APPDIR" | "ARGV0" | "OWD" | "GDK_BACKEND" | "GTK_THEME" | "PYTHONDONTWRITEBYTECODE") { return Some((k, None)); }
+        let carried = |p: &str| Path::new(p).starts_with(dir);
+        if !v.split(':').any(carried) { return None; }
+        let rest: Vec<&str> = v.split(':').filter(|p| !p.is_empty() && !carried(p)).collect();
         Some((k, (!rest.is_empty()).then(|| rest.join(":"))))
     }).collect()
 }
+
+/// APPDIR, when this program is the one inside it. Anyone may set that variable to a folder of their own
+fn unpacked(appdir: Option<String>, exe: &Path) -> Option<String> {
+    appdir.filter(|d| Path::new(d).canonicalize().is_ok_and(|d| exe.parent() == Some(&d.join("usr/bin"))))
+}
+fn appdir() -> Option<&'static str> {
+    static DIR: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    DIR.get_or_init(|| unpacked(std::env::var("APPDIR").ok(), &std::env::current_exe().ok()?)).as_deref()
+}
+
+/// A folder the AppImage brings: gone when Hunt quits, and then anyone may make one there
+pub fn carried(path: &str) -> bool { appdir().is_some_and(|d| Path::new(path).starts_with(d)) }
 
 /// `std::process::Command` for a program that isn't Hunt's
 pub struct Command;
@@ -42,7 +55,7 @@ impl Command {
 /// What to change in the environment of a program that isn't Hunt's: nothing unless Hunt runs from an AppImage
 pub fn outside() -> &'static [(String, Option<String>)] {
     static VARS: std::sync::OnceLock<Vec<(String, Option<String>)>> = std::sync::OnceLock::new();
-    VARS.get_or_init(|| undo(std::env::vars_os().filter_map(|(k, v)| Some((k.into_string().ok()?, v.into_string().ok()?))), std::env::var("APPDIR").ok().as_deref()))
+    VARS.get_or_init(|| undo(std::env::vars_os().filter_map(|(k, v)| Some((k.into_string().ok()?, v.into_string().ok()?))), appdir()))
 }
 
 pub fn clean(cmd: &mut std::process::Command) -> &mut std::process::Command {
@@ -212,6 +225,22 @@ mod tests {
         let to = |k: &str, v: Option<&str>| (k.to_string(), v.map(String::from));
         assert_eq!(mine(Some("/tmp/.mount_H")), [to("LD_LIBRARY_PATH", None), to("XDG_DATA_DIRS", Some("/usr/share")), to("GDK_BACKEND", None), to("APPIMAGE", None)]);
         assert!(mine(None).is_empty());
+        // whole names, not the start of one
+        let near = [("HOME", "/srv/app2"), ("KUBECONFIG", "/srv/app2/kube:/srv/app-old/kube"), ("PATH", "/srv/app/usr/bin:/srv/app2/bin")];
+        assert_eq!(undo(near.iter().map(|(k, v)| (k.to_string(), v.to_string())), Some("/srv/app")), [to("PATH", Some("/srv/app2/bin"))]);
+    }
+
+    #[test]
+    fn a_folder_someone_named_appdir_is_not_ours() {
+        let t = tempfile::tempdir().unwrap();
+        let base = t.path().canonicalize().unwrap();
+        for d in ["app/usr/bin", "bin"] { std::fs::create_dir_all(base.join(d)).unwrap(); }
+        std::os::unix::fs::symlink(base.join("app"), base.join("link")).unwrap();
+        let ours = |dir: &str, exe: &str| unpacked(Some(base.join(dir).to_string_lossy().into_owned()), &base.join(exe)).is_some();
+        assert!(ours("app", "app/usr/bin/Hunt") && ours("link", "app/usr/bin/Hunt"));
+        // their home with Hunt somewhere in it, a folder next to it, one that's gone, and /usr with the .deb in it
+        assert!(!ours("", "app/usr/bin/Hunt") && !ours("", "bin/Hunt") && !ours("ap", "app/usr/bin/Hunt") && !ours("gone", "app/usr/bin/Hunt"));
+        assert!(unpacked(Some("/usr".into()), Path::new("/usr/bin/Hunt")).is_none() && unpacked(None, Path::new("/usr/bin/Hunt")).is_none());
     }
 
     #[test]

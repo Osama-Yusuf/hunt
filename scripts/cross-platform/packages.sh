@@ -11,9 +11,11 @@ tmp=$(mktemp -d)
 
 ls -l "$deb" "$image"
 dpkg-deb -I "$deb"
+[ "$(dpkg-deb -f "$deb" Package)" = hunt-desktop ] || fail "Its name isn't hunt-desktop: hunt is another program's package in Debian and Ubuntu"
 [ "$(dpkg-deb -f "$deb" Version)" = "$(node -p "require('./package.json').version")" ] || fail "Its version isn't package.json's"
 dpkg-deb -x "$deb" "$tmp/deb"
 desktop-file-validate "$tmp/deb/usr/share/applications/Hunt.desktop"
+grep -qx "Name=Hunt" "$tmp/deb/usr/share/applications/Hunt.desktop" || fail "The menu wouldn't say Hunt"
 chmod +x "$image"
 (cd "$tmp" && "$image" --appimage-extract >/dev/null)
 
@@ -47,5 +49,6 @@ rm "$HOME/.local/bin/tmux"
 cat "$tmp/out"
 grep -q "the page is connected" "$tmp/out" || fail "The AppImage's page never connected"
 [ -s "$tmp/seen" ] || fail "Hunt didn't run tmux, so its environment wasn't seen"
-if grep -vE '^(PATH|PWD|OLDPWD)=' "$tmp/seen" | grep -E '\.mount_|appimage|APPIMAGE|APPDIR|GTK_PATH|GDK_PIXBUF|LD_LIBRARY_PATH'; then fail "The AppImage's own environment reached a program it started"; fi
+grep '^PATH=' "$tmp/seen"
+if grep -vE '^(PWD|OLDPWD)=' "$tmp/seen" | grep -E '\.mount_|appimage|APPIMAGE|APPDIR|GTK_PATH|GDK_PIXBUF|LD_LIBRARY_PATH|PYTHONDONTWRITEBYTECODE'; then fail "The AppImage's own environment reached a program it started"; fi
 echo "Both hold what they should, and the AppImage opens"

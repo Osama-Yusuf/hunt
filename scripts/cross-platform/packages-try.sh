@@ -118,6 +118,15 @@ Y
 sum() { (cd "$data" && sha256sum hunt-settings.json own-file); }
 
 if [ "$kind" = deb ]; then
+  # Debian and Ubuntu have a hunt of their own, a network tool: both live side by side
+  apt-get install -y -qq --no-install-recommends hunt > /tmp/x/apt 2>&1 || { tail -20 /tmp/x/apt; fail "the system's own hunt doesn't install"; }
+  theirs="$(dpkg-query -W -f '${Version}' hunt) $(sha256sum /usr/sbin/hunt)"
+  both() {
+    [ "$(dpkg-query -W -f '${Version}' hunt) $(sha256sum /usr/sbin/hunt)" = "$theirs" ] || fail "$1: the system's own hunt changed"
+    dpkg -L hunt | sort > /tmp/x/theirs; dpkg -L "$name" | sort | comm -12 - /tmp/x/theirs | while read -r p; do [ -d "$p" ] || echo "$p"; done > /tmp/x/shared
+    [ ! -s /tmp/x/shared ] || { cat /tmp/x/shared; fail "$1: both have that file"; }
+    ok "$1: beside the system's own hunt ${theirs%% *}, no file in both"
+  }
   name=$(dpkg-deb -f "$file" Package) new=$(dpkg-deb -f "$file" Version)
   dpkg-deb -R "$file" /tmp/old
   sed -i 's/^Version: .*/Version: 0.0.1/' /tmp/old/DEBIAN/control
@@ -128,6 +137,7 @@ if [ "$kind" = deb ]; then
   dpkg-deb -b /tmp/old /tmp/old.deb > /dev/null
   apt-get install -y -qq --no-install-recommends /tmp/old.deb > /tmp/x/apt 2>&1 || { tail -20 /tmp/x/apt; fail "it doesn't install"; }
   ok "installed $name 0.0.1"
+  both installed
   use /usr/bin/Hunt /usr/lib/Hunt
   echo mine > "$data/own-file"; chown me "$data/own-file"
   before=$(sum)
@@ -135,8 +145,11 @@ if [ "$kind" = deb ]; then
   [ "$(dpkg-query -W -f '${Version}' "$name")" = "$new" ] && [ ! -e /usr/lib/Hunt/public/old.js ] || fail "the upgrade left the old one"
   [ "$(sum)" = "$before" ] || fail "the upgrade changed the person's data"
   ok "upgraded to $new, the data as it was"
+  both upgraded
   window /usr/bin/Hunt deb
   before=$(sum)
+  apt-get purge -y -qq hunt > /dev/null 2>&1 # so that nothing of theirs is taken for ours
+  [ -x /usr/bin/Hunt ] || fail "removing the system's own hunt took ours"
   during removal gone apt-get purge -y -qq "$name"
   left=$(find / -xdev \( -path /proc -o -path /sys -o -path /tmp -o -path "$out" -o -path /home/me \) -prune -o -iname '*hunt*' -print | grep -v -e "$file" -e '^/work' || true)
   [ -z "$left" ] || fail "removing it left $left"

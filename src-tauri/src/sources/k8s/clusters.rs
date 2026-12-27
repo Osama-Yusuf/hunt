@@ -345,7 +345,7 @@ impl Env {
     /// Run the tool, its output into the job. Cancel ends its whole process group.
     async fn exec(&self, job: &Arc<Run>, args: &[String], cancels: bool) -> Result<(), String> {
         job.line(&format!("$ {}", shown(self.bin.rsplit('/').next().unwrap_or(self.tool), args)));
-        let mut cmd = tokio::process::Command::new(&self.bin);
+        let mut cmd = tokio::process::Command::new(&self.bin); // on Linux, before this runs there: desktop::clean(cmd.as_std_mut())
         cmd.args(args).current_dir(self.dir.path()).env("PATH", search_path()).envs(self.vars())
             .stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).process_group(0).kill_on_drop(true);
         let mut child = cmd.spawn().map_err(|e| format!("Couldn't run {}: {e}", self.tool))?;
