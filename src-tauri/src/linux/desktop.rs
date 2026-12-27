@@ -1,0 +1,142 @@
+//! Hunt in the desktop around it: the tray icon and notifications, both over the session's D-Bus.
+//! A tray is not a given: stock GNOME has none, a bare window manager neither. The icon is offered to
+//! whatever there is, and closing the window only keeps Hunt running when a tray shows that icon now.
+//! When that tray goes away later, the window comes back.
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
+use std::time::Duration;
+use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
+use tauri::tray::TrayIconBuilder;
+use tauri::{AppHandle, Manager};
+use zbus::blocking::{connection::Builder, Connection, Proxy};
+use zbus::proxy::MethodFlags;
+use zbus::zvariant::Value;
+
+const WATCHER: &str = "org.kde.StatusNotifierWatcher";
+
+fn bus() -> zbus::Result<Connection> { Builder::session()?.method_timeout(Duration::from_secs(1)).build() }
+
+// ── tray ─────────────────────────────────────────────────────────────
+/// The library that draws it is loaded as it's needed, and Hunt would end without it
+fn library() -> bool {
+    ["libayatana-appindicator3.so.1", "libappindicator3.so.1"].iter().any(|n| {
+        let n = std::ffi::CString::new(*n).unwrap();
+        !unsafe { libc::dlopen(n.as_ptr(), libc::RTLD_LAZY) }.is_null()
+    })
+}
+
+fn listeners(n: usize) -> String { format!("Hunt: {n} listener{}", if n == 1 { "" } else { "s" }) }
+
+/// `show` is for someone who asks for the window, `appear` for when Hunt opens it by itself
+pub fn tray(app: &AppHandle, show: fn(&AppHandle), appear: fn(&AppHandle)) -> tauri::Result<()> {
+    if !library() { return Ok(()); }
+    let Some(icon) = app.default_window_icon().cloned() else { return Ok(()) };
+    let count = MenuItem::with_id(app, "count", listeners(0), false, None::<&str>)?;
+    let menu = Menu::with_items(app, &[
+        &count, &PredefinedMenuItem::separator(app)?,
+        &MenuItem::with_id(app, "show", "Show Dashboard", true, None::<&str>)?, &PredefinedMenuItem::separator(app)?,
+        &MenuItem::with_id(app, "quit", "Quit Hunt", true, None::<&str>)?,
+    ])?;
+    TrayIconBuilder::with_id("tray").icon(icon).menu(&menu).tooltip("Hunt").on_menu_event(move |app, e| match e.id().as_ref() {
+        "show" => show(app),
+        "quit" => app.exit(0),
+        _ => {}
+    }).build(app)?;
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let (mut last, mut lost) = (0, 0);
+        loop {
+            let n = crate::state::ctx().ports().len();
+            if n != last { last = n; let _ = count.set_text(listeners(n)); }
+            // closed to a tray that's gone: the way back is the window. A panel that starts again gets some seconds first
+            let away = app.get_webview_window("main").is_none() && tokio::task::spawn_blocking(|| !in_tray() && !locked()).await.unwrap_or(false);
+            lost = if away { lost + 1 } else { 0 };
+            if lost == 3 { appear(&app); }
+            tokio::time::sleep(Duration::from_secs(5)).await;
+        }
+    });
+    Ok(())
+}
+
+/// ":1.42/org/ayatana/NotificationItem/x", or ":1.42@/StatusNotifierItem": the program that owns it
+fn owner(item: &str) -> &str { item.split(['/', '@']).next().unwrap_or(item) }
+
+/// A tray is running and shows Hunt's icon
+pub fn in_tray() -> bool {
+    let look = || -> zbus::Result<bool> {
+        let c = bus()?;
+        let tray = Proxy::new(&c, WATCHER, "/StatusNotifierWatcher", WATCHER)?;
+        if !tray.get_property::<bool>("IsStatusNotifierHostRegistered")? { return Ok(false); }
+        let dbus = Proxy::new(&c, "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus")?;
+        let pid = |name: &str| dbus.call::<_, _, u32>("GetConnectionUnixProcessID", &(name,));
+        // Plasma's list is kept by kded, which says there's a tray even without one. A tray has a name of its own there
+        if std::fs::read_to_string(format!("/proc/{}/comm", pid(WATCHER)?)).is_ok_and(|n| n.starts_with("kded"))
+            && !dbus.call::<_, _, Vec<String>>("ListNames", &())?.iter().any(|n| n.starts_with("org.kde.StatusNotifierHost")) { return Ok(false); }
+        Ok(tray.get_property::<Vec<String>>("RegisteredStatusNotifierItems")?.iter().any(|i| pid(owner(i)).is_ok_and(|p| p == std::process::id())))
+    };
+    look().unwrap_or(false)
+}
+
+/// GNOME takes extensions away, its tray among them, while the screen is locked or only blank after a while
+fn locked() -> bool {
+    // the shell's own name first. The other is a helper's, which nothing here should start
+    let blank = |name: &str| Proxy::new(&bus()?, name, "/org/gnome/ScreenSaver", "org.gnome.ScreenSaver")?.call_with_flags::<_, _, bool>("GetActive", MethodFlags::NoAutoStart.into(), &());
+    if ["org.gnome.Shell.ScreenShield", "org.gnome.ScreenSaver"].iter().any(|n| blank(n).ok().flatten() == Some(true)) { return true; }
+    let ask = || Proxy::new(&Builder::system()?.method_timeout(Duration::from_secs(1)).build()?, "org.freedesktop.login1", "/org/freedesktop/login1/session/auto", "org.freedesktop.login1.Session")?.get_property::<bool>("LockedHint");
+    ask().unwrap_or(false)
+}
+
+/// Closed to the tray. Say where Hunt went, the first time only
+pub fn closed() {
+    let told = crate::state::ctx().data.join("told-tray");
+    if told.exists() || !notifies() { return; }
+    let _ = std::fs::write(told, "");
+    crate::state::notify("Hunt is still running", "Its icon is by the clock. Right-click it to quit.");
+}
+
+// ── notifications ────────────────────────────────────────────────────
+/// Kept open: GNOME takes a program's notifications away when it leaves the bus
+static BUS: Mutex<Option<Connection>> = Mutex::new(None);
+static APP: AtomicBool = AtomicBool::new(false);
+
+fn notifier<T>(call: impl FnOnce(&Proxy) -> zbus::Result<T>) -> zbus::Result<T> {
+    let mut held = BUS.lock().unwrap_or_else(|e| e.into_inner());
+    let c = match held.take() { Some(c) => c, None => bus()? };
+    let name = "org.freedesktop.Notifications";
+    let r = call(&Proxy::new(&c, name, "/org/freedesktop/Notifications", name)?);
+    if r.is_ok() { *held = Some(c); } // else a new one next time
+    r
+}
+
+/// The app can show notifications: it's the app, not `serve`, and the desktop has something that shows them
+pub fn notifies() -> bool { APP.load(Ordering::SeqCst) && notifier(|p| p.call::<_, _, Vec<String>>("GetCapabilities", &())).is_ok() }
+
+/// Names of programs and folders are in the text, and some desktops read it as markup
+fn plain(body: &str, markup: bool) -> String { if markup { body.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;") } else { body.into() } }
+
+pub fn start_notifying() {
+    APP.store(true, Ordering::SeqCst);
+    crate::state::set_notifier(|title, body| {
+        let (title, body) = (title.to_string(), body.to_string());
+        // scans call this: a desktop slow to answer holds up nothing
+        std::thread::spawn(move || {
+            let icon = crate::state::ctx().res.join("assets/icon.png").to_string_lossy().into_owned();
+            let sent = notifier(|p| {
+                let markup = p.call::<_, _, Vec<String>>("GetCapabilities", &())?.iter().any(|c| c == "body-markup");
+                p.call::<_, _, u32>("Notify", &("Hunt", 0u32, icon.as_str(), title.as_str(), plain(&body, markup).as_str(), Vec::<&str>::new(), HashMap::<&str, Value>::new(), -1i32))
+            });
+            if let Err(e) = sent { eprintln!("Hunt couldn't show a notification: {e}"); }
+        });
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn text_from_programs_is_not_markup_and_an_item_names_its_owner() {
+        assert_eq!((plain("<a href=x>&", true), plain("<b>", false)), ("&lt;a href=x&gt;&amp;".into(), "<b>".into()));
+        assert_eq!([":1.42/org/ayatana/NotificationItem/x", ":1.42@/StatusNotifierItem", "org.kde.StatusNotifierItem-7-1"].map(owner), [":1.42", ":1.42", "org.kde.StatusNotifierItem-7-1"]);
+    }
+}

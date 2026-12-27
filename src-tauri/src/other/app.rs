@@ -1,6 +1,6 @@
 //! The app around the page on Linux and Windows: one window with the system's own title bar.
-//! On Windows Hunt stays in the tray when it's closed; on Linux closing it quits, for want of a tray
-//! icon to bring it back from. There's no Touch ID to ask, so the window opens unlocked; the API's key still goes to this window alone (auth.rs).
+//! Closing it leaves Hunt in the tray: always on Windows, on Linux when the desktop shows its icon there
+//! (linux/desktop.rs), or it quits. There's no Touch ID to ask, so the window opens unlocked; the API's key still goes to this window alone (auth.rs).
 use std::path::PathBuf;
 use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder};
 
@@ -12,7 +12,9 @@ fn url(path: &str) -> tauri::Url { format!("http://127.0.0.1:{}{path}", crate::s
 /// The app menu lists the tabs on a Mac; there's none here
 pub fn refresh_menu() {}
 
-fn show(app: &AppHandle) {
+fn show(app: &AppHandle) { window(app, true) }
+
+fn window(app: &AppHandle, focus: bool) {
     if let Some(w) = app.get_webview_window("main") {
         let _ = w.unminimize();
         let _ = w.show();
@@ -25,6 +27,7 @@ fn show(app: &AppHandle) {
         .title("Hunt")
         .inner_size(1400.0, 850.0)
         .min_inner_size(800.0, 500.0)
+        .focused(focus)
         .background_color(tauri::window::Color(12, 13, 15, 255))
         .initialization_script("window.__HUNT_APP__ = true;")
         .on_navigation(move |u| {
@@ -108,6 +111,11 @@ pub fn run() {
             tauri::async_runtime::spawn(crate::server::serve(listener));
             #[cfg(windows)]
             if let Err(e) = crate::tray::start(app.handle(), show) { eprintln!("No icon by the clock: {e}"); }
+            #[cfg(target_os = "linux")]
+            {
+                crate::desktop::start_notifying();
+                if let Err(e) = crate::desktop::tray(app.handle(), show, |app| window(app, false)) { eprintln!("No tray icon: {e}"); }
+            }
             show(app.handle());
             // only this window has the key, so the first socket is its page's (scripts/cross-platform/window.sh waits for this)
             tauri::async_runtime::spawn(async {
@@ -125,5 +133,8 @@ pub fn run() {
                 tauri::RunEvent::ExitRequested { api, code: None, .. } if crate::tray::stays() => api.prevent_exit(),
                 _ => {}
             }
+            // the last window closed, which frees its web view. Quitting from the tray has a code
+            #[cfg(target_os = "linux")]
+            if let tauri::RunEvent::ExitRequested { api, code: None, .. } = _e { if crate::desktop::in_tray() { api.prevent_exit(); crate::desktop::closed(); } }
         });
 }

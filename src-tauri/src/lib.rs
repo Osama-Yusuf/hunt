@@ -8,6 +8,9 @@ pub mod app;
 pub mod alerts;
 pub mod auth;
 pub mod demo;
+#[cfg(target_os = "linux")]
+#[path = "linux/desktop.rs"]
+mod desktop;
 pub mod detect;
 #[cfg_attr(target_os = "linux", path = "linux/fds.rs")]
 #[cfg_attr(windows, path = "windows/fds.rs")]
