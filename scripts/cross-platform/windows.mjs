@@ -1,6 +1,7 @@
 // What check.mjs checks on Windows only. The CI job sets up a WSL distribution named hunt-test with tmux in it.
 import { execFileSync, spawn } from 'node:child_process';
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { userInfo } from 'node:os';
 import { join } from 'node:path';
 import { next } from './hunt.mjs';
 import { copies } from './sessions.mjs';
@@ -369,5 +370,63 @@ static class P { [STAThread] static void Main(string[] a) {
       same(`${name}: ${how}`, `${r.status} ${r.error ?? ''} ${left} left`, stays ? `409 ${name} closed its windows but is still running ${left} left` : '200  0 left');
       if (stays) process.kill(+a.pid);
     }
+  }
+}
+
+/** The whole system drive, read only, against what Windows says about the same folders. */
+export async function storage({ source, check, api, bin }) {
+  const act = (action, body = {}) => api(`/api/sources/storage/${action}`, body);
+  const scan = () => source.storage?.scan ?? {};
+  await until(() => source.storage?.disk, 30000);
+  // stopped halfway, there's no map to show
+  await act('scan');
+  await until(() => scan().running && scan().files > 1000, 30000);
+  await act('stop');
+  await until(() => !scan().running, 20000);
+  check('a stopped scan', `${scan().running}, scanned: ${scan().at}`, 'false, scanned: 0', 'expected', scan().running === false && scan().at === 0);
+  await act('scan');
+  await until(() => !scan().running && scan().at, 600000);
+  const [size, free] = ps(`$d = Get-CimInstance Win32_LogicalDisk -Filter "DeviceID='$env:SystemDrive'"; "$($d.Size) $($d.FreeSpace)"`).split(' ').map(Number), gb = n => `${(n / 1e9).toFixed(1)} GB`;
+  await until(() => Math.abs(source.storage.disk.free - free) < 1e9, 15000);
+  const { disk } = source.storage;
+  check('the drive', `${gb(disk.total)}, ${gb(disk.free)} free`, `${gb(size)}, ${gb(free)} free`, 'Win32_LogicalDisk', disk.total === size && Math.abs(disk.free - free) < 1e9);
+  const files = Number(ps('fsutil volume allocationreport $env:SystemDrive').match(/^User files\s*:.*Allocated:\s*([\d,.]+) bytes/m)?.[1].replace(/\D/g, ''));
+  check('every folder together', `${gb(scan().scanned)} in ${Math.round(scan().took / 1000)} s`, gb(files), 'fsutil volume allocationreport', Math.abs(scan().scanned / files - 1) < 0.01);
+  for (const dir of ['Program Files\\dotnet', 'Program Files (x86)\\Windows Kits']) {
+    const t = await act('tree', { path: '/' + dir.replaceAll('\\', '/'), depth: 1 });
+    // some of these Windows keeps packed, which compact.exe knows. It counts the rest by length; on disk they take whole clusters
+    const [files, round] = ps(`$f = Get-ChildItem -LiteralPath "$env:SystemDrive\\${dir}" -Recurse -Force -File; $s = 0; $f | ForEach-Object { $s += (4096 - $_.Length % 4096) % 4096 }; "$(@($f).Count) $s"`).split(' ').map(Number);
+    const bytes = Number(ps(`compact.exe /a /i /q "/s:$env:SystemDrive\\${dir}"`).match(/stored in\s+([\d,.]+)\s+bytes/)?.[1].replace(/\D/g, ''));
+    check(dir, `${t.f} files, ${gb(t.s)}`, `${files} files, ${gb(bytes)} to ${gb(bytes + round)}`, 'Get-ChildItem and compact.exe', t.f === files && t.s > bytes * 0.99 && t.s < (bytes + round) * 1.01);
+  }
+  await ordinary({ check, bin, all: scan().scanned });
+}
+
+/** The same drive for someone without administrator rights: this machine's account may read everything, most people's may not */
+async function ordinary({ check, bin, all }) {
+  next('storage as an ordinary user');
+  const at = 'C:\\Users\\Public\\hunt-check', me = userInfo().username, gb = n => `${(n / 1e9).toFixed(1)} GB`;
+  mkdirSync(at);
+  copyFileSync(existsSync(bin) ? bin : `${bin}.exe`, join(at, 'hunt.exe'));
+  for (const d of ['public', 'views']) cpSync(d, join(at, d), { recursive: true });
+  writeFileSync(join(at, 'go.cmd'), 'set HUNT_PORT=4607\r\n"%~dp0hunt.exe" serve > "%~dp0out.txt" 2>&1\r\n');
+  // not Start-Process, which gives it this account's variables
+  ps(`$w = ConvertTo-SecureString "Aa1!$([guid]::NewGuid())" -AsPlainText -Force; New-LocalUser hunt-ordinary -Password $w | Out-Null; Add-LocalGroupMember -SID S-1-5-32-545 -Member hunt-ordinary
+    icacls '${at}' /grant '*S-1-5-32-545:(OI)(CI)M' | Out-Null
+    $i = New-Object Diagnostics.ProcessStartInfo "$env:SystemRoot\\System32\\cmd.exe", '/d /c "${at}\\go.cmd"'
+    $i.UserName = 'hunt-ordinary'; $i.Password = $w; $i.Domain = $env:COMPUTERNAME; $i.LoadUserProfile = $true; $i.UseShellExecute = $false; $i.WorkingDirectory = '${at}'
+    [void][Diagnostics.Process]::Start($i)`);
+  try {
+    const link = await until(() => existsSync(join(at, 'out.txt')) && readFileSync(join(at, 'out.txt'), 'utf8').match(/http:\S+__auth\/\S+/)?.[0], 30000), base = new URL(link).origin;
+    const cookie = (await fetch(link, { redirect: 'manual' })).headers.getSetCookie().map(c => c.split(';')[0]).join('; ');
+    const act = async (action, body = {}) => { const r = await fetch(`${base}/api/sources/storage/${action}`, { method: 'POST', headers: { cookie, origin: base, 'content-type': 'application/json' }, body: JSON.stringify(body) }); return r.ok && r.json(); };
+    await act('scan');
+    const t = await until(() => act('tree', { path: '/', depth: 1 }), 600000), other = await act('tree', { path: `/Users/${me}` }), own = await act('tree', { path: '/Users/hunt-ordinary' });
+    check('an ordinary user’s total', gb(t.s), `under ${gb(all)}`, 'the scan before it', t.s > all / 2 && t.s < all);
+    check('another account’s folder', `not read: ${!!other.closed}, ${other.s} bytes`, 'not read: true, 0 bytes', 'expected', !!other.closed && other.s === 0);
+    check('their own', `not read: ${!!own.closed}, some files: ${own.f > 0}`, 'not read: false, some files: true', 'expected', !own.closed && own.f > 0);
+  } finally {
+    // Stop-Process fails on another account's process here
+    ps(`Get-CimInstance Win32_Process -Filter "Name='hunt.exe'" | Where-Object ExecutablePath -eq '${at}\\hunt.exe' | Invoke-CimMethod -MethodName Terminate | Out-Null; Start-Sleep 2; Remove-Item '${at}' -Recurse -Force; Remove-LocalUser hunt-ordinary`);
   }
 }

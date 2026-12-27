@@ -10,6 +10,7 @@ mod remove;
 mod scan;
 mod state;
 mod tool;
+mod view;
 mod volumes;
 
 use crate::state::Ctx;
