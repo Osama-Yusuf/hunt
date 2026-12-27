@@ -222,7 +222,11 @@ impl Apps {
         let started = sel.started.or_else(|| rows.iter().find(|r| r.0 == pid)?.1);
         let app = a.str_of("name");
         check_selected(pid, started).map_err(|e| or_refused(pid, app, e))?;
-        if name == "quit" { return quit(app, (pid, started), &rows).await; }
+        if name == "quit" {
+            // its own program's processes. What it only started (a server, another app, their consoles) may live on
+            let own = a["processes"].as_array().into_iter().flatten().filter(|p| p["own"] == true).filter_map(|p| Some((p.str_of("pid").parse().ok()?, p["startedAt"].as_i64()))).collect::<Vec<_>>();
+            return quit(app, (pid, started), &rows, &own).await;
+        }
         if exe_path(pid).is_some_and(|p| explorer(&p)) { return Err(desktop()); }
         let mut all = vec![(pid, started)];
         if name == "forceQuit" { all.extend(rows.iter().filter(|r| r.2 && r.0 != pid).map(|r| (r.0, r.1))); }
@@ -237,7 +241,7 @@ impl Apps {
 }
 
 /// Ask an app's windows to close, and wait for it to end. One that only goes to the tray hasn't quit
-async fn quit(name: &str, main: (i32, Option<i64>), rows: &[(i32, Option<i64>, bool)]) -> ApiResult<Value> {
+async fn quit(name: &str, main: (i32, Option<i64>), rows: &[(i32, Option<i64>, bool)], own: &[(i32, Option<i64>)]) -> ApiResult<Value> {
     let theirs = || windows().into_iter().filter(|w| rows.iter().any(|r| r.2 && r.0 == w.pid && check_selected(r.0, r.1).is_ok())).collect::<Vec<_>>();
     let open = theirs();
     let stays = exe_path(main.0).is_some_and(|p| explorer(&p));
@@ -249,11 +253,14 @@ async fn quit(name: &str, main: (i32, Option<i64>), rows: &[(i32, Option<i64>, b
             return Err(refused(name));
         }
     }
+    // its helpers often end a moment after it
+    let helpers = || own.iter().filter(|r| r.0 != main.0 && runs(r.0, r.1)).count();
     let until = Instant::now() + Duration::from_secs(8);
     while Instant::now() < until {
         tokio::time::sleep(Duration::from_millis(200)).await;
-        if (stays || !runs(main.0, main.1)) && theirs().is_empty() { return Ok(json!({})); }
+        if (stays || !runs(main.0, main.1) && helpers() == 0) && theirs().is_empty() { return Ok(json!({})); }
     }
+    if !runs(main.0, main.1) && theirs().is_empty() { return Err(ApiErr::new(409, format!("{name} itself has closed. Helper processes of it still running: {}", helpers()))); }
     if theirs().is_empty() { return Err(ApiErr::new(409, format!("{name} closed its windows but is still running"))); }
     Err(ApiErr::new(409, format!("{name} is still open. It may be asking to save")))
 }
