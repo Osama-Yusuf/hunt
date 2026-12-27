@@ -1,8 +1,11 @@
-//! Storage on Linux: what fills a disk, folder by folder. It only reads sizes: nothing here opens a
-//! file, deletes, moves or changes anything. The disk / is on is the one the page opens with and keeps
-//! between starts; another mounted one is scanned when picked and forgotten when it's no longer looked at.
+//! Storage on Linux: what fills a disk, folder by folder, and what of it can go to your Trash (clean.rs).
+//! A scan only reads sizes: it opens no file and changes nothing. The disk / is on is the one the page
+//! opens with and keeps between starts; another mounted one is scanned when picked and forgotten when
+//! it's no longer looked at.
 #[path = "../sources/storage/view.rs"]
 mod view;
+#[path = "clean.rs"]
+mod clean;
 
 use crate::state::Ctx;
 use crate::util::{ApiErr, ApiResult, Get, dirname, now_ms};
@@ -14,6 +17,9 @@ use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
 
 const MAP: &str = "storage-map.bin";
+/// Your home folder's own map, when it isn't on the disk / is on: that's where there is something to clean
+const HOME: &str = "storage-home.bin";
+const LOG: &str = "storage-log.jsonl";
 const KEEP: i64 = 5 * 60_000;
 
 #[derive(Default)]
@@ -28,13 +34,23 @@ struct Scan {
     st: Mutex<St>,
     /// when the map was last looked at: it's most of Hunt's memory, so it's let go after a while
     used: AtomicI64,
+    /// your home folder's own map: see HOME
+    home: Mutex<Option<Arc<Tree>>>,
 }
 
 #[derive(Default)]
-pub struct Storage { boot: Arc<Scan>, other: Mutex<Option<Arc<Scan>>> }
+pub struct Storage {
+    boot: Arc<Scan>, other: Mutex<Option<Arc<Scan>>>,
+    /// one clean at a time
+    cleaning: tokio::sync::Mutex<()>,
+}
 
 /// The folder scanned: all of the disk / is on, or a test's own
 fn root() -> String { crate::migration::var("HUNT_STORAGE_ROOT").unwrap_or("/".into()) }
+
+/// Your home folder without a link in it, as the map has it
+fn home() -> Option<String> { crate::util::home().canonicalize().ok()?.into_os_string().into_string().ok() }
+fn has(t: &Tree, h: &str) -> bool { t.find(h).is_some_and(|i| !t.nodes[i as usize].closed) }
 
 /// (size, free to you, used) of the disk a folder is on. A part may be kept for root, so the last two needn't add up to the first
 fn space(path: &str) -> Option<(u64, u64, u64)> {
@@ -95,18 +111,23 @@ impl Scan {
         tokio::spawn(async move {
             let c = crate::state::ctx();
             let me = self.clone();
-            let tree = tokio::task::spawn_blocking(move || walk(&if me.path.is_empty() { root() } else { me.path.clone() }, &[], &me.prog)).await.ok()
-                .filter(|t| !self.prog.stop.load(Ordering::Relaxed) && !t.nodes[0].closed).map(Arc::new);
+            let (tree, mine) = tokio::task::spawn_blocking(move || {
+                let t = walk(&if me.path.is_empty() { root() } else { me.path.clone() }, &[], &me.prog);
+                let mine = home().filter(|h| me.path.is_empty() && root() == "/" && !has(&t, h)).map(|h| Arc::new(walk(&h, &[], &me.prog)));
+                (Some(Arc::new(t)), mine)
+            }).await.unwrap_or_default();
+            let tree = tree.filter(|t| !self.prog.stop.load(Ordering::Relaxed) && !t.nodes[0].closed);
             let meta = {
                 let mut st = self.st.lock().unwrap();
                 st.running = false;
                 if let Some(t) = &tree { let now = now_ms(); (st.took, st.at, st.scanned, st.tree) = (now - st.started, now, Some(t.nodes[0].size), Some(t.clone())); }
                 [st.at, st.took, 0]
             };
+            if tree.is_some() { *self.home.lock().unwrap() = mine.clone(); }
             self.used.store(now_ms(), Ordering::Relaxed);
             c.sources.poke("storage");
-            let f = c.data.join(MAP);
-            if let Some(t) = tree.filter(|_| self.path.is_empty()) { let _ = tokio::task::spawn_blocking(move || t.save(&f, meta)).await; }
+            let (f, g) = (c.data.join(MAP), c.data.join(HOME));
+            if let Some(t) = tree.filter(|_| self.path.is_empty()) { let _ = tokio::task::spawn_blocking(move || { if let Some(h) = mine { let _ = h.save(&g, meta); } t.save(&f, meta) }).await; }
         });
     }
 }
@@ -167,14 +188,16 @@ impl Storage {
                 let real = std::fs::symlink_metadata(path).map_err(|_| ApiErr::gone("It's gone"))?;
                 crate::sources::apps::open(if real.is_dir() { path } else { dirname(path) })
             }
-            // what the page asks along with the map: nothing is cleaned here
-            "clean" => Ok(json!({ "items": [] })),
+            "clean" => Ok(json!({ "items": self.items(c).await.iter().map(clean::Item::json).collect::<Vec<_>>() })),
+            "run" => self.run(c, p.str_of("id")).await,
+            "stopClean" => Ok(json!({ "active": false })), // each step is one move, with nothing to stop halfway
+            // the Trash gives space back when it's emptied, which Hunt doesn't do
             "freed" => Ok(json!({ "since": 0, "log": [] })),
             _ => Err(ApiErr::gone("Not available on Linux yet")),
         }
     }
 
-    pub fn quiet(name: &str) -> bool { !matches!(name, "scan" | "stop") }
+    pub fn quiet(name: &str) -> bool { !matches!(name, "scan" | "stop" | "run") }
 
     pub fn running(&self) -> bool { self.boot.st.lock().unwrap().running || self.other.lock().unwrap().as_ref().is_some_and(|s| s.st.lock().unwrap().running) }
 
@@ -183,19 +206,57 @@ impl Storage {
         if vol.is_empty() { Some(self.boot.clone()) } else { self.other.lock().unwrap().clone().filter(|s| s.path == vol) }
     }
 
+    /// The Clean list: worked out from the last scan each time, without what has gone since
+    async fn items(&self, c: &Ctx) -> Vec<clean::Item> {
+        if c.demo { return vec![]; }
+        let (Some(t), Some(h)) = (self.tree(c, "").await, home()) else { return vec![] };
+        // judged as of the scan, not today: a saved one doesn't know what you worked on since
+        let at = self.boot.st.lock().unwrap().at;
+        let Some(t) = (if has(&t, &h) { Some(t) } else { self.home_tree(c, at).await }) else { return vec![] };
+        tokio::task::spawn_blocking(move || {
+            let mut items = clean::findings(&t, &h, at);
+            items.retain_mut(|i| i.look("", std::path::Path::new(&h), now_ms()));
+            items
+        }).await.unwrap_or_default()
+    }
+
+    async fn home_tree(&self, c: &Ctx, at: i64) -> Option<Arc<Tree>> {
+        let held = self.boot.home.lock().unwrap().clone();
+        if held.is_some() { return held; }
+        let t = load(c, HOME).await.filter(|m| m.1[0] == at).map(|m| Arc::new(m.0));
+        *self.boot.home.lock().unwrap() = t.clone();
+        t
+    }
+
+    async fn run(&self, c: &Ctx, id: &str) -> ApiResult<Value> {
+        if c.demo { return Err(ApiErr::bad("Not in the demo")); }
+        let _one = self.cleaning.lock().await;
+        let item = self.items(c).await.into_iter().find(|i| i.id == id).ok_or_else(|| ApiErr::gone("That isn't in the list any more"))?;
+        let path = item.path.clone();
+        let done = match item.blocked {
+            Some(b) => Err(b),
+            None => tokio::task::spawn_blocking(move || clean::clean(&path, std::path::Path::new(&home().ok_or("Hunt can't find your home folder")?))).await.unwrap_or_else(|e| Err(e.to_string())),
+        };
+        let mut line = json!({ "t": now_ms(), "do": id, "path": item.path, "size": item.size, "how": "trash", "status": if done.is_ok() { "done" } else { "failed" } });
+        match &done { Ok(to) => line["to"] = json!(to.to_string_lossy()), Err(e) => line["error"] = json!(e) }
+        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(c.data.join(LOG)) { let _ = std::io::Write::write_all(&mut f, format!("{line}\n").as_bytes()); }
+        done.map(|_| json!({ "freed": 0, "size": item.size })).map_err(ApiErr::bad)
+    }
+
     /// The last scan, so a restart opens on it. Only its totals stay until the page asks for the map
     async fn restore(&self, c: &Ctx) {
         if std::mem::replace(&mut self.boot.st.lock().unwrap().restored, true) { return; }
-        let Some((t, [at, took, _])) = load(c).await else { return };
+        let Some((t, [at, took, _])) = load(c, MAP).await else { return };
         let mut st = self.boot.st.lock().unwrap();
         if st.at == 0 { (st.at, st.took, st.scanned) = (at, took, Some(t.nodes[0].size)); }
     }
 
     async fn tree(&self, c: &Ctx, vol: &str) -> Option<Arc<Tree>> {
+        self.restore(c).await;
         let s = self.of(vol)?;
         s.used.store(now_ms(), Ordering::Relaxed);
         let at = { let st = s.st.lock().unwrap(); if st.tree.is_some() || !vol.is_empty() { return st.tree.clone(); } st.at };
-        let (t, meta) = load(c).await?;
+        let (t, meta) = load(c, MAP).await?;
         let mut st = s.st.lock().unwrap();
         // a scan that ended meanwhile is newer than the file
         if st.tree.is_none() && at == meta[0] && st.at == at { st.tree = Some(Arc::new(t)); }
@@ -207,6 +268,7 @@ impl Storage {
         let old = |s: &Scan| now_ms() - s.used.load(Ordering::Relaxed) > KEEP && !s.st.lock().unwrap().running;
         { let mut o = self.other.lock().unwrap(); if o.as_ref().is_some_and(|s| old(s)) { *o = None; } }
         if !old(&self.boot) { return; }
+        *self.boot.home.lock().unwrap() = None;
         // only a map that's safely on disk
         let Ok(saved) = std::fs::metadata(c.data.join(MAP)).and_then(|m| m.modified()) else { return };
         let saved = saved.duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64);
@@ -223,8 +285,8 @@ impl Storage {
 /// The page asks for "/" to get the top, whichever disk it's on
 fn at(t: &Tree, path: &str) -> Option<u32> { if matches!(path, "" | "/") { Some(0) } else { t.find(path) } }
 
-async fn load(c: &Ctx) -> Option<(Tree, [i64; 3])> {
-    let f = c.data.join(MAP);
+async fn load(c: &Ctx, file: &str) -> Option<(Tree, [i64; 3])> {
+    let f = c.data.join(file);
     tokio::task::spawn_blocking(move || Tree::load(&f)).await.ok().flatten()
 }
 

@@ -104,11 +104,12 @@ pub(super) fn read_dir(path: &str, _: i32, _: &mut [u8], sh: &Shared, prog: &Pro
 
 fn entry(name: &str, utf8: bool, st: &libc::stat, dev: u64, sh: &Shared, d: &mut Dir, top: &mut Option<(&mut Top, u32)>) {
     let (alloc, mtime) = (st.st_blocks as u64 * 512, st.st_mtime);
+    if st.st_mode & libc::S_IFMT != libc::S_IFDIR { d.newest = d.newest.max(mtime); }
     match st.st_mode & libc::S_IFMT {
         // a name that isn't UTF-8 can't be asked for again as it was
         libc::S_IFDIR => d.dirs.push((name.into(), mtime, utf8 && (st.st_dev == dev || sh.disk.more.lock().unwrap().remove(&st.st_dev)))),
         // a file mounted over this one has another disk's size
-        _ if st.st_dev != dev => {}
+        _ if st.st_dev != dev => d.away = true,
         libc::S_IFREG if st.st_nlink > 1 => {
             // subvolumes number their files each from the start
             let link = Some(st.st_ino ^ dev.rotate_left(40));
