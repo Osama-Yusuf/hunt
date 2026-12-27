@@ -91,6 +91,7 @@ fn shared(dir: &Path) -> bool {
     let below = |d: PathBuf, most: usize| dir.strip_prefix(d).is_ok_and(|r| r.components().count() <= most);
     dir != Path::new("/app") && (n < 2 || below("/usr/local".into(), 1) || below("/usr".into(), 1) || below("/nix".into(), 1) || below("/home".into(), 2) || below("/var".into(), 1)
         || below(home(), 1) || below(home().join(".local"), 1) || dir == Path::new("/usr/lib/jvm") || dir == Path::new("/snap/bin")
+        || ["kf5", "kf6", "qt5", "qt6"].iter().any(|n| dir.ends_with(n)) // KDE's and Qt's own helpers, like kioworker
         || dir.parent() == Some(Path::new("/usr/lib")) && dir.to_string_lossy().contains("-linux-"))
 }
 
@@ -880,7 +881,7 @@ mod tests {
     #[test]
     fn a_folder_many_programs_share_is_nobodys() {
         for (exe, dir) in [("/opt/x/bin/x", Some("/opt/x")), ("/usr/lib/x/x", Some("/usr/lib/x")), ("/opt/google/chrome/chrome", Some("/opt/google/chrome")), ("/snap/code/12/usr/share/code/code", Some("/snap/code")), ("/app/bin/x", Some("/app")), ("/tmp/.mount_X1/AppRun", Some("/tmp/.mount_X1")),
-            ("/usr/bin/x", None), ("/usr/local/bin/x", None), ("/usr/libexec/x", None), ("/usr/lib/x86_64-linux-gnu/x", None), ("/opt/x", None), ("/opt/bin/x", None), ("/snap/bin/x", None), ("/bin/x", None), ("/tmp/x", None), ("/home/me/x", None), ("/home/me/Apps/x", None)] {
+            ("/usr/bin/x", None), ("/usr/local/bin/x", None), ("/usr/libexec/x", None), ("/usr/lib/x86_64-linux-gnu/x", None), ("/usr/lib/x86_64-linux-gnu/libexec/kf6/x", None), ("/usr/lib/qt6/bin/x", None), ("/opt/x", None), ("/opt/bin/x", None), ("/snap/bin/x", None), ("/bin/x", None), ("/tmp/x", None), ("/home/me/x", None), ("/home/me/Apps/x", None)] {
             assert_eq!(install(Path::new(exe)), dir.map(PathBuf::from), "{exe}");
         }
         assert_eq!([home().join("bin/x"), home().join(".local/bin/x"), home().join("Downloads/x")].map(|p| install(&p)), [None, None, None]);
