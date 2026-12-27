@@ -15,10 +15,10 @@ use std::ptr::null_mut;
 use std::sync::OnceLock;
 use windows_sys::Wdk::System::SystemInformation::{NtQuerySystemInformation, SystemProcessInformation};
 use windows_sys::Wdk::System::Threading::{NtQueryInformationProcess, ProcessCommandLineInformation};
-use windows_sys::Win32::Foundation::{CloseHandle, LocalFree, HANDLE, STATUS_INFO_LENGTH_MISMATCH, UNICODE_STRING};
+use windows_sys::Win32::Foundation::{CloseHandle, LocalFree, HANDLE, STATUS_INFO_LENGTH_MISMATCH, UNICODE_STRING, WAIT_OBJECT_0};
 use windows_sys::Win32::Security::{EqualSid, GetTokenInformation, TokenUser, TOKEN_QUERY, TOKEN_USER};
 use windows_sys::Win32::System::Diagnostics::Debug::ReadProcessMemory;
-use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcess, OpenProcessToken, QueryFullProcessImageNameW, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_VM_READ};
+use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcess, OpenProcessToken, QueryFullProcessImageNameW, WaitForSingleObject, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE, PROCESS_VM_READ};
 use windows_sys::Win32::UI::Shell::CommandLineToArgvW;
 
 pub use crate::other::identity::{check_selected, ps, signal_selected, Proc};
@@ -174,6 +174,8 @@ fn installed(dir: &str) -> bool {
 
 pub fn read(pid: i32) -> Option<Proc> {
     let raw = table().into_iter().find(|p| p.pid == pid)?;
+    // on a busy computer an ended process stays in the table for some milliseconds, with its last thread
+    if open(pid, PROCESS_SYNCHRONIZE).is_some_and(|h| unsafe { WaitForSingleObject(h.0, 0) } == WAIT_OBJECT_0) { return None; }
     Some(Reader::default().proc(raw))
 }
 
@@ -243,6 +245,30 @@ mod tests {
         child.kill().unwrap();
         child.wait().unwrap();
         assert!(read(pid).is_none());
+    }
+
+    /// While others read the table all the time, Windows is slower to take an ended process out of it
+    #[test]
+    fn an_ended_process_is_gone_at_once() {
+        use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+        let (stop, mut listed) = (AtomicBool::new(false), 0);
+        let alive = std::thread::scope(|s| {
+            for _ in 0..4 { s.spawn(|| while !stop.load(Relaxed) { table(); }); }
+            let alive = (0..60).filter(|_| {
+                let mut child = std::process::Command::new("ping").args(["-n", "60", "127.0.0.1"]).stdout(std::process::Stdio::null()).spawn().unwrap();
+                let pid = child.id() as i32;
+                let before = read(pid).is_some();
+                child.kill().unwrap();
+                child.wait().unwrap();
+                let after = read(pid).is_some();
+                listed += table().iter().any(|p| p.pid == pid) as u32;
+                !before || after
+            }).count();
+            stop.store(true, Relaxed);
+            alive
+        });
+        println!("{listed} of 60 ended processes were still in the table");
+        assert_eq!(alive, 0);
     }
 
     #[test]
