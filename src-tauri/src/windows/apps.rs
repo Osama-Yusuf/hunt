@@ -26,7 +26,7 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled;
 use windows_sys::Win32::UI::Shell::ExtractIconExW;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
-pub(crate) use super::not_yet::apps::me;
+pub(crate) use crate::other::identity::me;
 
 /// What doesn't change while a program runs: read once for each start, as an update can replace the file
 #[derive(Clone, Default)]

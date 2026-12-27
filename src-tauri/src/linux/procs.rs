@@ -13,19 +13,22 @@ pub use crate::other::identity::{ps, signal_selected, Proc};
 
 /// The parts of /proc/<pid>/stat Hunt reads
 /// `reaped`: page faults of the finished children it waited for. Every process has some, so it moves with each child.
-struct Stat { name: String, ppid: i32, ticks: u64, start: u64, reaped: u64 }
+struct Stat { name: String, ppid: i32, tty: i32, ticks: u64, start: u64, reaped: u64 }
 
 /// "<pid> (<name>) <state> <ppid> ..." The name may hold spaces and brackets, so fields count from its last one.
 fn parse_stat(line: &str) -> Option<Stat> {
     let (open, close) = (line.find('(')?, line.rfind(')')?);
     let f: Vec<&str> = line.get(close + 1..)?.split_whitespace().collect();
     let n = |i: usize| f.get(i)?.parse::<u64>().ok();
-    Some(Stat { name: line.get(open + 1..close)?.into(), ppid: f.get(1)?.parse().ok()?, ticks: n(11)? + n(12)?, start: n(19)?, reaped: n(8)? })
+    Some(Stat { name: line.get(open + 1..close)?.into(), ppid: f.get(1)?.parse().ok()?, tty: f.get(4)?.parse().ok()?, ticks: n(11)? + n(12)?, start: n(19)?, reaped: n(8)? })
 }
 
 fn text(path: String) -> Option<String> { std::fs::read(path).ok().map(|b| String::from_utf8_lossy(&b).into_owned()) }
 
 fn stat(pid: i32) -> Option<Stat> { parse_stat(&text(format!("/proc/{pid}/stat"))?) }
+
+/// The terminal it belongs to; 0 for none
+pub fn tty(pid: i32) -> i32 { stat(pid).map_or(0, |s| s.tty) }
 
 fn conf(name: i32) -> u64 { (unsafe { libc::sysconf(name) }).max(1) as u64 }
 fn page() -> u64 { static P: OnceLock<u64> = OnceLock::new(); *P.get_or_init(|| conf(libc::_SC_PAGESIZE)) }
