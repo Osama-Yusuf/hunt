@@ -97,6 +97,7 @@ jobs:
           echo "f2b958c18cbb44dd05b6bc470e49fa96e1e20954de2b7c6436f9e8f2afc0e838  $RUNNER_TEMP/zellij.tar.gz" | sha256sum -c
           sudo tar -xzf "$RUNNER_TEMP/zellij.tar.gz" -C /usr/local/bin zellij
       - name: Set up WSL with tmux
+        timeout-minutes: 10
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
