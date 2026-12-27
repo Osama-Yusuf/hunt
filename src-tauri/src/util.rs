@@ -34,6 +34,8 @@ pub fn bin_dirs() -> Vec<PathBuf> {
 pub fn search_path() -> String {
     let mut parts: Vec<String> = bin_dirs().iter().map(|d| d.to_string_lossy().into_owned()).collect();
     for p in std::env::var("PATH").unwrap_or_default().split(':').chain(["/usr/bin", "/bin", "/usr/sbin", "/sbin"]) {
+        #[cfg(target_os = "linux")]
+        if crate::desktop::carried(p) { continue; }
         if !p.is_empty() && !parts.iter().any(|x| x == p) { parts.push(p.to_string()); }
     }
     parts.join(":")
@@ -100,6 +102,8 @@ pub async fn run(file: &str, args: &[&str], timeout: Duration) -> Out {
 
 pub async fn run_env(file: &str, args: &[&str], timeout: Duration, env: &[(&str, &str)]) -> Out {
     let mut cmd = tokio::process::Command::new(file);
+    #[cfg(target_os = "linux")]
+    crate::desktop::clean(cmd.as_std_mut());
     cmd.args(args).env("PATH", search_path()).kill_on_drop(true).stdin(std::process::Stdio::null());
     for (k, v) in env { cmd.env(k, v); }
     #[cfg(windows)]

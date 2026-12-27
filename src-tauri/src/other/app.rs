@@ -52,8 +52,10 @@ fn window(app: &AppHandle, focus: bool) {
 /// one argument to a program, never text for a shell.
 fn open_in_browser(u: &tauri::Url) {
     if !matches!(u.scheme(), "http" | "https") { return; }
-    let _ = if cfg!(windows) { std::process::Command::new("rundll32").args(["url.dll,FileProtocolHandler", u.as_str()]).spawn() }
-        else { std::process::Command::new("xdg-open").arg(u.as_str()).spawn() };
+    #[cfg(windows)]
+    let _ = std::process::Command::new("rundll32").args(["url.dll,FileProtocolHandler", u.as_str()]).spawn();
+    #[cfg(not(windows))]
+    let _ = crate::sources::apps::open(u.as_str());
 }
 
 /// Say why Hunt can't run, and end. Started from a menu, nobody sees stderr.
@@ -80,6 +82,9 @@ fn start(res: PathBuf) {
     let (data, settings) = if demo_mode() { crate::migration::demo_paths(&home).unwrap_or_else(|e| stop(&format!("Invalid demo directory: {e}"))) }
         else { crate::migration::paths(&home) };
     if let Err(e) = std::fs::create_dir_all(&data) { stop(&format!("Hunt can't use {}: {e}", data.display())); }
+    // in development a changed page shows on reload
+    #[cfg(target_os = "linux")]
+    if res != crate::util::repo() { crate::desktop::keep(&res); }
     let c = crate::state::init(res, data, settings, demo_mode());
     tauri::async_runtime::spawn(c.ports_loop());
     tauri::async_runtime::spawn(c.housekeeping());

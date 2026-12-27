@@ -192,8 +192,14 @@ fn build_ctx(res: PathBuf, data: PathBuf, settings_file: PathBuf, demo: bool) ->
         claude: Default::default(),
         hub: Hub::new(),
         // its own limit on connecting tells an alert that never left from one that may have arrived
+        #[cfg(not(target_os = "linux"))]
         local_http: reqwest::Client::builder().no_proxy().connect_timeout(Duration::from_secs(5)).redirect(reqwest::redirect::Policy::none()).build().expect("http client"),
+        #[cfg(target_os = "linux")]
+        local_http: crate::desktop::web(|| reqwest::Client::builder().no_proxy().connect_timeout(Duration::from_secs(5)).redirect(reqwest::redirect::Policy::none())),
+        #[cfg(not(target_os = "linux"))]
         http: reqwest::Client::builder().user_agent("Hunt").timeout(Duration::from_secs(10)).build().expect("https client"),
+        #[cfg(target_os = "linux")]
+        http: crate::desktop::web(|| reqwest::Client::builder().user_agent("Hunt").timeout(Duration::from_secs(10))),
         sources: crate::sources::Sources::default(),
         usage: Default::default(),
         #[cfg(target_os = "macos")]

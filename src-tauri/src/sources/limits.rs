@@ -118,7 +118,10 @@ fn jwt_exp(tok: &str) -> i64 {
 async fn get_json(c: &Ctx, url: &str, headers: &[(&str, String)]) -> Result<Value, String> {
     let mut req = c.http.get(url);
     for (k, v) in headers { req = req.header(*k, v); }
-    let r = req.send().await.map_err(|e| e.to_string())?;
+    let r = req.send().await;
+    #[cfg(target_os = "linux")]
+    if r.is_err() && crate::desktop::no_certificates() { return Err(crate::desktop::NO_CERTIFICATES.into()); }
+    let r = r.map_err(|e| e.to_string())?;
     let st = r.status().as_u16();
     if !r.status().is_success() { return Err(if st == 401 { "Signed out: run it once to sign in again".into() } else { format!("Usage service returned {st}") }); }
     r.json::<Value>().await.map_err(|e| e.to_string())

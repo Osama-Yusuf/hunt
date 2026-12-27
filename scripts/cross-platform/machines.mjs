@@ -149,7 +149,9 @@ try {
   renameSync(installer, `${installer}.away`);
   try {
     const r = await act('add', { host, name: 'self', scope: { system: true } });
-    check('adding one without the installer', `${r.body.error}, ${hunt.latest.machines.machines.length} listed`, "This copy of Hunt is missing the agent's installer. Install Hunt again, then retry., 0 listed", 'expected');
+    // on Linux a package may be replaced under a running Hunt, which goes on with the installer it started with
+    if (process.platform === 'linux') check('adding one with the installer gone since Hunt started', `${r.status}, with its hash: ${r.body.command?.includes(createHash('sha256').update(readFileSync(`${installer}.away`)).digest('hex'))}`, '200, with its hash: true', 'expected');
+    else check('adding one without the installer', `${r.body.error}, ${hunt.latest.machines.machines.length} listed`, "This copy of Hunt is missing the agent's installer. Install Hunt again, then retry., 0 listed", 'expected');
   } finally { renameSync(`${installer}.away`, installer); }
 } catch (e) {
   check('the check itself', e.stack + (e.stderr ?? ''), 'no error', '');
