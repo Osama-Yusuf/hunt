@@ -144,11 +144,12 @@ pub fn safe(path: &str, home: &Path) -> std::result::Result<(PathBuf, u64), Stri
     let (mut todo, mut size) = (vec![long(&p)], 0);
     while let Some(d) = todo.pop() {
         let unread = |e: std::io::Error| format!("Hunt couldn't look at everything in it: {e}");
+        let mut bare = Bare::default();
         for e in std::fs::read_dir(&d).map_err(unread)? {
             let e = e.map_err(unread)?;
             let m = e.metadata().map_err(unread)?; // of the entry itself, never of what it leads to
             if m.file_attributes() & LEADS_AWAY != 0 { return Err(format!("{} in it is a link, or kept online", e.file_name().to_string_lossy())); }
-            if [".git", ".hg", ".svn", ".jj"].iter().any(|n| e.file_name().eq_ignore_ascii_case(n)) { return Err(format!("{OWN_GIT}: {}", d.strip_prefix(long(&p)).unwrap_or(&d).display())); }
+            if [".git", ".hg", ".svn", ".jj"].iter().any(|n| e.file_name().eq_ignore_ascii_case(n)) || bare.with(&e.file_name()) { return Err(format!("{OWN_GIT}: {}", d.strip_prefix(long(&p)).unwrap_or(&d).display())); }
             if m.is_dir() { todo.push(e.path()); } else { size += m.len(); }
         }
     }
@@ -411,6 +412,18 @@ mod tests {
             assert!(clean(&slashes(&p), &f.home).unwrap_err().contains("git repository of its own"));
             assert!(p.join("a").exists());
         }
+    }
+
+    #[test]
+    fn a_bare_repository_in_a_build_folder_stays() {
+        let f = fixture();
+        let p = project(&f, "app").join("node_modules");
+        fs::create_dir_all(p.join("deep/objects")).unwrap();
+        fs::write(p.join("deep/HEAD"), "").unwrap();
+        assert!(safe(&slashes(&p), &f.home).is_ok(), "two of the three are any folder");
+        run_git(&p, &["init", "-q", "--bare", "mine.git"]);
+        assert!(clean(&slashes(&p), &f.home).unwrap_err().contains("git repository of its own"));
+        assert!(p.join("mine.git/HEAD").exists());
     }
 
     /// Tracked as Packages/web and [old] Ä, whatever the disk calls them now and whatever the caller's own settings say
