@@ -166,11 +166,21 @@ mod tests {
 
     #[test]
     fn memory_matches_windows_own_count() {
-        let theirs = n("$o = Get-CimInstance Win32_OperatingSystem; ($o.TotalVisibleMemorySize - $o.FreePhysicalMemory) / 1024");
-        let (ours, total) = (memory_used_mb().unwrap(), n("(Get-CimInstance Win32_OperatingSystem).TotalVisibleMemorySize"));
-        println!("memory in use: Hunt {ours:.0} MB, Win32_OperatingSystem {theirs:.0} MB; total: Hunt {}, theirs {total} KB", total_memory());
+        use std::io::{BufRead, Write};
+        let total = n("(Get-CimInstance Win32_OperatingSystem).TotalVisibleMemorySize");
         assert_eq!(total_memory() / 1024, total as u64);
-        assert!((ours - theirs).abs() < 150.0f64.max(theirs * 0.05));
+        // Windows' count is taken between two of Hunt's, by a PowerShell that runs through all three and so is in each
+        let mut ps = std::process::Command::new("powershell").args(["-NoProfile", "-Command", "while ($null -ne [Console]::In.ReadLine()) { $o = Get-CimInstance Win32_OperatingSystem; ($o.TotalVisibleMemorySize - $o.FreePhysicalMemory) * 1024 }"])
+            .stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).spawn().unwrap();
+        let (mut ask, mut said) = (ps.stdin.take().unwrap(), std::io::BufReader::new(ps.stdout.take().unwrap()));
+        let mut theirs = || { let mut s = String::new(); writeln!(ask).unwrap(); said.read_line(&mut s).unwrap(); s.trim().parse::<f64>().unwrap() / 1048576.0 };
+        theirs(); // the first one loads what it needs
+        let (before, theirs, after) = (memory_used_mb().unwrap(), theirs(), memory_used_mb().unwrap());
+        println!("memory in use: Hunt {before:.0} and {after:.0} MB, Win32_OperatingSystem {theirs:.0} MB between");
+        let slack = 150.0f64.max(theirs * 0.05);
+        assert!(theirs > before.min(after) - slack && theirs < before.max(after) + slack);
+        drop(ask);
+        ps.wait().unwrap();
     }
 
     #[test]
