@@ -10,8 +10,13 @@ use std::sync::{Condvar, Mutex};
 #[cfg(windows)]
 #[path = "windows/walk.rs"]
 mod os;
-#[cfg(windows)]
+#[cfg(target_os = "linux")]
+#[path = "linux/walk.rs"]
+mod os;
+#[cfg(not(target_os = "macos"))]
 use os::read_dir;
+#[cfg(target_os = "linux")]
+pub use os::{Mount, holds, mounts};
 
 /// Files at least this big are kept by name; the rest of a folder is one "smaller files" total
 const BIG: u64 = 1 << 20;
@@ -286,6 +291,8 @@ struct Shared {
     top: Mutex<Top>,
     #[cfg(windows)]
     met: Mutex<os::Met>,
+    #[cfg(target_os = "linux")]
+    disk: os::Disk,
 }
 
 /// Walk `root`, staying on its volume and leaving out `skip` (absolute paths)
@@ -307,6 +314,8 @@ fn threads() -> usize { std::thread::available_parallelism().map(|n| n.get()).un
 fn walk_with(root: &str, skip: &[String], open: &[String], prog: &Progress, n: usize, partial: bool) -> Tree {
     #[cfg(windows)]
     let dev = 0; // on Windows a folder of another disk is a reparse point, which read_dir never enters
+    #[cfg(target_os = "linux")]
+    let dev = 0; // there a disk can have several: see os::Disk
     #[cfg(target_os = "macos")]
     let dev = std::fs::metadata(root).map(|m| std::os::unix::fs::MetadataExt::dev(&m) as i32).unwrap_or(0);
     let sh = Shared {
@@ -318,6 +327,8 @@ fn walk_with(root: &str, skip: &[String], open: &[String], prog: &Progress, n: u
         top: Mutex::default(),
         #[cfg(windows)]
         met: Mutex::default(),
+        #[cfg(target_os = "linux")]
+        disk: os::Disk::of(root),
     };
     let skip: HashSet<&str> = skip.iter().map(|s| s.as_str()).collect();
     let open: HashSet<&str> = open.iter().map(|s| s.as_str()).collect();

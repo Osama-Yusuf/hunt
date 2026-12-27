@@ -42,7 +42,6 @@ pub mod top;
 #[path = "windows/tray.rs"]
 mod tray;
 pub mod usage;
-#[cfg_attr(not(any(target_os = "macos", windows)), path = "other/walk.rs")]
 pub mod walk;
 pub mod update;
 pub mod util;

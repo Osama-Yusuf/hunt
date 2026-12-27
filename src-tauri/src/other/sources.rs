@@ -4,7 +4,6 @@ use super::TermSpec;
 use crate::state::Ctx;
 use crate::util::{ApiErr, ApiResult};
 use serde_json::Value;
-use std::path::PathBuf;
 
 macro_rules! not_yet {
     ($($module:ident $Name:ident { $($more:item)* })*) => {$(
@@ -28,17 +27,6 @@ not_yet! {
         pub fn any_running(&self) -> bool { false }
         pub fn terminal(&self, _: &Ctx, _: &Value) -> Option<TermSpec> { None }
     } }
-    storage Storage {
-        impl Storage {
-            pub async fn auto(&'static self, _: &'static Ctx, _: fn(&str, &str)) {}
-            pub fn running(&self) -> bool { false }
-            pub fn app_icon(&self, _: &str) -> Option<String> { None }
-            pub fn dupe_file(&self, _: &str) -> Option<String> { None }
-            pub async fn listed_file(&self, _: &Ctx, _: &str) -> Option<String> { None }
-            pub fn frame(&self, _: &Ctx, _: &str, _: &str) -> Option<PathBuf> { None }
-        }
-        pub fn full_disk_access() -> bool { true }
-    }
     servers Servers {
         impl Servers {
             pub fn refresh(&self, _: &Ctx) -> (Vec<(i32, String)>, Vec<(String, String)>) { Default::default() }
