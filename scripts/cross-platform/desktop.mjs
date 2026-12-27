@@ -1,8 +1,9 @@
 // Linux: the Apps tab on a real desktop without a screen, GNOME Shell or KWin with Plasma's shell. What the desktop
-// runs as must not be listed or ended, and ending an app or a terminal must leave the desktop and tmux running.
+// runs as must not be listed or ended, and ending an app or a terminal must leave the desktop and tmux running. Then the window and the tray icon:
+// closing hides Hunt only where the desktop shows its icon, and a desktop that stops showing icons brings the window back.
 //   node scripts/cross-platform/desktop.mjs <hunt binary> gnome|kde
 // Not real here: the units are written below under the desktops' own names, apps are opened with systemd-run, by D-Bus or by
-// their command, and nobody logs in (no GDM or SDDM, no gnome-session, no ksmserver).
+// their command, and nobody logs in (a stand-in for GDM that only says its version, no SDDM, no gnome-session, no ksmserver).
 // It starts and ends programs, so it only runs on GitHub's machines.
 import { execFileSync, spawn } from 'node:child_process';
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, writeFileSync } from 'node:fs';
@@ -27,6 +28,29 @@ if (kde) {
   unit('plasma-plasmashell.service', '/usr/bin/plasmashell --no-respawn');
 } else unit('org.gnome.Shell@hunt.service', '/usr/bin/gnome-shell --headless --virtual-monitor 1280x800');
 run('systemctl', '--user', 'daemon-reload');
+// GNOME: a small extension of our own counts Hunt's windows and closes them as the X in the title bar does
+if (!kde) {
+  const e = join(homedir(), '.local/share/gnome-shell/extensions/hunt-check@hunt'); mkdirSync(e, { recursive: true });
+  writeFileSync(join(e, 'metadata.json'), JSON.stringify({ uuid: 'hunt-check@hunt', name: 'c', description: 'c', 'session-modes': ['user', 'unlock-dialog'], 'shell-version': ['48', '49', '50', '51'] }));
+  writeFileSync(join(e, 'extension.js'), `import GLib from 'gi://GLib';
+export default class { enable() { this.t = GLib.timeout_add(0, 400, () => {
+  const w = global.get_window_actors().map(a => a.meta_window).filter(m => m.get_title() === 'Hunt');
+  GLib.file_set_contents('/tmp/hunt-windows', String(w.length));
+  if (GLib.file_test('/tmp/hunt-close', GLib.FileTest.EXISTS)) { GLib.unlink('/tmp/hunt-close'); w.forEach(m => m.delete(global.get_current_time())); }
+  return true; }); } disable() { GLib.source_remove(this.t); } }`);
+  // the shell only has a lock screen when GDM is there: a stand-in that says its version
+  writeFileSync('/tmp/gdm.conf', '<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-BUS Bus Configuration 1.0//EN" "http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd"><busconfig><policy user="root"><allow own="org.gnome.DisplayManager"/></policy><policy context="default"><allow send_destination="org.gnome.DisplayManager"/></policy></busconfig>');
+  writeFileSync('/tmp/gdm.js', `const { Gio, GLib } = imports.gi;
+const o = { get Version() { return '50.0'; } };
+const x = Gio.DBusExportedObject.wrapJSObject('<node><interface name="org.gnome.DisplayManager.Manager"><property name="Version" type="s" access="read"/></interface></node>', o);
+x.export(Gio.DBus.system, '/org/gnome/DisplayManager/Manager');
+Gio.bus_own_name_on_connection(Gio.DBus.system, 'org.gnome.DisplayManager', 0, null, null);
+new GLib.MainLoop(null, false).run();`);
+  run('sudo', 'cp', '/tmp/gdm.conf', '/usr/share/dbus-1/system.d/hunt-gdm.conf'); run('sudo', 'systemctl', 'reload', 'dbus');
+  spawn('sudo', ['gjs', '/tmp/gdm.js'], { stdio: 'inherit' }); await sleep(2500);
+  for (const [k, v] of [['lock-enabled', 'false'], ['idle-activation-enabled', 'true']]) run('gsettings', 'set', 'org.gnome.desktop.screensaver', k, v);
+  run('gsettings', 'set', 'org.gnome.shell', 'enabled-extensions', "['hunt-check@hunt']"); run('gsettings', 'set', 'org.gnome.shell', 'disable-user-extensions', 'false');
+}
 run('systemctl', '--user', 'set-environment', `XDG_CURRENT_DESKTOP=${kde ? 'KDE' : 'GNOME'}`, 'XDG_SESSION_TYPE=wayland', ...(kde ? ['QT_QPA_PLATFORM=wayland', 'KDE_FULL_SESSION=true'] : []));
 const main = kde ? 'plasma-kwin_wayland.service' : 'org.gnome.Shell@hunt.service';
 console.log(run('systemctl', '--user', 'start', main));
@@ -129,7 +153,53 @@ try {
   }
   check('the desktop at the end', stays() ? 'runs' : 'ENDED', 'runs', stays());
 } finally {
+  console.log(['', '|  | What | Got | Wanted |', '| - | - | - | - |', ...rows.splice(0)].join('\n'));
+  hunt.kill(); ws.close();
+}
+
+// ── the window and the tray icon ──
+const windows = () => !kde ? +read('/tmp/hunt-windows') : run('wmctrl', '-l').split('\n').filter(l => /\bHunt$/.test(l)).length;
+const tray = () => run('gdbus', 'call', '--session', '--dest', 'org.kde.StatusNotifierWatcher', '--object-path', '/StatusNotifierWatcher', '--method', 'org.freedesktop.DBus.Properties.GetAll', 'org.kde.StatusNotifierWatcher').includes('NotificationItem') ? 'tray' : 'no tray';
+const gone = p => p.exitCode !== null || p.signalCode !== null;
+const state = p => `${windows()} window, ${gone(p) ? 'ended' : 'runs'}`;
+const say = (what, got, want) => check(what, got, want, got === want);
+let h, k = 0;
+const open = async () => {
+  h = spawn(bin, [], { env: { ...env, GDK_BACKEND: kde ? 'x11' : 'wayland', HUNT_DATA: mkdtempSync(join(tmpdir(), 'ht-')), HUNT_PORT: String(4640 + k++) } }); // X11 on Plasma, so that wmctrl can close it
+  let out = ''; for (const s of [h.stdout, h.stderr]) s.on('data', d => { out += d; process.stderr.write(d); });
+  if (!await until(() => out.includes('the page is connected') && windows(), 60000)) throw new Error('the window never opened');
+  await sleep(4000);
+};
+const close = async () => { const before = windows(); if (kde) run('wmctrl', '-c', 'Hunt'); else writeFileSync('/tmp/hunt-close', ''); await until(() => gone(h) || !windows(), 10000); await sleep(4000); return `${before} then ${state(h)}`; };
+const back = async () => { await until(windows, 40000); return state(h); };
+try {
+  if (kde) {
+    // the list of icons belongs to kded, which goes on saying there is a tray when the panel has ended
+    run('systemctl', '--user', 'start', 'plasma-kded6.service'); run('gdbus', 'call', '--session', '--dest', 'org.kde.kded6', '--object-path', '/kded', '--method', 'org.kde.kded6.loadModule', 'statusnotifierwatcher');
+    await sleep(2000); run('systemctl', '--user', 'restart', 'plasma-plasmashell.service'); await sleep(8000);
+    await open(); say('Plasma: closed', await close(), '1 then 0 window, runs');
+    run('systemctl', '--user', 'stop', 'plasma-plasmashell.service');
+    say('its panel ends', await back(), '1 window, runs');
+  } else {
+    await open(); say('GNOME without the icons extension: closed', await close(), '1 then 0 window, ended');
+    const ext = 'ubuntu-appindicators@ubuntu.com';
+    run('gnome-extensions', 'enable', ext); await sleep(5000);
+    await open(); say('GNOME with it: closed', await close(), '1 then 0 window, runs');
+    // blank with the automatic lock off, as the idle timer does it: the extension is gone until someone is back
+    const blank = (m, ...a) => run('gdbus', 'call', '--session', '--dest', 'org.gnome.Shell.ScreenShield', '--object-path', '/org/gnome/ScreenSaver', '--method', `org.gnome.ScreenSaver.${m}`, ...a);
+    const most = async s => { let n = 0; for (; s; s--) { await sleep(1000); n = Math.max(n, windows()); } return n; };
+    await sleep(6000); blank('SetActive', 'true'); await sleep(3000);
+    say('the screen goes blank', `${blank('GetActive')} ${tray()}`, '(true,) no tray');
+    say('blank for 35 s', `${await most(35)} window, ${gone(h) ? 'ended' : 'runs'}`, '0 window, runs');
+    blank('SetActive', 'false');
+    say('awake for 25 s', `${await most(25)} window, ${blank('GetActive')} ${tray()}`, '0 window, (false,) tray');
+    run('gnome-extensions', 'disable', ext);
+    say('the extension is turned off', await back(), '1 window, runs');
+  }
+  say('closed without a tray', await close(), '1 then 0 window, ended');
+} finally {
   console.log(['', '|  | What | Got | Wanted |', '| - | - | - | - |', ...rows].join('\n'));
-  hunt.kill(); X.kill();
+  if (h && !gone(h)) h.kill('SIGKILL');
+  X.kill();
 }
 setTimeout(() => process.exit(), 1000);

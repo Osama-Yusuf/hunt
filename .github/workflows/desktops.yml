@@ -1,6 +1,6 @@
 name: Linux desktops
 
-# The Apps tab on GNOME and Plasma without a screen: Hunt must never list or end the desktop itself.
+# The Apps tab on GNOME and Plasma without a screen: Hunt must never list or end the desktop itself. Then its tray icon.
 # Not real in it: our own unit files under the desktops' names, and no login (see scripts/cross-platform/desktop.mjs).
 on:
   workflow_dispatch:
@@ -8,6 +8,7 @@ on:
     branches: [main]
     paths:
       - 'src-tauri/src/linux/**'
+      - 'src-tauri/src/other/app.rs'
       - 'src-tauri/src/other/identity.rs'
       - 'public/js/views/apps.js'
       - 'scripts/cross-platform/desktop.mjs'
@@ -59,7 +60,7 @@ jobs:
       matrix:
         include:
           - desktop: gnome
-            packages: gnome-shell gnome-terminal gnome-text-editor epiphany-browser
+            packages: gnome-shell gnome-shell-extension-appindicator gnome-terminal gnome-text-editor epiphany-browser
           - desktop: kde
             packages: kwin-wayland plasma-workspace plasma-desktop konsole kwrite qt6-wayland breeze dolphin
     name: ${{ matrix.desktop }}
@@ -81,7 +82,7 @@ jobs:
         run: |
           sudo apt-get update
           # shellcheck disable=SC2086
-          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-0 libxdo3 libayatana-appindicator3-1 dbus-user-session tmux xterm xwayland libgl1-mesa-dri $PACKAGES
+          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-0 libxdo3 libayatana-appindicator3-1 libglib2.0-bin dbus-user-session wmctrl tmux xterm xwayland libgl1-mesa-dri $PACKAGES
           sudo loginctl enable-linger "$USER"
           echo "XDG_RUNTIME_DIR=/run/user/$(id -u)" >> "$GITHUB_ENV"
       - name: Fetch Hunt
@@ -90,7 +91,7 @@ jobs:
         run: |
           gh run download ${{ github.run_id }} -n hunt
           chmod +x src-tauri/target/debug/hunt
-      - name: The Apps tab on it
+      - name: The Apps tab and the tray on it
         run: |
           systemctl --user restart dbus.socket
           node scripts/cross-platform/desktop.mjs src-tauri/target/debug/hunt ${{ matrix.desktop }}
