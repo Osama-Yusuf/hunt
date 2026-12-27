@@ -210,4 +210,22 @@ mod tests {
         assert!(tree.nodes[1].closed);
         assert_eq!(tree.denied.unwrap(), [Denied { path: format!("{root}/shut"), estimate: 0 }]);
     }
+
+    /// A virtual disk grows for as long as its machine runs, and its folder lists the size it had before
+    #[test]
+    fn a_file_growing_while_it_is_open_counts_as_it_is() {
+        use std::io::Write;
+        let tmp = tempfile::tempdir().unwrap();
+        let open: Vec<_> = [("big.bin", 2 << 20), ("small.vhdx", 64 << 10)].into_iter().map(|(name, before)| {
+            let f = tmp.path().join(name);
+            fs::write(&f, vec![1u8; before]).unwrap();
+            let mut f = fs::OpenOptions::new().append(true).open(f).unwrap();
+            f.write_all(&vec![1u8; 8 << 20]).unwrap();
+            f
+        }).collect();
+        let tree = walk(&tmp.path().to_string_lossy().replace('\\', "/"), &[], &Progress::default());
+        println!("two open files of 18 MB: {} bytes", tree.nodes[0].size);
+        assert!(tree.nodes[0].size >= (18 << 20) + (64 << 10));
+        drop(open);
+    }
 }

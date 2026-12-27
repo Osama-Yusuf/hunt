@@ -407,7 +407,7 @@ async function ordinary({ check, bin, all }) {
   next('storage as an ordinary user');
   const at = 'C:\\Users\\Public\\hunt-check', me = userInfo().username, gb = n => `${(n / 1e9).toFixed(1)} GB`;
   mkdirSync(at);
-  copyFileSync(bin, join(at, 'hunt.exe'));
+  copyFileSync(existsSync(bin) ? bin : `${bin}.exe`, join(at, 'hunt.exe'));
   for (const d of ['public', 'views']) cpSync(d, join(at, d), { recursive: true });
   writeFileSync(join(at, 'go.cmd'), 'set HUNT_PORT=4607\r\n"%~dp0hunt.exe" serve > "%~dp0out.txt" 2>&1\r\n');
   // not Start-Process, which gives it this account's variables
