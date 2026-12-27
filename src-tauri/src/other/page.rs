@@ -16,7 +16,10 @@ const DROP: Drops = &[
         r#"src="/js/views/app-market.js""#, r#"src="/js/views/clusters.js""#, "document.documentElement.classList.add('app')", // room for the Mac's window buttons
         "0.05% CPU", // measured on a Mac
         "Ask Hunt about this Mac", "Turn a discovered pattern", "Ask an agent about the selection",
+        // the panes of Storage that aren't here
+        r#"src="/js/views/uninstall.js""#, r#"src="/js/views/dupes.js""#, r#"src="/js/views/bin.js""#, r#"src="/js/views/compress.js""#, r#"src="/js/views/large.js""#,
     ]),
+    ("js/onboarding.js", &["if (free) paintFree(free"]), // it would start a scan
     ("js/shortcuts.js", &["cmd: 'ask'"]),
     ("js/settings.js", &["  loadAgentModels();"]),
     ("js/views/containers.js", &["act: ['Browse apps', 'AppMarket.open()'],"]),
@@ -98,12 +101,24 @@ const SWAP: Swaps = &[
         ("$('termModal').addEventListener('keydown', e => e.stopPropagation());",
          "$('termModal').addEventListener('keydown', e => { e.stopPropagation(); if (e.metaKey && e.shiftKey && e.code === 'KeyC') { e.preventDefault(); document.execCommand('copy'); } });"),
     ]),
+    ("js/onboarding.js", &[("${picked.has('storage') ? `<div class=\"ob-note\">", "${false ? `<div class=\"ob-note\">")]),
+    // no bin to collect in, and one scan of all that's asked for
+    ("js/views/storage.js", &[
+        ("+ (demo ? '' : `<option value=\"${FOLDER}\">Scan a folder…</option>`)", ""),
+        ("name: 'Macintosh HD'", "name: 'System drive'"), ("tree.n === 'Macintosh HD' ? 'Macintosh HD' : tree.n", "tree.n"),
+        ("['macOS', d.system", "['System', d.system"), ("n: 'macOS'", "n: 'System'"), ("macOS: 'system'", "System: 'system'"),
+        ("[vol ? 'Used' : 'Your files', files", "[vol ? 'Used' : 'Files', files"),
+        ("Hidden by macOS", "Not counted"),
+        ("Hard links and clones that", "Files with several names that"),
+        ("Memory macOS moved to disk", "Memory moved to disk"),
+        ("Reading it takes about half a minute; nothing changes.", "It only reads sizes; nothing changes."),
+        ("${vol ? '' : `<div class=\"actions-divider\"></div><button class=\"danger\" data-st-action=\"bin\" data-path=\"${esc(s.path)}\" data-name=\"${esc(n.n)}\" data-size=\"${n.s}\" data-color=\"${s.fill}\"${demoOff()}>Add to the bin</button>`}", ""),
+    ]),
 ];
 
 const LINUX_DROP: Drops = &[
     ("public/index.html", &[r#"src="/js/views/recipes.js""#]), // written for the Mac's tools and folders
     ("js/views/jobs.js", &["{ id: 'brew'", "{ id: 'xcode'"]),
-    ("public/index.html", &[r#"data-tab="storage""#]), ("js/tabprefs.js", &["{ id: 'storage'"]),
     // nothing raises another program's window, and nothing tells which is in front
     ("js/views/apps.js", &["btn('show', a.pid", "['Architecture'", "menu bar</span>", "Live.text(menus", "menu: ['No menu bar apps'"]),
     ("js/views/sessions.js", &["HuntViews.sessions.show(this.dataset.key)"]), // nothing raises another program's window on every desktop
@@ -111,7 +126,16 @@ const LINUX_DROP: Drops = &[
 
 const LINUX: Swaps = &[
     ("public/index.html", &[("Scheduled jobs: launchd and cron", "Scheduled jobs: systemd and cron")]),
-    ("js/tabprefs.js", &[("tmux, Zellij, screen, Herdr, Rex · in Ghostty, iTerm2 and more", "tmux, Zellij, screen and herdr, attached or not"), ("Scheduled jobs: launchd and cron", "Scheduled jobs: systemd and cron")]),
+    ("js/tabprefs.js", &[("tmux, Zellij, screen, Herdr, Rex · in Ghostty, iTerm2 and more", "tmux, Zellij, screen and herdr, attached or not"), ("Scheduled jobs: launchd and cron", "Scheduled jobs: systemd and cron"), ("What fills your disk, and what can go", "What fills your disk")]),
+    // each disk has its map
+    ("js/views/storage.js", &[
+        ("if (seq === volsSeq) setVols(v);", "if (seq === volsSeq) setVols(v?.list);"),
+        ("VOL_KIND[volKind(v)] || 'External'", "VOL_KIND[volKind(v)] || 'Disk'"),
+        ("Show what the scan could identify", "In folders only another user or root may read, or kept by the file system"),
+        ("macOS keeps this one private", "Not read: closed to you, or another disk"),
+        ("const s = S(), notes = [];", "const s = S(), notes = [];\n    if (s.scan?.scanned > s.disk?.data * 1.02) notes.push('<div class=\"st-note\"><span>The files add up to more than the disk has in use: it compresses them, or copies share their space.</span></div>');"),
+        ("Show in Finder</button>", "Show in file manager</button>"),
+    ]),
     ("js/views/coding.js", &[("'Claude Code sessions can be resumed later", "'Servers its tools started may keep running. Claude Code sessions can be resumed later")]),
     ("js/views/sessions.js", &[
         ("[['Get tmux', 'brew install tmux'], ['Or Zellij', 'brew install zellij']]", "[]"),
@@ -119,7 +143,7 @@ const LINUX: Swaps = &[
     ]),
     ("js/views/containers.js", &[("hints: [['OrbStack', 'open -a OrbStack'], ['Docker Desktop', 'open -a Docker'], ['Colima', 'colima start']]",
         "hints: [['Docker', 'sudo systemctl start docker'], ['Podman', 'systemctl --user start podman.socket'], ['Let your user use Docker, then sign in again', 'sudo usermod -aG docker $USER']]")]),
-    ("js/view-registry.js", &[("Search apps, bundle IDs, processes", "Search apps, app IDs, processes")]),
+    ("js/view-registry.js", &[("Search apps, bundle IDs, processes", "Search apps, app IDs, processes"), ("Search folders and what can go", "Search folders")]),
     ("js/views/apps.js", &[
         ("'Your apps, menu bar apps and background agents'], ['app', 'Apps', 'Apps with a Dock icon'], ['menu', 'Menu bar', 'Menu bar apps and agents without a Dock icon'], ['background', 'Background', 'Background-only processes macOS tracks as apps'], ['system', 'System', \"macOS's own menu bar items and background helpers\"]",
          "'Your apps and what they leave running'], ['app', 'Apps', 'Apps in your menu'], ['background', 'Background', 'Yours, started with the session or kept out of the menu'], ['system', 'System', \"The desktop's own background helpers\"]"),
@@ -189,10 +213,7 @@ const LINUX: Swaps = &[
 ];
 
 const WINDOWS_DROP: Drops = &[
-    ("public/index.html", &[r#"data-g="session""#,
-        // Storage has the map and Clean
-        r#"src="/js/views/uninstall.js""#, r#"src="/js/views/dupes.js""#, r#"src="/js/views/bin.js""#, r#"src="/js/views/compress.js""#, r#"src="/js/views/large.js""#]),
-    ("js/onboarding.js", &["if (free) paintFree(free"]), // it would start a scan
+    ("public/index.html", &[r#"data-g="session""#]),
     ("js/views/vitals.js", &["disk: { label: 'Disk'", "disk: 'Reads and writes"]),
     ("js/views/sessions.js", &["<td>${s.ports.map("]),
     ("js/views/jobs.js", &["['Show plist in Finder'", "['View log'"]),
@@ -205,7 +226,6 @@ const WINDOWS: Swaps = &[
     ("js/views/containers.js", &[("hints: [['OrbStack', 'open -a OrbStack'], ['Docker Desktop', 'open -a Docker'], ['Colima', 'colima start']]",
         "hints: [['Docker Desktop', 'docker desktop start'], ['Podman', 'podman machine start']]")]),
     ("js/tabprefs.js", &[("tmux, Zellij, screen, Herdr, Rex · in Ghostty, iTerm2 and more", "tmux sessions inside WSL"), ("Scheduled jobs: launchd and cron", "What Task Scheduler runs, and when")]),
-    ("js/onboarding.js", &[("${picked.has('storage') ? `<div class=\"ob-note\">", "${false ? `<div class=\"ob-note\">")]),
     // cut answers of Windows' terminal over ssh get typed into tmux, so a machine's sessions are only listed
     ("js/views/machines.js", &[
         (r#"<button class="mrowbtn" data-id="${m.id}" data-mux="${esc(t.mux)}" data-s="${esc(t.name)}" onclick="HuntViews.machines.attach(this.dataset.id, this.dataset.mux, this.dataset.s)">"#,
@@ -263,21 +283,12 @@ const WINDOWS: Swaps = &[
     ("js/views/storage.js", &[
         ("const tilde = p => typeof tildify === 'function' ? tildify(p) : p;", "const tilde = p => (S().root || '') + p.replaceAll('/', '\\\\');"),
         ("copyText(path, 'Path')", "copyText(tilde(path), 'Path')"),
-        ("+ (demo ? '' : `<option value=\"${FOLDER}\">Scan a folder…</option>`)", ""),
-        ("name: 'Macintosh HD'", "name: 'System drive'"), ("tree.n === 'Macintosh HD' ? 'Macintosh HD' : tree.n", "tree.n"),
-        ("['macOS', d.system", "['System', d.system"), ("n: 'macOS'", "n: 'System'"), ("macOS: 'system'", "System: 'system'"),
-        ("[vol ? 'Used' : 'Your files', files", "['Files', files"),
-        ("Hidden by macOS", "Not counted"),
         ("Show what the scan could identify", "In folders Hunt may not read, in OneDrive, or kept by the file system"),
         ("macOS keeps this one private", "Not read: closed to you, a link, or OneDrive"),
-        ("Hard links and clones that", "Files with several names that"),
-        ("Memory macOS moved to disk", "Memory moved to disk"),
         ("const total = list.reduce((a, i) => a + i.size, 0), sel = list", "const total = list.reduce((a, i) => i.blocked ? a : a + i.size, 0), sel = list"), // what can't go isn't counted
         ("What npm, Homebrew, pip and friends", "What npm, pip, Cargo and friends"),
         ("'Moved to the Trash', 'Put Back from the Trash if you change your mind'", "'Moved to the Recycle Bin', 'Restore it from there if you change your mind. The space comes back when you empty it'"),
-        ("Reading it takes about half a minute; nothing changes.", "It only reads sizes; nothing changes."),
         ("<button data-st-action=\"reveal\" data-path=\"${esc(s.path)}\"${demoOff()}>Show in Finder</button>", ""),
-        ("${vol ? '' : `<div class=\"actions-divider\"></div><button class=\"danger\" data-st-action=\"bin\" data-path=\"${esc(s.path)}\" data-name=\"${esc(n.n)}\" data-size=\"${n.s}\" data-color=\"${s.fill}\"${demoOff()}>Add to the bin</button>`}", ""),
     ]),
     // which ports a session serves isn't known from outside WSL
     ("js/views/sessions.js", &[("<th>Ports</th>", ""),
@@ -323,7 +334,7 @@ const HIDE: &str = "#orbBtn, #usageReveal, #updateCheck, #autoUpdateRow, .settin
     .ob-tile[data-free], [onclick^=\"openEditor(\"], .actions-menu [onclick^=\"openTerminal(\"], [onclick^=\"startServer(\"], [onclick^=\"HuntRuns.\"], \
     [onclick^=\"HuntViews.containers.locate(\"], [onclick^=\"HuntViews.containers.openCompose(\"]";
 /// Taken out again by html() where something shows notifications
-const HIDE_LINUX: &str = ", .settings-row:has(#notificationsToggle)";
+const HIDE_LINUX: &str = ", .settings-row:has(#notificationsToggle), #stPanes";
 /// Windows has no SIGHUP, can't show where a process writes, and has one way to end it
 const HIDE_WINDOWS: &str = ", [onclick^=\"restartProcess(\"], [onclick^=\"openLogs(\"], .tp-proc button.danger, .actions-menu [onclick^=\"HuntViews.vitals.killGroup\"][onclick$=\",true)\"], \
     .jobs-recipes, .jc-card:not([data-tpl=\"custom\"]):not([data-tpl=\"script\"]), .jc-browse, .jc-envbox, .jc-logbox, [data-try], [data-preview], [onclick^=\"HuntViews.coding.stop(\"][onclick$=\"true)\"], .st-auto, #stPanes [data-v=\"large\"], #stPanes [data-v=\"apps\"], #stPanes [data-v=\"dupes\"]";
@@ -400,9 +411,8 @@ mod tests {
         for windows in [false, true] {
             for f in ["public/index.html", "views/history.html", "views/lock.html", "js/tabprefs.js", "js/onboarding.js", "js/keys.js", "js/history.js", "js/menus.js", "js/view-helpers.js",
                 "js/view-registry.js", "js/settings.js", "js/views/home.js", "js/views/servers.js", "js/views/vitals.js", "js/views/containers.js", "js/views/sessions.js", "js/views/coding.js", "js/views/machines.js", "js/terminal.js", "js/views/jobs.js", "js/views/apps.js", "js/views/storage.js"] {
-                if f == "js/views/storage.js" && !windows { continue; }
                 let mut text = change(f, &file(f), windows);
-                // what a Mac says about its volumes, snapshots and Full Disk Access: windows/storage.rs sends none of it
+                // what a Mac says about its volumes, snapshots and Full Disk Access: storage.rs sends none of it
                 for (from, to) in [("function systemLines", "// folders skipped"), ("async function thinSnapshots", "// the disk as one ring"), ("(snapshotNote ?", "const details"), ("if (s.fda === false", "view.querySelector('#stNotes')")] {
                     if let Some(a) = text.find(from).filter(|_| f.ends_with("storage.js")) { let b = a + text[a..].find(to).unwrap(); text.replace_range(a..b, ""); }
                 }

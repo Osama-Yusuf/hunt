@@ -40,7 +40,7 @@ pub mod servers;
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
 #[cfg_attr(windows, path = "../windows/sessions.rs")]
 pub mod sessions;
-#[cfg(any(target_os = "macos", windows))]
+#[cfg_attr(target_os = "linux", path = "../linux/storage.rs")]
 #[cfg_attr(windows, path = "../windows/storage.rs")]
 pub mod storage;
 #[cfg(target_os = "macos")]

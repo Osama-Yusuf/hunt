@@ -10,6 +10,7 @@ import { apps } from './apps.mjs';
 import { next } from './hunt.mjs';
 import { jobs } from './jobs.mjs';
 import { sessions } from './sessions.mjs';
+import { storage } from './storage.mjs';
 import * as windows from './windows.mjs';
 
 const win = process.platform === 'win32';
@@ -132,7 +133,7 @@ try {
   if (!win) { const l = await api(`/api/logs/${pid}`); check('its log', l.logs[0]?.text.trim() ?? 'nothing', 'a line for the log', 'what it wrote', l.logs[0]?.text.includes('a line for the log') ?? false); }
 
   // what isn't ready must refuse, and never look like it found nothing
-  const no = await fetch(`${base}/api/sources/${win ? 'servers' : 'storage'}/scan`, { method: 'POST', headers, body: '{}' });
+  const no = await fetch(`${base}/api/sources/servers/scan`, { method: 'POST', headers, body: '{}' });
   check('a tab that isn’t ready', String(no.status), '404', 'expected', no.status === 404);
 
   if (win) { next('storage'); await windows.storage({ source, check, api, bin }); }
@@ -140,7 +141,7 @@ try {
   next('the page');
   const page = await openPage(link, shots);
   const seen = await page.tour();
-  const TABS = win ? 'home servers sessions containers apps coding machines storage jobs' : 'home servers sessions containers apps coding machines jobs';
+  const TABS = 'home servers sessions containers apps coding machines storage jobs';
   check('tabs in the page', seen.tabs.join(' '), TABS, 'expected', seen.tabs.join(' ') === TABS);
   if (win) check('the session on its tab', seen.text.sessions.includes('hunt one') ? 'listed' : seen.text.sessions, 'listed', 'expected', seen.text.sessions.includes('hunt one'));
   if (win) check('the map on its tab', ['Windows', 'Users', 'Program Files'].filter(n => seen.text.storage.includes(n)).join(', ') || seen.text.storage, 'Windows, Users, Program Files', 'expected', ['Windows', 'Users', 'Program Files'].every(n => seen.text.storage.includes(n)));
@@ -158,6 +159,7 @@ try {
   if (!win) await jobs({ api, check, data, url: `ws://127.0.0.1:${PORT}/`, headers, page });
   if (!win) next('apps');
   if (!win) await apps({ api, check, project, url: `ws://127.0.0.1:${PORT}/`, base, headers, page });
+  if (!win) { next('storage'); await storage({ api, check, project, url: `ws://127.0.0.1:${PORT}/`, headers, page }); }
   await page.close();
   if (win) { next('storage cleaning'); await windows.cleaning({ bin, check, shots }); }
 
