@@ -1,5 +1,5 @@
 //! What walk.rs needs from Windows: a folder's names and sizes on disk in one call. It opens folders,
-//! never a file, so nothing is downloaded or changed. A junction, a symlink, a mounted drive and a
+//! and of a file only its attributes, so nothing is downloaded or changed. A junction, a symlink, a mounted drive and a
 //! OneDrive folder are all reparse points, and it goes into none of them.
 use super::{BIG, BigName, Denied, Dir, Info, KEEP_FILES, MARKERS, Names, Node, Progress, Shared, Top, by_size};
 use crate::sys::wide;
@@ -70,6 +70,8 @@ fn packed(path: &str) -> Option<u64> {
     (low != u32::MAX || unsafe { GetLastError() } == 0).then_some((high as u64) << 32 | low as u64)
 }
 
+/// Kept online, and fetched when it's opened or read
+const CLOUD: u32 = FILE_ATTRIBUTE_RECALL_ON_OPEN | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS;
 const SHARE: u32 = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
 struct Open(HANDLE);
 impl Drop for Open { fn drop(&mut self) { if self.0 != INVALID_HANDLE_VALUE { unsafe { CloseHandle(self.0); } } } }
@@ -77,7 +79,11 @@ impl Drop for Open { fn drop(&mut self) { if self.0 != INVALID_HANDLE_VALUE { un
 /// The size on disk of the file with this number, whichever of its names was used last
 fn on_disk(volume: &Open, id: u64) -> Option<u64> {
     let which = FILE_ID_DESCRIPTOR { dwSize: size_of::<FILE_ID_DESCRIPTOR>() as u32, Type: FileIdType, Anonymous: FILE_ID_DESCRIPTOR_0 { FileId: id as i64 } };
-    let f = Open(unsafe { OpenFileById(volume.0, &which, FILE_READ_ATTRIBUTES, SHARE, null(), FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT) });
+    allocated(&Open(unsafe { OpenFileById(volume.0, &which, FILE_READ_ATTRIBUTES, SHARE, null(), FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT) }))
+}
+
+/// The size on disk of an open file as it is now. Its listing keeps the one from when it was last closed
+fn allocated(f: &Open) -> Option<u64> {
     let mut info = FILE_STANDARD_INFO::default();
     (f.0 != INVALID_HANDLE_VALUE && unsafe { GetFileInformationByHandleEx(f.0, FileStandardInfo, &mut info as *mut _ as *mut _, size_of::<FILE_STANDARD_INFO>() as u32) } != 0).then_some(info.AllocationSize as u64)
 }
@@ -117,13 +123,18 @@ fn entry(path: &str, name: String, e: &FILE_ID_BOTH_DIR_INFO, d: &mut Dir) {
     let has = |bits: u32| e.FileAttributes & bits != 0;
     let mtime = e.LastWriteTime / 10_000_000 - 11_644_473_600; // from 1601 in 100 ns steps
     if has(FILE_ATTRIBUTE_DIRECTORY) {
-        // recall: a cloud folder whose list would be fetched to read it
         // ponytail: OneDrive's own folder is a reparse point, so files it keeps on this computer aren't counted
-        d.dirs.push((name, mtime, !has(FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_RECALL_ON_OPEN)));
+        d.dirs.push((name, mtime, !has(FILE_ATTRIBUTE_REPARSE_POINT | CLOUD)));
         return;
     }
     let mut alloc = e.AllocationSize.max(0) as u64;
-    if alloc < e.EndOfFile.max(0) as u64 || has(FILE_ATTRIBUTE_COMPRESSED | FILE_ATTRIBUTE_SPARSE_FILE) { alloc = packed(&format!("{}/{name}", path.trim_end_matches('/'))).unwrap_or(alloc); }
+    let full = || format!("{}/{name}", path.trim_end_matches('/'));
+    if alloc < e.EndOfFile.max(0) as u64 || has(FILE_ATTRIBUTE_COMPRESSED | FILE_ATTRIBUTE_SPARSE_FILE) { alloc = packed(&full()).unwrap_or(alloc); }
+    // a virtual disk stays open and grows for as long as its machine runs
+    // ponytail: another file listed under 1 MB that is still being written counts as listed, or every file would be opened
+    else if (alloc >= BIG || name.rsplit_once('.').is_some_and(|(_, x)| ["vhdx", "vhd", "vmdk"].iter().any(|v| x.eq_ignore_ascii_case(v)))) && !has(FILE_ATTRIBUTE_REPARSE_POINT | CLOUD) {
+        alloc = allocated(&Open(unsafe { CreateFileW(long(&full()).as_ptr(), FILE_READ_ATTRIBUTES, SHARE, null(), OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, null_mut()) })).unwrap_or(alloc);
+    }
     d.files += 1;
     d.size += alloc;
     let big = (alloc >= BIG && !has(FILE_ATTRIBUTE_REPARSE_POINT)).then(|| (name.into(), mtime));
