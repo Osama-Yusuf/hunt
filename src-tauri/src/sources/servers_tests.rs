@@ -315,6 +315,7 @@ async fn found_again_after_hunt_restarts() {
     let p = place();
     let id = p.start("echo $$ > pid; exec sleep 60", true).await;
     let pid = p.read_pid("pid").await;
+    p.status(&id, "running").await; // as above: its keeper notes which process it is a moment later
     let next = test_ctx(&p.c.data);
     let (runs, _) = next.sources.servers.refresh(&next);
     assert_eq!(runs, [(pid, id.clone())]);
