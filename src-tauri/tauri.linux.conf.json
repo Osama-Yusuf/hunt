@@ -5,8 +5,7 @@
     "createUpdaterArtifacts": false,
     "resources": {
       "../native/hunt-key": null,
-      "../native/hunt-media": null,
-      "../agent/migration/v2/install-agent.sh": null
+      "../native/hunt-media": null
     }
   }
 }

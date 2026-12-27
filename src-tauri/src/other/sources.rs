@@ -45,12 +45,6 @@ not_yet! {
         pub fn any_running(&self) -> bool { false }
         pub fn terminal(&self, _: &Ctx, _: &Value) -> Option<TermSpec> { None }
     } }
-    machines Machines { impl Machines {
-        pub async fn record_minutes(&'static self, _: &'static Ctx) {}
-        pub(crate) fn reset_minutes(&self) {}
-        pub fn picture_path(&self, _: &str) -> Option<PathBuf> { None }
-        pub fn terminal(&self, _: &Ctx, _: &Value) -> ApiResult<Option<TermSpec>> { Ok(None) }
-    } }
     storage Storage {
         impl Storage {
             pub async fn auto(&'static self, _: &'static Ctx, _: fn(&str, &str)) {}

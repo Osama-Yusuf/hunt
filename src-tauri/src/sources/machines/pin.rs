@@ -138,12 +138,13 @@ pub fn pem_fingerprint(pem: &str) -> Option<String> { CertificateDer::from_pem_s
 /// DER to PEM with 64-character lines, as the Node app saved agentCert
 pub fn pem_of(der: &[u8]) -> String { pem_block("CERTIFICATE", der) }
 
-fn pem_block(label: &str, der: &[u8]) -> String {
+pub(super) fn pem_block(label: &str, der: &[u8]) -> String {
     let b = base64::engine::general_purpose::STANDARD.encode(der);
     let lines: Vec<&str> = b.as_bytes().chunks(64).map(|c| std::str::from_utf8(c).unwrap()).collect();
     format!("-----BEGIN {label}-----\n{}\n-----END {label}-----\n", lines.join("\n"))
 }
 
+#[cfg(not(windows))] // no openssl to play the agent
 #[cfg(test)]
 pub(super) mod tests {
     use super::*;

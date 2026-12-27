@@ -1,0 +1,2 @@
+# Hunt checks the installer against the copy it ships, byte for byte: Windows must not add its line ends
+*.sh text eol=lf
