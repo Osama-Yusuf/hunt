@@ -162,6 +162,8 @@ async fn read_file(path: std::path::PathBuf, root: Option<&std::path::Path>) -> 
         } else { candidate };
         tokio::fs::read(resolved).await.ok()
     };
+    #[cfg(target_os = "linux")]
+    let read = |candidate: std::path::PathBuf| async move { match crate::desktop::kept(&candidate) { Some(b) => Some(b), None => read(candidate).await } };
     let (bytes, gz) = if let Some(bytes) = read(path.clone()).await {
         (bytes, false)
     } else if let Some(bytes) = read(format!("{}.gz", path.display()).into()).await {
@@ -277,7 +279,10 @@ fn percent_decode(s: &str) -> String {
 
 // Render the saved appearance on the root element before the browser loads CSS.
 async fn appearance_page(path: &str) -> Response {
-    let Ok(html) = tokio::fs::read_to_string(ctx().res.join(path)).await else {
+    let html = tokio::fs::read_to_string(ctx().res.join(path)).await;
+    #[cfg(target_os = "linux")]
+    let html = match crate::desktop::kept(&ctx().res.join(path)).map(String::from_utf8) { Some(Ok(h)) => Ok(h), _ => html };
+    let Ok(html) = html else {
         return StatusCode::NOT_FOUND.into_response();
     };
     #[cfg(not(target_os = "macos"))]

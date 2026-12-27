@@ -1078,6 +1078,8 @@ impl Machines {
 
 /// Without our own copy there is nothing to check the download against, so nothing is sent
 fn installer_sha(res: &Path) -> ApiResult<String> {
+    #[cfg(target_os = "linux")]
+    if let Some(b) = crate::desktop::kept(&res.join(INSTALLER_RESOURCE)) { return Ok(sha256_hex(&b)); }
     std::fs::read(res.join(INSTALLER_RESOURCE)).map(|b| sha256_hex(&b)).map_err(|_| ApiErr::new(500, "This copy of Hunt is missing the agent's installer. Install Hunt again, then retry."))
 }
 

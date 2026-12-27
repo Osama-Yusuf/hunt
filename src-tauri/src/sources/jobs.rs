@@ -73,12 +73,12 @@ pub(crate) fn exited(pid: i32) -> bool {
 fn real_try(script: &str, secs: u64) -> Out {
     use std::io::Read;
     use std::os::unix::process::CommandExt;
-    use std::process::{Command, Stdio};
-    #[allow(unused_mut)]
-    let mut cmd = Command::new("/bin/sh");
+    use std::process::Stdio;
     #[cfg(target_os = "linux")]
-    crate::desktop::clean(&mut cmd);
-    let child = cmd.args(["-c", script]).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).process_group(0).spawn();
+    use crate::desktop::Command;
+    #[cfg(not(target_os = "linux"))]
+    use std::process::Command;
+    let child = Command::new("/bin/sh").args(["-c", script]).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).process_group(0).spawn();
     let mut child = match child { Ok(c) => c, Err(e) => return Out { code: -1, stdout: String::new(), stderr: e.to_string() } };
     let pg = child.id() as i32;
     {
@@ -133,12 +133,12 @@ impl Default for Jobs {
 
 fn real_run(file: &str, args: &[&str], stdin: Option<&str>) -> Out {
     use std::io::Write;
-    use std::process::{Command, Stdio};
-    #[allow(unused_mut)]
-    let mut cmd = Command::new(file);
+    use std::process::Stdio;
     #[cfg(target_os = "linux")]
-    crate::desktop::clean(&mut cmd);
-    let child = cmd.args(args).stdin(if stdin.is_some() { Stdio::piped() } else { Stdio::null() })
+    use crate::desktop::Command;
+    #[cfg(not(target_os = "linux"))]
+    use std::process::Command;
+    let child = Command::new(file).args(args).stdin(if stdin.is_some() { Stdio::piped() } else { Stdio::null() })
         .stdout(Stdio::piped()).stderr(Stdio::piped()).spawn();
     let mut child = match child { Ok(c) => c, Err(e) => return Out { code: -1, stdout: String::new(), stderr: e.to_string() } };
     // stdin on its own thread: a command that doesn't read it can't block us past the timeout

@@ -3,6 +3,7 @@
 //! whatever there is, and closing the window only keeps Hunt running when a tray shows that icon now.
 //! When that tray goes away later, the window comes back.
 use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
@@ -31,6 +32,13 @@ fn undo(vars: impl Iterator<Item = (String, String)>, appdir: Option<&str>) -> V
     }).collect()
 }
 
+/// `std::process::Command` for a program that isn't Hunt's
+pub struct Command;
+impl Command {
+    #[allow(clippy::new_ret_no_self)]
+    pub fn new(program: impl AsRef<std::ffi::OsStr>) -> std::process::Command { let mut c = std::process::Command::new(program); clean(&mut c); c }
+}
+
 /// What to change in the environment of a program that isn't Hunt's: nothing unless Hunt runs from an AppImage
 pub fn outside() -> &'static [(String, Option<String>)] {
     static VARS: std::sync::OnceLock<Vec<(String, Option<String>)>> = std::sync::OnceLock::new();
@@ -41,6 +49,44 @@ pub fn clean(cmd: &mut std::process::Command) -> &mut std::process::Command {
     for (k, v) in outside() { match v { Some(v) => cmd.env(k, v), None => cmd.env_remove(k) }; }
     cmd
 }
+
+// ── a system without certificates ────────────────────────────────────
+pub const NO_CERTIFICATES: &str = "This computer has no web certificates, so Hunt can't reach the internet safely. Install ca-certificates, then open Hunt again.";
+static BARE: AtomicBool = AtomicBool::new(false);
+pub fn no_certificates() -> bool { BARE.load(Ordering::SeqCst) }
+
+/// A client for the web. With no certificates to trust Hunt still runs, and every https address is refused
+pub fn web(client: impl Fn() -> reqwest::ClientBuilder) -> reqwest::Client {
+    client().build().unwrap_or_else(|_| {
+        if !BARE.swap(true, Ordering::SeqCst) { eprintln!("{NO_CERTIFICATES}"); }
+        client().tls_certs_only([]).build().expect("client without certificates")
+    })
+}
+
+// ── its files, while a package replaces them ─────────────────────────
+/// The page and the agent's installer as they were when Hunt started: a package upgraded or removed
+/// under a running Hunt would give it another version's files, or none
+struct Kept { at: Vec<PathBuf>, files: HashMap<PathBuf, Vec<u8>> }
+static KEPT: std::sync::OnceLock<Kept> = std::sync::OnceLock::new();
+
+impl Kept {
+    fn of(res: &Path) -> Kept {
+        fn all(dir: &Path, res: &Path, files: &mut HashMap<PathBuf, Vec<u8>>) {
+            for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+                let p = e.path();
+                if e.file_type().is_ok_and(|t| t.is_dir()) { all(&p, res, files); }
+                else if let (Ok(b), Ok(name)) = (std::fs::read(&p), p.strip_prefix(res)) { files.insert(name.into(), b); }
+            }
+        }
+        let mut files = HashMap::new();
+        for d in ["public", "views", "agent"] { all(&res.join(d), res, &mut files); }
+        Kept { at: std::iter::once(res.to_path_buf()).chain(res.canonicalize()).collect(), files }
+    }
+    fn get(&self, p: &Path) -> Option<&Vec<u8>> { self.at.iter().find_map(|r| self.files.get(p.strip_prefix(r).ok()?)) }
+}
+
+pub fn keep(res: &Path) { let _ = KEPT.set(Kept::of(res)); }
+pub fn kept(p: &Path) -> Option<Vec<u8>> { KEPT.get()?.get(p).cloned() }
 
 // ── tray ─────────────────────────────────────────────────────────────
 /// The library that draws it is loaded as it's needed, and Hunt would end without it
@@ -117,7 +163,7 @@ pub fn closed() {
     let told = crate::state::ctx().data.join("told-tray");
     if told.exists() || !notifies() { return; }
     let _ = std::fs::write(told, "");
-    crate::state::notify("Hunt is still running", "Its icon is by the clock. Right-click it to quit.");
+    crate::state::notify("Hunt is still running", "Its icon is in the tray. Right-click it to quit.");
 }
 
 // ── notifications ────────────────────────────────────────────────────
@@ -166,6 +212,39 @@ mod tests {
         let to = |k: &str, v: Option<&str>| (k.to_string(), v.map(String::from));
         assert_eq!(mine(Some("/tmp/.mount_H")), [to("LD_LIBRARY_PATH", None), to("XDG_DATA_DIRS", Some("/usr/share")), to("GDK_BACKEND", None), to("APPIMAGE", None)]);
         assert!(mine(None).is_empty());
+    }
+
+    #[test]
+    fn a_running_hunt_keeps_its_own_files() {
+        let t = tempfile::tempdir().unwrap();
+        let res = t.path().join("real");
+        std::fs::create_dir_all(res.join("public/js")).unwrap();
+        std::fs::write(res.join("public/js/a.js"), "one").unwrap();
+        std::fs::write(res.join("build.json"), "{}").unwrap();
+        std::os::unix::fs::symlink(&res, t.path().join("link")).unwrap();
+        let k = Kept::of(&t.path().join("link"));
+        std::fs::write(res.join("public/js/a.js"), "two").unwrap();
+        for at in ["link", "real"] { assert_eq!(k.get(&t.path().join(at).join("public/js/a.js")).unwrap(), b"one", "{at}"); }
+        for other in ["link/public/js/b.js", "link/build.json", "public/js/a.js", "link/public/../public/js/a.js"] { assert!(k.get(&t.path().join(other)).is_none(), "{other}"); }
+    }
+
+    #[tokio::test]
+    async fn without_certificates_the_web_is_refused_and_hunt_runs() {
+        let _ = rustls::crypto::ring::default_provider().install_default();
+        let c = reqwest::Client::builder().tls_certs_only([]).build().unwrap();
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let key = rcgen::generate_simple_self_signed(vec!["localhost".into()]).unwrap();
+        let tls = rustls::ServerConfig::builder().with_no_client_auth().with_single_cert(vec![key.cert.der().clone()], rustls::pki_types::PrivateKeyDer::try_from(key.key_pair.serialize_der()).unwrap()).unwrap();
+        let port = l.local_addr().unwrap().port();
+        tokio::task::spawn_blocking(move || {
+            use std::io::Read;
+            let l = l.into_std().unwrap(); l.set_nonblocking(false).unwrap();
+            let (mut s, _) = l.accept().unwrap(); s.set_nonblocking(false).unwrap();
+            let mut t = rustls::ServerConnection::new(std::sync::Arc::new(tls)).unwrap();
+            let _ = rustls::Stream::new(&mut t, &mut s).read(&mut [0; 64]);
+        });
+        let e = c.get(format!("https://localhost:{port}/")).send().await.unwrap_err();
+        assert!(format!("{e:?}").contains("UnknownIssuer"), "{e:?}");
     }
 
     #[test]

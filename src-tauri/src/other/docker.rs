@@ -70,7 +70,7 @@ fn client(socket: &str) -> Option<reqwest::Client> {
     #[cfg(windows)]
     let b = b.windows_named_pipe(socket.replace('/', "\\"));
     #[cfg(not(windows))]
-    let b = b.unix_socket(socket);
+    let b = b.unix_socket(socket).tls_certs_only([]); // nothing on a socket is https, and looking for certificates fails where there are none
     b.build().ok()
 }
 
