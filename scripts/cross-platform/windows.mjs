@@ -2,7 +2,7 @@
 import { execFileSync, spawn } from 'node:child_process';
 import { copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { userInfo } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { next } from './hunt.mjs';
 import { copies } from './sessions.mjs';
 
@@ -303,7 +303,7 @@ export async function apps({ source, check, base, headers, data }) {
 using System; using System.Diagnostics; using System.IO; using System.Reflection; using System.Windows.Forms;
 [assembly: AssemblyTitle("${file}")] [assembly: AssemblyInformationalVersion("${version}")]
 static class P { [STAThread] static void Main(string[] a) {
-  if (a[0] == "-") { try { Process.GetProcessById(int.Parse(a[1])).WaitForExit(); } catch {} return; }
+  if (a[0] == "-") { try { Process.GetProcessById(int.Parse(a[1])).WaitForExit(); } catch {} var n = AppDomain.CurrentDomain.FriendlyName; System.Threading.Thread.Sleep(n == "slow.exe" ? 2000 : n == "late.exe" ? 60000 : 0); return; }
   var dir = AppDomain.CurrentDomain.BaseDirectory;
   for (int i = 1; i < a.Length; i++) { var w = a[i].EndsWith("!"); Process.Start(new ProcessStartInfo(Path.Combine(dir, a[i].TrimEnd('!')), w ? "started" : "- " + Process.GetCurrentProcess().Id) { UseShellExecute = false }); }
   var f = new Form { Text = a[0] };
@@ -326,6 +326,18 @@ static class P { [STAThread] static void Main(string[] a) {
   const force = await act('forceQuit', { pid: String(mail.pid), started: app(mail.pid)?.startedAt });
   same('force quit one with eight more processes', `${force.status} ${helpers.length} ${helpers.filter(alive).length} ${alive(word)}`, '200 9 0 true', 'all end, the other stays open');
   process.kill(word);
+
+  // a helper of its own that takes two seconds to follow, one that stays, and a server it started from elsewhere, which may
+  const server = join(data, 'server');
+  mkdirSync(server);
+  for (const [file, want] of [['slow.exe', '200  false, in 2 s or more'], ['late.exe', '409 mail.exe itself has closed. Helper processes of it still running: 1 true, in 2 s or more'], [join(server, 'late.exe'), '200  true, at once']]) {
+    copyFileSync(join(suite, 'mail.exe'), resolve(suite, file));
+    const p = run('mail.exe', 'mail', file);
+    await until(() => app(p.pid)?.processes.length === 2, 30000);
+    const helper = +app(p.pid)?.processes.find(x => +x.pid !== p.pid)?.pid, from = Date.now(), r = await quit(p), took = Date.now() - from;
+    same(`quit one with ${file.startsWith(server) ? 'a server from elsewhere' : file}`, `${r.status} ${r.error ?? ''} ${alive(helper)}, ${took < 1900 ? 'at once' : 'in 2 s or more'}`, want, 'how it was made');
+    if (alive(helper)) process.kill(helper);
+  }
 
   const tray = run('mail.exe', 'tray');
   await until(() => app(tray.pid), 30000);
