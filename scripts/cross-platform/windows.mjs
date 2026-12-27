@@ -426,6 +426,7 @@ async function ordinary({ check, bin, all }) {
     check('another account’s folder', `not read: ${!!other.closed}, ${other.s} bytes`, 'not read: true, 0 bytes', 'expected', !!other.closed && other.s === 0);
     check('their own', `not read: ${!!own.closed}, some files: ${own.f > 0}`, 'not read: false, some files: true', 'expected', !own.closed && own.f > 0);
   } finally {
-    ps(`Get-Process hunt | Where-Object Path -eq '${at}\\hunt.exe' | Stop-Process; Start-Sleep 1; Remove-Item '${at}' -Recurse -Force; Remove-LocalUser hunt-ordinary`);
+    // Stop-Process fails on another account's process here
+    ps(`Get-CimInstance Win32_Process -Filter "Name='hunt.exe'" | Where-Object ExecutablePath -eq '${at}\\hunt.exe' | Invoke-CimMethod -MethodName Terminate | Out-Null; Start-Sleep 2; Remove-Item '${at}' -Recurse -Force; Remove-LocalUser hunt-ordinary`);
   }
 }
