@@ -10,6 +10,7 @@ use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::TrayIconBuilder;
 use tauri::{AppHandle, Manager};
 use zbus::blocking::{connection::Builder, Connection, Proxy};
+use zbus::proxy::MethodFlags;
 use zbus::zvariant::Value;
 
 const WATCHER: &str = "org.kde.StatusNotifierWatcher";
@@ -27,7 +28,8 @@ fn library() -> bool {
 
 fn listeners(n: usize) -> String { format!("Hunt: {n} listener{}", if n == 1 { "" } else { "s" }) }
 
-pub fn tray(app: &AppHandle, show: fn(&AppHandle)) -> tauri::Result<()> {
+/// `show` is for someone who asks for the window, `appear` for when Hunt opens it by itself
+pub fn tray(app: &AppHandle, show: fn(&AppHandle), appear: fn(&AppHandle)) -> tauri::Result<()> {
     if !library() { return Ok(()); }
     let Some(icon) = app.default_window_icon().cloned() else { return Ok(()) };
     let count = MenuItem::with_id(app, "count", listeners(0), false, None::<&str>)?;
@@ -50,7 +52,7 @@ pub fn tray(app: &AppHandle, show: fn(&AppHandle)) -> tauri::Result<()> {
             // closed to a tray that's gone: the way back is the window. A panel that starts again gets some seconds first
             let away = app.get_webview_window("main").is_none() && tokio::task::spawn_blocking(|| !in_tray() && !locked()).await.unwrap_or(false);
             lost = if away { lost + 1 } else { 0 };
-            if lost == 3 { show(&app); }
+            if lost == 3 { appear(&app); }
             tokio::time::sleep(Duration::from_secs(5)).await;
         }
     });
@@ -76,10 +78,21 @@ pub fn in_tray() -> bool {
     look().unwrap_or(false)
 }
 
-/// GNOME takes extensions away, its tray among them, while the screen is locked
+/// GNOME takes extensions away, its tray among them, while the screen is locked or only blank after a while
 fn locked() -> bool {
+    // the shell's own name first. The other is a helper's, which nothing here should start
+    let blank = |name: &str| Proxy::new(&bus()?, name, "/org/gnome/ScreenSaver", "org.gnome.ScreenSaver")?.call_with_flags::<_, _, bool>("GetActive", MethodFlags::NoAutoStart.into(), &());
+    if ["org.gnome.Shell.ScreenShield", "org.gnome.ScreenSaver"].iter().any(|n| blank(n).ok().flatten() == Some(true)) { return true; }
     let ask = || Proxy::new(&Builder::system()?.method_timeout(Duration::from_secs(1)).build()?, "org.freedesktop.login1", "/org/freedesktop/login1/session/auto", "org.freedesktop.login1.Session")?.get_property::<bool>("LockedHint");
     ask().unwrap_or(false)
+}
+
+/// Closed to the tray. Say where Hunt went, the first time only
+pub fn closed() {
+    let told = crate::state::ctx().data.join("told-tray");
+    if told.exists() || !notifies() { return; }
+    let _ = std::fs::write(told, "");
+    crate::state::notify("Hunt is still running", "Its icon is by the clock. Right-click it to quit.");
 }
 
 // ── notifications ────────────────────────────────────────────────────

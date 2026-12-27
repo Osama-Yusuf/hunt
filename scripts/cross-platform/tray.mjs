@@ -1,6 +1,6 @@
 // Linux: Hunt's icon in a real tray (Xfce's panel), closing the window with and without one, and a notification (dunst).
 //   dbus-run-session -- node scripts/cross-platform/tray.mjs <hunt binary> [folder for screenshots]
-// Needs xvfb, openbox, wmctrl, xfce4-panel, dunst and gdbus. The bus, screen and home are its own.
+// Needs xvfb, openbox, wmctrl, xprop, xterm, xfce4-panel, dunst and gdbus. The bus, screen and home are its own.
 import { execFileSync, spawn } from 'node:child_process';
 import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
@@ -63,6 +63,9 @@ try {
   await sleep(2000);
   const answers = async () => (await fetch('http://127.0.0.1:4605/healthz').catch(() => null))?.status;
   check('closed to the tray', `${windows()} windows, ${gone(hunt) ? 'ended' : 'running'}`, '0 windows, running', windows() === 0 && !gone(hunt));
+  const said = () => (run('dunstctl', 'history').match(/"data"\s*:\s*"Hunt is still running"/g) ?? []).length;
+  run('dunstctl', 'close-all');
+  check('and says so', String(await until(() => { run('dunstctl', 'close-all'); return said(); }, 8000) ?? 0), '1', said() === 1);
   check('it still answers', String(await answers()), 'any answer', !!(await answers()));
 
   if (item) {
@@ -78,7 +81,9 @@ try {
     picture('tray-again');
     run('wmctrl', '-c', 'Hunt');
     await until(() => windows() === 0);
-    await sleep(1000);
+    await sleep(2500);
+    run('dunstctl', 'close-all');
+    check('closed once more: says it', `${said()} time in all`, '1 time in all', said() === 1);
     // opened from the menu again: the copy in the tray shows its window
     const second = start(bin);
     await until(() => gone(second) && windows() === 1);
@@ -97,10 +102,15 @@ try {
   await until(() => windows() === 0);
   await sleep(2000);
   const hidden = windows() === 0 && !gone(hunt);
+  start('xterm', '-T', 'someone typing');
+  const front = () => run('xprop', '-id', run('xprop', '-root', '_NET_ACTIVE_WINDOW').split(' ').at(-1), 'WM_NAME').match(/"(.*)"/)?.[1];
+  await until(() => front() === 'someone typing');
   panel.kill();
   await until(() => gone(panel));
   await until(() => windows(), 40000);
   check('closed, then the tray goes away', `${hidden ? 'was in the tray' : 'was not in the tray'}, ${windows()} window`, 'was in the tray, 1 window', hidden && windows() === 1);
+  await sleep(3000);
+  check('and leaves the focus where it was', front() ?? 'nowhere', 'someone typing', front() === 'someone typing');
   run('wmctrl', '-c', 'Hunt');
   await until(() => gone(hunt));
   check('closed again, with no tray', gone(hunt) ? 'ended' : 'still running', 'ended', gone(hunt));

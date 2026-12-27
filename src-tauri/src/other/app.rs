@@ -12,7 +12,9 @@ fn url(path: &str) -> tauri::Url { format!("http://127.0.0.1:{}{path}", crate::s
 /// The app menu lists the tabs on a Mac; there's none here
 pub fn refresh_menu() {}
 
-fn show(app: &AppHandle) {
+fn show(app: &AppHandle) { window(app, true) }
+
+fn window(app: &AppHandle, focus: bool) {
     if let Some(w) = app.get_webview_window("main") {
         let _ = w.unminimize();
         let _ = w.show();
@@ -25,6 +27,7 @@ fn show(app: &AppHandle) {
         .title("Hunt")
         .inner_size(1400.0, 850.0)
         .min_inner_size(800.0, 500.0)
+        .focused(focus)
         .background_color(tauri::window::Color(12, 13, 15, 255))
         .initialization_script("window.__HUNT_APP__ = true;")
         .on_navigation(move |u| {
@@ -111,7 +114,7 @@ pub fn run() {
             #[cfg(target_os = "linux")]
             {
                 crate::desktop::start_notifying();
-                if let Err(e) = crate::desktop::tray(app.handle(), show) { eprintln!("No tray icon: {e}"); }
+                if let Err(e) = crate::desktop::tray(app.handle(), show, |app| window(app, false)) { eprintln!("No tray icon: {e}"); }
             }
             show(app.handle());
             // only this window has the key, so the first socket is its page's (scripts/cross-platform/window.sh waits for this)
@@ -132,6 +135,6 @@ pub fn run() {
             }
             // the last window closed, which frees its web view. Quitting from the tray has a code
             #[cfg(target_os = "linux")]
-            if let tauri::RunEvent::ExitRequested { api, code: None, .. } = _e { if crate::desktop::in_tray() { api.prevent_exit(); } }
+            if let tauri::RunEvent::ExitRequested { api, code: None, .. } = _e { if crate::desktop::in_tray() { api.prevent_exit(); crate::desktop::closed(); } }
         });
 }
