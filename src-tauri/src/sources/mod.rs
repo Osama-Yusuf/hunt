@@ -34,7 +34,6 @@ pub mod home;
 pub mod jobs;
 pub mod k8s;
 pub mod limits;
-#[cfg(target_os = "macos")]
 pub mod machines;
 #[cfg(target_os = "macos")]
 pub mod servers;

@@ -4,7 +4,7 @@
 import { spawn, execFileSync } from 'node:child_process';
 import { appendFileSync, mkdirSync, mkdtempSync, openSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { openPage } from './browser.mjs';
 import { apps } from './apps.mjs';
 import { next } from './hunt.mjs';
@@ -44,7 +44,7 @@ if (win) { next('a tmux session in WSL'); windows.prepare(); }
 
 next('start Hunt');
 // apps it opens again need a screen, as Hunt has on a desktop: the one apps.mjs starts
-const hunt = spawn(bin, ['serve'], { env: { ...process.env, ...(!win && { DISPLAY: ':97' }), HUNT_DATA: data, HUNT_PORT: String(PORT) } });
+const hunt = spawn(bin, ['serve'], { env: { ...process.env, ...(!win && { DISPLAY: ':97' }), HUNT_DATA: data, HUNT_PORT: String(PORT), HUNT_RES: dirname(bin) } });
 hunt.stderr.on('data', d => process.stderr.write(d));
 const link = await new Promise((ok, no) => {
   let s = '';
@@ -136,7 +136,7 @@ try {
   next('the page');
   const page = await openPage(link, shots);
   const seen = await page.tour();
-  const TABS = 'home servers sessions containers apps coding jobs';
+  const TABS = 'home servers sessions containers apps coding machines jobs';
   check('tabs in the page', seen.tabs.join(' '), TABS, 'expected', seen.tabs.join(' ') === TABS);
   if (win) check('the session on its tab', seen.text.sessions.includes('hunt one') ? 'listed' : seen.text.sessions, 'listed', 'expected', seen.text.sessions.includes('hunt one'));
   check('script errors in the page', seen.errors.join(' | ') || 'none', 'none', 'expected', !seen.errors.length);

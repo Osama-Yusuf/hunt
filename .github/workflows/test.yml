@@ -129,6 +129,10 @@ jobs:
         if: ${{ !cancelled() }}
         timeout-minutes: 12 # about 5; a Windows machine has stopped answering here
         run: node scripts/cross-platform/check.mjs "src-tauri/target/debug/hunt" shots
+      - name: Machines with a real agent
+        if: ${{ !cancelled() }}
+        timeout-minutes: 12
+        run: node scripts/cross-platform/machines.mjs "src-tauri/target/debug/hunt" shots
       - name: Agents against the real ones
         if: ${{ !cancelled() }}
         timeout-minutes: 10
