@@ -1,7 +1,7 @@
 // The Containers tab against the docker and podman commands. For CI's throwaway machines only: it stops, removes and prunes.
 //   node scripts/cross-platform/containers.mjs <hunt binary> [folder for screenshots]
 import { spawn, spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { cpus, homedir, release, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { openPage } from './browser.mjs';
@@ -185,7 +185,7 @@ try {
   if (!win) {
     const socket = join(tmpdir(), 'hc-podman.sock');
     const service = spawn('podman', ['system', 'service', '--time=0', `unix://${socket}`], { stdio: 'inherit' });
-    await sleep(2000);
+    await until('podman to answer', () => existsSync(socket), 30);
     try { await tour('podman', 4605, { DOCKER_HOST: `unix://${socket}` }, false); } finally { service.kill(); }
     sh('sudo', 'chmod', '600', '/var/run/docker.sock'); // as it is for someone outside the docker group
     await without('a user Docker turns away', "Your user isn't allowed to use Docker");
