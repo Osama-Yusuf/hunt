@@ -140,7 +140,6 @@ const LINUX: Swaps = &[
     ("js/tabprefs.js", &[("tmux, Zellij, screen, Herdr, Rex · in Ghostty, iTerm2 and more", "tmux, Zellij, screen and herdr, attached or not"), ("Scheduled jobs: launchd and cron", "Scheduled jobs: systemd and cron")]),
     // each disk has its map
     ("js/views/storage.js", &[
-        ("if (seq === volsSeq) setVols(v);", "if (seq === volsSeq) setVols(v?.list);"),
         ("VOL_KIND[volKind(v)] || 'External'", "VOL_KIND[volKind(v)] || (v.with?.length ? `Shares its disk with ${esc(v.with.join(', '))}` : 'Disk')"),
         ("Show what the scan could identify", "In folders only another user or root may read, in another part of this disk, or kept by the file system"),
         ("macOS keeps this one private", "Not read: closed to you, or another disk"),

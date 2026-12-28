@@ -22,6 +22,16 @@ fn demo_refuses_side_effects() {
     for a in ["tree", "clean", "volumes", "scan", "stop"] { assert!(!super::demo_refuses(a), "{a}"); }
 }
 
+/// The server sends only objects on: a bare list never reached the disk picker
+#[tokio::test]
+async fn the_disk_list_reaches_the_page() {
+    let t = tempfile::tempdir().unwrap();
+    let (c, s) = (crate::state::test_ctx(t.path()), Storage::default());
+    let disks = vec![json!({ "path": "/", "name": "Macintosh HD" }), json!({ "path": "/Volumes/Backup", "name": "Backup" })];
+    s.vols.lock().await.0 = Some((now_ms(), disks.clone()));
+    assert_eq!(s.action(&c, "volumes", &json!({})).await.unwrap(), json!({ "list": disks }));
+}
+
 #[test]
 fn demo_storage_adds_up() {
     let t = demo_tree(crate::demo::get("storageTree"));
