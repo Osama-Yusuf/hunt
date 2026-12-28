@@ -200,7 +200,7 @@ impl Sessions {
             "kill" => {
                 if !m.can_kill() { return Err(ApiErr::bad(format!("{} sessions can't be closed from Hunt", m.label()))); }
                 let args: Vec<String> = match m {
-                    Mux::Tmux => vec!["kill-session".into(), "-t".into(), format!("={id}")],
+                    Mux::Tmux => vec!["kill-session".into(), "-t".into(), tmux_word(&format!("={id}"))],
                     Mux::Zellij => vec![if s.raw.state == "exited" { "delete-session" } else { "kill-session" }.into(), id.into()],
                     Mux::Screen => vec!["-S".into(), id.into(), "-X".into(), "quit".into()],
                     Mux::Herdr if bin.ends_with("/hc") => vec!["kill".into(), id.into()],
@@ -215,7 +215,7 @@ impl Sessions {
                 let new = p.str_of("name").trim();
                 if new.is_empty() || new.chars().count() > 100 || new.contains(['.', ':', '\n']) { return Err(ApiErr::bad("Names need 1 to 100 characters, without . or :")); }
                 if self.last.lock().unwrap().iter().any(|x| x.raw.mux == Some(m) && x.raw.id == new) { return Err(ApiErr::new(409, format!("There's already a session called {new}"))); }
-                (run(&bin, &["rename-session", "-t", &format!("={id}"), new], secs(10)).await, "Could not rename the session")
+                (run(&bin, &["rename-session", "-t", &tmux_word(&format!("={id}")), &tmux_word(new)], secs(10)).await, "Could not rename the session")
             }
             "show" => {
                 if !m.can_show(s.raw.attached) { return Err(ApiErr::bad("Not supported")); }
@@ -254,12 +254,16 @@ pub(super) fn append_tmux_selection(args: &mut Vec<String>, id: &str, pane: &str
          ";".into(), "select-pane".into(), "-t".into(), format!("={id}:{pane}")]);
 }
 
+/// A name as tmux's arguments take it: one that ends in ; would end the command there, and the rest of its
+/// target could be another session's name
+pub(crate) fn tmux_word(name: &str) -> String { name.strip_suffix(';').map_or(name.into(), |s| format!("{s}\\;")) }
+
 fn attach_args(m: Mux, bin: &str, s: &Raw, target: &str) -> Vec<String> {
     let id = s.id.clone();
     match m {
         // target: "window.pane" inside this session, only if it exists
         Mux::Tmux => {
-            let mut a = vec!["-u".into(), "attach-session".into(), "-t".into(), format!("={id}")]; // the page draws UTF-8
+            let mut a = vec!["-u".into(), "attach-session".into(), "-t".into(), tmux_word(&format!("={id}"))]; // the page draws UTF-8
             if s.targets.iter().any(|t| t == target) {
                 append_tmux_selection(&mut a, &id, target);
             }
@@ -624,6 +628,29 @@ mod tests {
         run(&bin, &["kill-server"], secs(10)).await;
         assert_eq!(made.code, 0, "{}", made.stderr);
         assert_eq!(list.iter().map(|s| (s.name.as_str(), s.root_pids.len())).collect::<Vec<_>>(), [("café", 1)]);
+    }
+    /// tmux takes a ; at the end of an argument for the end of the command: "=api;" meant the session api
+    #[tokio::test]
+    async fn a_name_that_ends_in_a_semicolon_is_only_its_own_session() {
+        use std::os::unix::fs::PermissionsExt;
+        let Some(real) = crate::util::find_bin("tmux") else { return };
+        let dir = tempfile::tempdir().unwrap();
+        let bin = dir.path().join("tmux");
+        std::fs::write(&bin, format!("#!/bin/sh\nexec '{real}' -S '{}/s' -f /dev/null \"$@\"\n", dir.path().display())).unwrap();
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let bin = bin.to_string_lossy();
+        for name in ["api", "api\\;", "keep"] { assert_eq!(run(&bin, &["new-session", "-d", "-s", name, "sleep 30"], secs(10)).await.code, 0); }
+        let names = || async { let mut v: Vec<String> = tmux_list(&bin).await.unwrap().into_iter().map(|s| s.name).collect(); v.sort(); v };
+        let before = names().await;
+        let renamed = run(&bin, &["rename-session", "-t", &tmux_word("=api;"), &tmux_word("web;")], secs(10)).await;
+        let between = names().await;
+        let killed = run(&bin, &["kill-session", "-t", &tmux_word("=web;")], secs(10)).await;
+        let after = names().await;
+        run(&bin, &["kill-server"], secs(10)).await;
+        assert_eq!(before, ["api", "api;", "keep"]);
+        assert_eq!((renamed.code, killed.code), (0, 0), "{}{}", renamed.stderr, killed.stderr);
+        assert_eq!((between, after), (vec!["api".to_string(), "keep".into(), "web;".into()], vec!["api".to_string(), "keep".into()]));
+        assert_eq!(attach_args(Mux::Tmux, "tmux", &Raw { id: "api;".into(), ..Default::default() }, ""), ["-u", "attach-session", "-t", "=api\\;"]);
     }
     #[tokio::test]
     async fn tmux_lists_sessions_and_panes_in_one_start() {
