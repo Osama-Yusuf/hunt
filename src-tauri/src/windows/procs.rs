@@ -101,7 +101,7 @@ fn owner(process: HANDLE) -> Option<Vec<u64>> {
     (unsafe { GetTokenInformation(token.0, TokenUser, buf.as_mut_ptr().cast(), (buf.len() * 8) as u32, &mut n) } != 0).then_some(buf)
 }
 
-fn uid(pid: i32) -> u32 {
+pub fn uid(pid: i32) -> u32 {
     static MINE: OnceLock<Option<Vec<u64>>> = OnceLock::new();
     let mine = MINE.get_or_init(|| owner(unsafe { GetCurrentProcess() }));
     let theirs = open(pid, PROCESS_QUERY_LIMITED_INFORMATION).and_then(|h| owner(h.0));
@@ -170,7 +170,7 @@ pub fn raw_cwd(pid: i32) -> Option<String> {
         (len & 0xffff, at as usize) // the low half: the high one is the room it has
     } else {
         let params: usize = unsafe { peek(h.0, basic[1] + PARAMETERS) }?;
-        let s: UNICODE_STRING = unsafe { peek(h.0, params + CURRENT_DIR) }?;
+        let s: UNICODE_STRING = unsafe { peek(h.0, params.wrapping_add(CURRENT_DIR)) }?;
         (s.Length as u32, s.Buffer as usize)
     };
     let mut buf = vec![0u16; len as usize / 2];

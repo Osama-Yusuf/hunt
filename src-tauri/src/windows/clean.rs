@@ -86,9 +86,10 @@ pub fn clean(path: &str, home: &Path) -> std::result::Result<(), String> {
 /// Every program Windows lets this user look at. Of one run as administrator only its file and what it was started
 /// with, and of another account's often nothing
 pub fn programs() -> Vec<Program> {
-    use crate::procs::{all_pids, argv, exe_path, raw_cwd, slashes};
+    use crate::procs::{ME, all_pids, argv, exe_path, raw_cwd, slashes, uid};
     all_pids().into_iter().filter(|p| *p != std::process::id() as i32).map(|pid| {
-        let cwd = raw_cwd(pid).map(|d| real_name(d + "/"));
+        // only of your own programs: security software watches for who reads the memory of others, lsass above all
+        let cwd = (uid(pid) == ME).then(|| raw_cwd(pid)).flatten().map(|d| real_name(d + "/"));
         let args = argv(pid).unwrap_or_default().into_iter().map(|a| slashes(&a)).map(|a| cwd.as_ref().map_or_else(|| PathBuf::from(&a), |c| c.join(&a)))
             .filter(|p| p.is_absolute()).map(|p| tidy(&p));
         Program { pid, at: args.chain(cwd.clone()).chain(exe_path(pid).map(PathBuf::from)).map(|p| p.to_string_lossy().to_lowercase().into()).collect() }
@@ -363,7 +364,7 @@ mod tests {
         assert_eq!(during(&ping, &["-n", "60", "127.0.0.1"], f.home.join("App")), want(Some("ping")), "a 32-bit program");
         assert_eq!(during(&ping, &["-n", "60", "127.0.0.1"], f.home.clone()), want(None), "in the folder above, with nothing of the project");
         let times: Vec<_> = (0..10).map(|_| { let t = std::time::Instant::now(); let n = programs().len(); (n, t.elapsed().as_micros()) }).collect();
-        println!("programs read, and in how many µs: {times:?}; {} without a folder", crate::procs::all_pids().into_iter().filter(|p| crate::procs::raw_cwd(*p).is_none()).count());
+        println!("programs read, and in how many µs: {times:?}; {} of yours without a folder", crate::procs::all_pids().into_iter().filter(|p| crate::procs::uid(*p) == crate::procs::ME && crate::procs::raw_cwd(*p).is_none()).count());
     }
 
     /// A file saved in place in another package leaves every folder's time as it was
