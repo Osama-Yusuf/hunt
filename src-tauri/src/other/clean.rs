@@ -1,6 +1,6 @@
 //! What cleaning means the same on Windows and Linux: what may be listed, when it's picked, and what git is
 //! asked before a build folder moves. The caches, the checks of the disk and the move are each system's own.
-use super::{APART, CACHES, LINKED, LINKS, PLAYWRIGHT, within};
+use super::{APART, CACHES, LINKED, LINKS, PLAYWRIGHT, comm, within};
 use crate::walk::{AWAY, CHECKOUT, MARKERS, Tree};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
@@ -110,6 +110,29 @@ pub fn findings(t: &Tree, h: &str, at: i64) -> Vec<Item> {
     }
     out.sort_by(|a, b| b.size.cmp(&a.size).then_with(|| a.id.cmp(&b.id)));
     out
+}
+
+/// A program that runs now, and where: the folder it works in, its own file, and what it was started with.
+/// On Windows in lower case, for there a name is the same in any case
+pub struct Program { pub(super) pid: i32, pub(super) at: Vec<PathBuf> }
+/// A path without its `.` and `..`, by its text alone: npm's own commands start `…/.bin/../vite/bin/vite.js`
+pub(super) fn tidy(p: &Path) -> PathBuf {
+    use std::path::Component::*;
+    p.components().fold(PathBuf::new(), |mut to, c| { match c { CurDir => {} ParentDir => { to.pop(); } c => to.push(c) } to })
+}
+/// A project with a program running in it isn't picked: Node reads a script and closes it, so nothing else tells
+/// that it needs its packages. The innermost repository counts, for a workspace's packages may lie further up
+pub fn in_use(items: &mut [Item], programs: &[Program], root: &str) {
+    for i in items {
+        let Some(project) = i.repos.last().map(|r| format!("{root}{r}")) else { continue };
+        let project = if cfg!(windows) { project.to_lowercase() } else { project };
+        let mut who: Vec<String> = programs.iter().filter(|p| p.at.iter().any(|a| a.starts_with(&project))).map(|p| comm(p.pid)).collect();
+        who.sort();
+        who.dedup();
+        if who.is_empty() { continue; }
+        i.pick = false;
+        i.running = Some(if who.len() > 3 { format!("{}, {} and {} more", who[0], who[1], who.len() - 2) } else { who.join(", ") });
+    }
 }
 
 /// Is it still what the scan saw? A build folder is one only beside its project's file, and `target` only with what

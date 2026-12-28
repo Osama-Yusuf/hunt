@@ -6,7 +6,7 @@
 #[path = "../other/clean.rs"]
 mod shared;
 use shared::*;
-pub use shared::{Item, findings};
+pub use shared::{Item, findings, in_use};
 #[cfg(test)]
 use crate::walk::Tree;
 use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
@@ -81,6 +81,30 @@ pub fn clean(path: &str, home: &Path) -> std::result::Result<(), String> {
     if BUILDS.iter().any(|b| b.1.iter().any(|n| p.ends_with(n))) { tracked(&p, home)?; }
     room(&p, size)?;
     recycle(&p)
+}
+
+/// Every program Windows lets this user look at. Of one run as administrator only its file and what it was started
+/// with, and of another account's often nothing
+pub fn programs() -> Vec<Program> {
+    use crate::procs::{ME, all_pids, argv, exe_path, raw_cwd, slashes, uid};
+    all_pids().into_iter().filter(|p| *p != std::process::id() as i32).map(|pid| {
+        // only of your own programs: security software watches for who reads the memory of others, lsass above all
+        let cwd = (uid(pid) == ME).then(|| raw_cwd(pid)).flatten().map(|d| real_name(d + "/"));
+        let args = argv(pid).unwrap_or_default().into_iter().map(|a| slashes(&a)).map(|a| cwd.as_ref().map_or_else(|| PathBuf::from(&a), |c| c.join(&a)))
+            .filter(|p| p.is_absolute()).map(|p| tidy(&p));
+        Program { pid, at: args.chain(cwd.clone()).chain(exe_path(pid).map(PathBuf::from)).map(|p| p.to_string_lossy().to_lowercase().into()).collect() }
+    }).collect()
+}
+/// A folder reached through a junction or by a short name, as the scan has it. Not on a network drive, which can take long to answer
+fn real_name(dir: String) -> PathBuf {
+    use windows_sys::Win32::Storage::FileSystem::GetDriveTypeW;
+    const FIXED: u32 = 3;
+    let here = dir.get(..3).is_some_and(|d| d.ends_with(":/") && unsafe { GetDriveTypeW(crate::sys::wide(&d.replace('/', "\\")).as_ptr()) } == FIXED);
+    let real = here.then(|| std::fs::canonicalize(&dir).ok()).flatten().map(|p| crate::procs::slashes(&p.to_string_lossy()));
+    real.unwrap_or(dir).into()
+}
+fn comm(pid: i32) -> String {
+    crate::procs::exe_path(pid).and_then(|p| Some(Path::new(&p).file_stem()?.to_string_lossy().into_owned())).unwrap_or_else(|| "A program".into())
 }
 
 /// Nothing moves into a Bin it would fill past its limit. Microsoft's forums say Windows then deletes the oldest
@@ -293,6 +317,54 @@ mod tests {
             fs::create_dir_all(f.home.join(PLAYWRIGHT).join(name)).unwrap();
             assert_eq!(still(&f.home.join(PLAYWRIGHT).join(name), &f.home), is, "{name}");
         }
+    }
+
+    /// A bot started long ago in a project nobody touched since: Node has read its script and closed it, so no file
+    /// in node_modules is open
+    #[test]
+    fn a_program_running_in_the_project_keeps_it_from_being_picked() {
+        let f = fixture();
+        for name in ["App", "other"] { big(project(&f, name).join("node_modules/a")); }
+        // a workspace: the program runs in one part, the packages are another's
+        big(f.home.join("App/packages/web/node_modules/a"));
+        fs::write(f.home.join("App/packages/web/package.json"), "{}").unwrap();
+        fs::create_dir(f.home.join("App/bot")).unwrap();
+        fs::write(f.home.join("App/bot/server.js"), "setInterval(() => {}, 1000)").unwrap();
+        age(&f.home, 40);
+        assert!(cmd(&format!("mklink /J \"{}\" \"{}\"", f.root.join("link").display(), f.home.join("App").display())));
+        let list = || {
+            let (t, h) = scanned(&f);
+            let mut v = findings(&t, &h, crate::util::now_ms());
+            in_use(&mut v, &programs(), "");
+            let mut v: Vec<_> = v.iter().map(|i| { assert!(i.running.is_none() || i.json()["after"].as_str().unwrap().contains(" is running in this project. ")); (i.title.clone(), i.picked(), i.running.as_ref().map(|r| r.to_lowercase())) }).collect();
+            v.sort();
+            v
+        };
+        let want = |who: Option<&str>| { let who = who.map(String::from); vec![("App · node_modules".to_string(), who.is_none(), who.clone()), ("other · node_modules".into(), true, None), ("web · node_modules".into(), who.is_none(), who)] };
+        let during = |program: &str, args: &[&str], cwd: PathBuf| {
+            let mut p = std::process::Command::new(program).args(args).current_dir(cwd).stdout(std::process::Stdio::null()).spawn().unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(1000));
+            let v = list();
+            let alive = p.try_wait().unwrap().is_none();
+            p.kill().unwrap();
+            p.wait().unwrap();
+            assert!(alive, "{program} {args:?} ended by itself");
+            v
+        };
+        assert_eq!(list(), want(None));
+        assert_eq!(during("node", &["server.js"], f.home.join("App/bot")), want(Some("node")));
+        // Windows keeps the folder as it was typed
+        assert_eq!(during("node", &["server.js"], f.home.join("aPP/BOT")), want(Some("node")), "in another case");
+        assert_eq!(during("node", &["server.js"], f.root.join("link/bot")), want(Some("node")), "through a junction");
+        // only its arguments tell
+        assert_eq!(during("node", &["app/bot/server.js"], f.home.clone()), want(Some("node")), "from the folder above");
+        assert_eq!(during("node", &[r"..\app\bot\server.js"], f.home.join("other")).iter().filter(|i| !i.1).count(), 3, "started next door");
+        assert_eq!(during("node", &[&format!(r"{}\App\bot\server.js", f.home.display())], f.root.join("outside")), want(Some("node")), "from elsewhere");
+        let ping = std::env::var("SystemRoot").unwrap() + r"\SysWOW64\ping.exe";
+        assert_eq!(during(&ping, &["-n", "60", "127.0.0.1"], f.home.join("App")), want(Some("ping")), "a 32-bit program");
+        assert_eq!(during(&ping, &["-n", "60", "127.0.0.1"], f.home.clone()), want(None), "in the folder above, with nothing of the project");
+        let times: Vec<_> = (0..10).map(|_| { let t = std::time::Instant::now(); let n = programs().len(); (n, t.elapsed().as_micros()) }).collect();
+        println!("programs read, and in how many µs: {times:?}; {} of yours without a folder", crate::procs::all_pids().into_iter().filter(|p| crate::procs::uid(*p) == crate::procs::ME && crate::procs::raw_cwd(*p).is_none()).count());
     }
 
     /// A file saved in place in another package leaves every folder's time as it was

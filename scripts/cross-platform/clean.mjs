@@ -6,6 +6,7 @@ import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readd
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { openPage } from './browser.mjs';
+import { running as inProject } from './running.mjs';
 
 if (!process.env.CI || process.platform !== 'linux') throw new Error('Only on a Linux CI machine');
 const [bin, shots] = process.argv.slice(2).map(p => resolve(p));
@@ -135,23 +136,8 @@ try {
   check('and after a restart', short((await list(all.act) ?? []).map(i => i.path)), want, 'the folders made here');
   const moved = await all.act('run', { id: id(good) });
   check('its folder moves too', `${moved.status}, ${existsSync(good) ? 'there' : 'gone'}, ${readdirSync(join(trash, 'files')).join(' ')}`, '200, gone, node_modules', 'ls');
-  // Node closes a script once it has read it: only the folder it works in says that it needs the packages
-  const bot = project('bot');
-  writeFileSync(join(bot, '../server.js'), 'setInterval(() => {}, 1000)');
-  execFileSync('find', [join(bot, '..'), '-exec', 'touch', '-h', '-d', '40 days ago', '{}', '+']);
-  await all.act('scan');
-  const row = async () => (await all.act('clean')).items?.find(i => i.path === bot), seen = r => r ? `${r.pick ? 'picked' : 'not picked'}, ${r.after.split('. ')[0]}` : 'not there';
-  await until(row, 300000);
-  check('a project nobody touched for 40 days', seen(await row()), 'picked, Installing or building the project again brings it back', 'expected');
-  const node = spawn(process.execPath, ['server.js'], { cwd: join(bot, '..'), stdio: 'ignore' });
-  await sleep(1000);
-  const name = readFileSync(`/proc/${node.pid}/comm`, 'utf8').trim();
-  const since = await all.act('run', { id: id(bot) });
-  check('Node started there since', `${since.status}, ${since.error?.split(',')[0]}, ${existsSync(bot) ? 'there' : 'gone'}`, `400, ${name} is running in this project, there`, 'expected');
-  check('its row now', seen(await row()), `not picked, ${name} is running in this project`, 'expected');
-  const ticked = await all.act('run', { id: id(bot), byHand: true });
-  check('ticked by hand it still goes', `${ticked.status}, ${existsSync(bot) ? 'there' : 'gone'}`, '200, gone', 'expected');
-  node.kill();
+  const bot = join(home, 'code/bot');
+  await inProject({ ...all, shots, project: bot, id: id(join(bot, 'node_modules')), name: pid => readFileSync(`/proc/${pid}/comm`, 'utf8').trim(), check });
   await all.stop();
   const notes = readdirSync(join(trash, 'info')).join(' ');
 

@@ -4,6 +4,7 @@ import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync,
 import { homedir, userInfo } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { openPage } from './browser.mjs';
+import { running } from './running.mjs';
 import { next } from './hunt.mjs';
 import { copies } from './sessions.mjs';
 
@@ -500,7 +501,8 @@ export async function cleaning({ bin, check, shots }) {
     ps(`${binned} | Where-Object { $_.Name -eq 'node_modules' } | ForEach-Object { $_.InvokeVerb('undelete') }`);
     same('and gives one back whole', await until(() => { try { return statSync(join(home, 'code/app/node_modules/dep/a')).size; } catch { return 0; } }, 20000), 24 << 20, 'restored by the shell');
     same('the list after', (await act('clean')).items.map(i => i.id).includes('AppData/Local/npm-cache/_cacache'), false);
-    same('its log', readFileSync(join(root, 'data/storage-log.jsonl'), 'utf8').trim().split('\n').map(l => JSON.parse(l).status).join(' '), 'failed failed done done failed done');
+    await running({ act, base, headers, link, shots, project: join(home, 'code/bot'), id: 'build:/home/code/bot/node_modules', name: () => 'node', check });
+    same('its log', readFileSync(join(root, 'data/storage-log.jsonl'), 'utf8').trim().split('\n').map(l => JSON.parse(l).status).join(' '), 'failed failed done done failed done failed done');
   } finally {
     hunt.kill();
     await gone;
