@@ -5,7 +5,12 @@
   if (!/^Mac/.test(navigator.platform)) return;
   let timers = [];
   window.scrollSettling = false; // what listens to scroll and only cares about yours can skip this one
+  // still for two frames, or it would cut short a smooth scroll that has just started
   function settle() {
+    const was = scrollY;
+    requestAnimationFrame(() => requestAnimationFrame(() => { if (scrollY === was) sync(); }));
+  }
+  function sync() {
     const max = document.documentElement.scrollHeight - innerHeight;
     if (max < 1) return;
     const y = Math.max(0, Math.min(scrollY, max));

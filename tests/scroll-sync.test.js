@@ -25,6 +25,7 @@ test('after a scroll the page goes to where it is, without counting that as anot
   assert.deepEqual([...p.timers.values()].map(t => t.ms), [150, 500, 1100], 'only the last scroll counts');
   const before = [...p.timers.keys()];
   p.timers.get(before[0]).fn();
+  p.frame(); p.frame();
   assert.deepEqual(p.went, [199, 200]);
   assert.deepEqual([...p.timers.keys()], before, 'its own scrolling starts nothing');
   assert.equal(p.w.scrollSettling, true);
@@ -37,13 +38,25 @@ test('a place past the end of a shorter tab comes back into it', () => {
   p.w.scrollY = 482;
   p.on.scroll();
   [...p.timers.values()][0].fn();
+  p.frame(); p.frame();
   assert.equal(p.w.scrollY, 340);
+});
+
+test('a smooth scroll that starts as the page settles goes on', () => {
+  const p = page();
+  p.on.scroll();
+  [...p.timers.values()][0].fn();
+  p.frame();
+  p.w.scrollY = 3; // the smooth scroll's first step
+  p.frame();
+  assert.deepEqual(p.went, []);
 });
 
 test('nothing to do on a page that fits, or away from the Mac', () => {
   const short = page('MacIntel', 560);
   short.on.wheel();
   [...short.timers.values()][0].fn();
+  short.frame(); short.frame();
   assert.deepEqual(short.went, []);
   assert.deepEqual(page('Win32').on, {});
 });
