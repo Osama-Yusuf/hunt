@@ -74,7 +74,7 @@ try {
   sudo('chown', 'root', join(theirs, 'lib/index.js'));
   worker = spawn('sleep', ['600'], { cwd: join(busy, 'lib') });
   await sleep(300);
-  const refused = async (what, p, why, i = id(p)) => { const r = await act('run', { id: i }); check(what, `${r.status}, ${r.error?.includes(why) ? why : r.error}, ${existsSync(p) ? 'there' : 'gone'}`, `400, ${why}, there`, 'expected'); };
+  const refused = async (what, p, why, i = id(p)) => { const r = await act('run', { id: i, byHand: true }); check(what, `${r.status}, ${r.error?.includes(why) ? why : r.error}, ${existsSync(p) ? 'there' : 'gone'}`, `400, ${why}, there`, 'expected'); };
   await refused('a memory disk mounted in it', mounted, 'mounted');
   await refused('a folder of the same disk mounted in it', bound, 'mounted');
   await refused('a file of another user in it', theirs, "isn't yours");
@@ -129,12 +129,29 @@ try {
   await all.act('scan');
   const want = short([good, theirs, busy, last]); // what is mounted in the two others leaves too little of them
   check('a home on a disk of its own', short((await list(all.act, 300000) ?? []).map(i => i.path)), want, 'the folders made here');
-  await until(() => existsSync(join(whole.HUNT_DATA, 'storage-map.bin')), 60000);
+  await until(() => existsSync(join(whole.HUNT_DATA, 'storage-map-2.bin')), 60000);
   await all.stop();
   all = await serve(4608, whole);
   check('and after a restart', short((await list(all.act) ?? []).map(i => i.path)), want, 'the folders made here');
   const moved = await all.act('run', { id: id(good) });
   check('its folder moves too', `${moved.status}, ${existsSync(good) ? 'there' : 'gone'}, ${readdirSync(join(trash, 'files')).join(' ')}`, '200, gone, node_modules', 'ls');
+  // Node closes a script once it has read it: only the folder it works in says that it needs the packages
+  const bot = project('bot');
+  writeFileSync(join(bot, '../server.js'), 'setInterval(() => {}, 1000)');
+  execFileSync('find', [join(bot, '..'), '-exec', 'touch', '-h', '-d', '40 days ago', '{}', '+']);
+  await all.act('scan');
+  const row = async () => (await all.act('clean')).items?.find(i => i.path === bot), seen = r => r ? `${r.pick ? 'picked' : 'not picked'}, ${r.after.split('. ')[0]}` : 'not there';
+  await until(row, 300000);
+  check('a project nobody touched for 40 days', seen(await row()), 'picked, Installing or building the project again brings it back', 'expected');
+  const node = spawn(process.execPath, ['server.js'], { cwd: join(bot, '..'), stdio: 'ignore' });
+  await sleep(1000);
+  const name = readFileSync(`/proc/${node.pid}/comm`, 'utf8').trim();
+  const since = await all.act('run', { id: id(bot) });
+  check('Node started there since', `${since.status}, ${since.error?.split(',')[0]}, ${existsSync(bot) ? 'there' : 'gone'}`, `400, ${name} is running in this project, there`, 'expected');
+  check('its row now', seen(await row()), `not picked, ${name} is running in this project`, 'expected');
+  const ticked = await all.act('run', { id: id(bot), byHand: true });
+  check('ticked by hand it still goes', `${ticked.status}, ${existsSync(bot) ? 'there' : 'gone'}`, '200, gone', 'expected');
+  node.kill();
   await all.stop();
   const notes = readdirSync(join(trash, 'info')).join(' ');
 

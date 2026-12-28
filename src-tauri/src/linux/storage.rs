@@ -16,7 +16,8 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
 
-const MAP: &str = "storage-map.bin";
+/// The 2: the first one, storage-map.bin, knew when folders changed but not files, so a project in use could look idle
+const MAP: &str = "storage-map-2.bin";
 /// Your home folder's own map, when it isn't on the disk / is on: that's where there is something to clean
 const HOME: &str = "storage-home.bin";
 const LOG: &str = "storage-log.jsonl";
@@ -189,7 +190,7 @@ impl Storage {
                 crate::sources::apps::open(if real.is_dir() { path } else { dirname(path) })
             }
             "clean" => Ok(json!({ "items": self.items(c).await.iter().map(clean::Item::json).collect::<Vec<_>>() })),
-            "run" => self.run(c, p.str_of("id")).await,
+            "run" => self.run(c, p.str_of("id"), p["byHand"] == true).await,
             "stopClean" => Ok(json!({ "active": false })), // each step is one move, with nothing to stop halfway
             // the Trash gives space back when it's emptied, which Hunt doesn't do
             "freed" => Ok(json!({ "since": 0, "log": [] })),
@@ -216,6 +217,7 @@ impl Storage {
         tokio::task::spawn_blocking(move || {
             let mut items = clean::findings(&t, &h, at);
             items.retain_mut(|i| i.look("", std::path::Path::new(&h), now_ms()));
+            clean::in_use(&mut items, &clean::programs());
             items
         }).await.unwrap_or_default()
     }
@@ -228,12 +230,14 @@ impl Storage {
         t
     }
 
-    async fn run(&self, c: &Ctx, id: &str) -> ApiResult<Value> {
+    async fn run(&self, c: &Ctx, id: &str, by_hand: bool) -> ApiResult<Value> {
         if c.demo { return Err(ApiErr::bad("Not in the demo")); }
         let _one = self.cleaning.lock().await;
         let item = self.items(c).await.into_iter().find(|i| i.id == id).ok_or_else(|| ApiErr::gone("That isn't in the list any more"))?;
         let path = item.path.clone();
-        let done = match item.blocked {
+        // started since the list was shown, or the page wouldn't have it picked
+        let running = item.running.filter(|_| !by_hand).map(|who| format!("{who} is running in this project, so Hunt doesn't pick it any more. Tick it yourself if it can go"));
+        let done = match item.blocked.or(running) {
             Some(b) => Err(b),
             None => tokio::task::spawn_blocking(move || clean::clean(&path, std::path::Path::new(&home().ok_or("Hunt can't find your home folder")?))).await.unwrap_or_else(|e| Err(e.to_string())),
         };
@@ -246,6 +250,7 @@ impl Storage {
     /// The last scan, so a restart opens on it. Only its totals stay until the page asks for the map
     async fn restore(&self, c: &Ctx) {
         if std::mem::replace(&mut self.boot.st.lock().unwrap().restored, true) { return; }
+        forget(&c.data.join("storage-map.bin"));
         let Some((t, [at, took, _])) = load(c, MAP).await else { return };
         let mut st = self.boot.st.lock().unwrap();
         if st.at == 0 { (st.at, st.took, st.scanned) = (at, took, Some(t.nodes[0].size)); }
@@ -284,6 +289,12 @@ impl Storage {
 
 /// The page asks for "/" to get the top, whichever disk it's on
 fn at(t: &Tree, path: &str) -> Option<u32> { if matches!(path, "" | "/") { Some(0) } else { t.find(path) } }
+
+/// Takes away a map this Hunt can't use: a plain file at this very place that starts as Hunt's maps do
+fn forget(old: &std::path::Path) {
+    let ours = || { let mut b = [0; 5]; std::io::Read::read_exact(&mut std::fs::File::open(old).ok()?, &mut b).ok()?; Some(b == *b"DDMAP") };
+    if old.symlink_metadata().is_ok_and(|m| m.is_file()) && ours() == Some(true) { let _ = std::fs::remove_file(old); }
+}
 
 async fn load(c: &Ctx, file: &str) -> Option<(Tree, [i64; 3])> {
     let f = c.data.join(file);
@@ -341,6 +352,19 @@ mod tests {
         // ext4: all of it is one folder tree
         let ext = |folder: &str, path: &str| at(folder, path, "ext4", "/dev/sda3", "");
         assert_eq!(offered(&[small, ext(&format!("{DEPLOY}/deploy/abc.0/etc"), "/etc"), ext("/", "/sysroot"), ext(&format!("{DEPLOY}/var"), "/var")]).0, ["/", "/sysroot"]);
+    }
+
+    #[test]
+    fn only_hunts_own_old_map_is_taken_away() {
+        let tmp = tempfile::tempdir().unwrap();
+        let at = |n: &str| tmp.path().join(n);
+        for (name, text) in [("ours", "DDMAP7 and so on"), ("other", "my own notes"), ("short", "DD")] { std::fs::write(at(name), text).unwrap(); }
+        std::os::unix::fs::symlink(at("ours"), at("link")).unwrap();
+        std::fs::create_dir(at("folder")).unwrap();
+        for name in ["link", "other", "short", "folder", "none"] { forget(&at(name)); }
+        assert_eq!(std::fs::read_dir(tmp.path()).unwrap().count(), 5);
+        forget(&at("ours"));
+        assert!(!at("ours").exists() && std::fs::read_dir(tmp.path()).unwrap().count() == 4);
     }
 
     #[test]

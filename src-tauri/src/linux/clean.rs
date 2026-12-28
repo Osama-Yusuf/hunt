@@ -154,8 +154,32 @@ fn used_by(path: &Path) -> Option<String> {
         let of = Path::new("/proc").join(p.to_string());
         under(of.join("exe")) || under(of.join("cwd")) || std::fs::read_dir(of.join("fd")).is_ok_and(|l| l.flatten().any(|f| under(f.path())))
             || std::fs::read(of.join("maps")).is_ok_and(|b| String::from_utf8_lossy(&b).contains(&loaded))
-    }).map(|p| std::fs::read_to_string(format!("/proc/{p}/comm")).map_or_else(|_| "A program".into(), |n| n.trim().to_string()))
+    }).map(comm)
 }
+
+/// A program that runs now, and where: the folder it works in, its own file, and what it was started with
+pub struct Program { pid: i32, at: Vec<PathBuf> }
+pub fn programs() -> Vec<Program> {
+    crate::procs::all_pids().into_iter().filter(|p| *p != std::process::id() as i32).map(|pid| {
+        let cwd = crate::procs::cwd(pid);
+        let args = crate::procs::argv(pid).unwrap_or_default().into_iter().filter_map(|a| cwd.as_ref().map_or_else(|| Some(PathBuf::from(&a)), |c| Some(c.join(&a))).filter(|p| p.is_absolute()));
+        Program { pid, at: args.chain(cwd.clone()).chain(crate::procs::exe_path(pid).map(PathBuf::from)).collect() }
+    }).collect()
+}
+/// A project with a program running in it isn't picked: Node reads a script and closes it, so nothing else tells
+/// that it needs its packages. The innermost repository counts, for a workspace's packages may lie further up
+pub fn in_use(items: &mut [Item], programs: &[Program]) {
+    for i in items {
+        let Some(project) = i.repos.last() else { continue };
+        let mut who: Vec<String> = programs.iter().filter(|p| p.at.iter().any(|a| a.starts_with(project))).map(|p| comm(p.pid)).collect();
+        who.sort();
+        who.dedup();
+        if who.is_empty() { continue; }
+        i.pick = false;
+        i.running = Some(if who.len() > 3 { format!("{}, {} and {} more", who[0], who[1], who.len() - 2) } else { who.join(", ") });
+    }
+}
+fn comm(pid: i32) -> String { std::fs::read_to_string(format!("/proc/{pid}/comm")).map_or_else(|_| "A program".into(), |n| n.trim().to_string()) }
 
 // ── the Trash, as freedesktop.org's specification has it ──
 /// The one of your home. A snap's terminal points XDG_DATA_HOME into the snap, where no file manager looks
@@ -492,6 +516,49 @@ mod tests {
             p.wait().unwrap();
             assert_eq!(by.as_deref(), Some("sleep"), "{how}");
         }
+    }
+
+    #[test]
+    fn a_program_running_in_the_project_keeps_it_from_being_picked() {
+        let f = fixture();
+        project(&f, "app");
+        project(&f, "other");
+        // a workspace: the program runs in one part, the packages are another's
+        let web = f.home.join("app/packages/web");
+        big(web.join("node_modules/a"));
+        fs::write(web.join("package.json"), "{}").unwrap();
+        fs::create_dir(f.home.join("app/bot")).unwrap();
+        age(&f.home, 40);
+        let list = || {
+            let (t, h) = scanned(&f);
+            let mut v = findings(&t, &h, crate::util::now_ms());
+            in_use(&mut v, &programs());
+            let mut v: Vec<_> = v.iter().map(|i| (i.title.clone(), i.picked(), i.running.clone(), i.json()["after"].as_str().unwrap().starts_with("sleep is running in this project. "))).collect();
+            v.sort();
+            v
+        };
+        let want = |app: bool| { let who = app.then(|| "sleep".to_string()); vec![("app · node_modules".to_string(), !app, who.clone(), app), ("other · node_modules".into(), true, None, false), ("web · node_modules".into(), !app, who, app)] };
+        let during = |cwd: &Path, file: Option<&str>| {
+            let mut c = std::process::Command::new("sleep");
+            // only its arguments tell: `node app/bot/server.js` from the folder above
+            if let Some(a) = file { std::os::unix::process::CommandExt::arg0(&mut c, a); }
+            let mut p = c.arg("60").current_dir(cwd).spawn().unwrap();
+            std::thread::sleep(Duration::from_millis(200));
+            let v = list();
+            p.kill().unwrap();
+            p.wait().unwrap();
+            v
+        };
+        assert_eq!(list(), want(false));
+        assert_eq!(during(&f.home.join("app/bot"), None), want(true));
+        assert_eq!(during(&f.home, Some("app/bot/server.js")), want(true));
+        assert_eq!(during(&f.home, None), want(false), "in the folder above, with nothing of the project");
+        // by hand it still goes: only a program that uses the build folder itself is in the way
+        let mut p = std::process::Command::new("sleep").arg("60").current_dir(f.home.join("app")).spawn().unwrap();
+        let done = clean_to(&f.home.join("app/node_modules"), &f.home, &f.bin);
+        p.kill().unwrap();
+        p.wait().unwrap();
+        done.unwrap();
     }
 
     #[test]

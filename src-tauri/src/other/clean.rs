@@ -30,12 +30,14 @@ pub(super) const BUILDS: [(&str, &[&str], &str); 2] = [
 
 pub struct Item { pub id: String, group: &'static str, pub(super) title: String, pub path: String, pub size: u64, shared: u64, after: &'static str, pub(super) pick: bool, pub(super) age: Option<i64>, pub blocked: Option<String>,
     /// the repositories it's in, outermost first
-    repos: Vec<String> }
+    pub(super) repos: Vec<String>,
+    /// what runs in the innermost of them
+    pub running: Option<String> }
 impl Item {
     pub fn picked(&self) -> bool { self.pick && self.blocked.is_none() }
     pub fn json(&self) -> Value {
         json!({ "id": self.id, "group": self.group, "title": self.title, "path": self.path, "size": self.size, "shared": self.shared, "how": "trash",
-            "after": self.after, "pick": self.picked(), "age": self.age, "blocked": self.blocked })
+            "after": match &self.running { Some(who) => format!("{who} is running in this project. {}", self.after), None => self.after.into() }, "pick": self.picked(), "age": self.age, "blocked": self.blocked })
     }
 
     /// The scan's word against the disk as it is now. False when it's gone or isn't what it was
@@ -76,7 +78,7 @@ pub fn findings(t: &Tree, h: &str, at: i64) -> Vec<Item> {
         let n = &t.nodes[i as usize];
         if n.closed || n.size + n.shared < MIN_ITEM { return; }
         out.push(Item { id, group, title, path: t.path(i), size: n.size, shared: n.shared, after, pick: pick && n.size >= MIN_ITEM, age, repos,
-            blocked: if n.notes & CHECKOUT != 0 || marker(i, ".git") { Some(OWN_GIT.into()) } else { (n.notes & AWAY != 0).then(|| LINKS.into()) } });
+            running: None, blocked: if n.notes & CHECKOUT != 0 || marker(i, ".git") { Some(OWN_GIT.into()) } else { (n.notes & AWAY != 0).then(|| LINKS.into()) } });
     };
     for c in &CACHES {
         if let Some(i) = t.find(&format!("{h}/{}", c.at)) { add("caches", c.at.into(), c.title.into(), i, c.after, c.pick, None, vec![]); }
@@ -199,7 +201,7 @@ fn whole(repo: &Path) -> std::result::Result<(), String> {
 pub(super) fn tracked(p: &Path, home: &Path) -> std::result::Result<(), String> {
     let unsure = |e: String| format!("Hunt couldn't ask git whether it's part of the project: {e}");
     let mut asked = false;
-    for repo in p.ancestors().skip(1).take_while(|a| a.starts_with(home)).filter(|a| a.join(".git").exists()) {
+    for repo in p.ancestors().skip(1).take_while(|a| a.starts_with(home)).filter(|a| a.join(".git").symlink_metadata().is_ok()) {
         whole(repo).map_err(unsure)?;
         // every name it tracks, compared here: git's own patterns know neither [names] nor Ä and ä. Its settings may put
         // its files elsewhere, so it's told where they are. --sparse: a folder it left out is named as one, `packages/`, also when
@@ -323,6 +325,20 @@ mod tests {
         fs::remove_dir_all(p.join(".git/refs/heads")).unwrap();
         fs::create_dir(p.join(".git/refs/heads")).unwrap();
         assert!(tracked(&p.join("node_modules"), &h).unwrap_err().contains("index is missing"));
+    }
+
+    /// As when the drive it leads to is away
+    #[test]
+    fn a_git_that_leads_nowhere_is_no_answer() {
+        let (_t, h) = home();
+        let outer = repo(&h, "home", false);
+        let build = outer.join("app/node_modules");
+        fs::create_dir_all(&build).unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(h.join("away"), outer.join("app/.git")).unwrap();
+        #[cfg(windows)]
+        assert!(std::process::Command::new("cmd").args(["/c", "mklink", "/J"]).arg(outer.join("app").join(".git")).arg(h.join("away")).output().unwrap().status.success());
+        assert!(tracked(&build, &outer).is_err_and(|e| e.contains("couldn't ask git")), "{:?}", tracked(&build, &outer));
     }
 
     #[cfg(unix)]
