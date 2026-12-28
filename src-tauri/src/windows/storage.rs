@@ -71,7 +71,7 @@ impl Storage {
             }
             "volumes" => Ok(json!([{ "name": root().trim_end_matches('/'), "path": "/", "boot": true, "kind": "internal" }])),
             "clean" => Ok(json!({ "items": self.items(c).await.iter().map(clean::Item::json).collect::<Vec<_>>() })),
-            "run" => self.run(c, p.str_of("id")).await,
+            "run" => self.run(c, p.str_of("id"), p["byHand"] == true).await,
             "stopClean" => Ok(json!({ "active": false })), // each step is one move, with nothing to stop halfway
             // the Recycle Bin gives space back when it's emptied, which Hunt doesn't do
             "freed" => Ok(json!({ "since": 0, "log": [] })),
@@ -88,19 +88,24 @@ impl Storage {
         let (home, root) = (home().to_string_lossy().into_owned(), root());
         let Some(h) = home.strip_prefix(root.trim_end_matches('/')) else { return vec![] };
         let mut items = self.list(&t, h);
-        items.retain_mut(|i| i.look(&real(""), &crate::util::home(), now_ms()));
-        items
+        tokio::task::spawn_blocking(move || {
+            items.retain_mut(|i| i.look(&real(""), &crate::util::home(), now_ms()));
+            clean::in_use(&mut items, &clean::programs(), &real(""));
+            items
+        }).await.unwrap_or_default()
     }
 
     /// Judged as of the scan, not today: a saved one doesn't know what you worked on since
     fn list(&self, t: &Tree, h: &str) -> Vec<clean::Item> { clean::findings(t, h, self.st.lock().unwrap().at) }
 
-    async fn run(&self, c: &Ctx, id: &str) -> ApiResult<Value> {
+    async fn run(&self, c: &Ctx, id: &str, by_hand: bool) -> ApiResult<Value> {
         if c.demo { return Err(ApiErr::bad("Not in the demo")); }
         let _one = self.cleaning.lock().await;
         let item = self.items(c).await.into_iter().find(|i| i.id == id).ok_or_else(|| ApiErr::gone("That isn't in the list any more"))?;
         let path = real(&item.path);
-        let done = match item.blocked { Some(b) => Err(b), None => tokio::task::spawn_blocking(move || clean::clean(&path, &home())).await.unwrap_or_else(|e| Err(e.to_string())) };
+        // started since the list was shown, or the page wouldn't have it picked
+        let running = item.running.filter(|_| !by_hand).map(|who| format!("{who} is running in this project, so Hunt doesn't pick it any more. Tick it yourself if it can go"));
+        let done = match item.blocked.or(running) { Some(b) => Err(b), None => tokio::task::spawn_blocking(move || clean::clean(&path, &home())).await.unwrap_or_else(|e| Err(e.to_string())) };
         let mut line = json!({ "t": now_ms(), "do": id, "path": real(&item.path), "size": item.size, "how": "trash", "status": if done.is_ok() { "done" } else { "failed" } });
         if let Err(e) = &done { line["error"] = json!(e); }
         if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(c.data.join(LOG)) { let _ = std::io::Write::write_all(&mut f, format!("{line}\n").as_bytes()); }

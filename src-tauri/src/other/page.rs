@@ -114,6 +114,15 @@ const SWAP: Swaps = &[
         ("Reading it takes about half a minute; nothing changes.", "It only reads sizes; nothing changes."),
         ("const total = list.reduce((a, i) => a + i.size, 0), sel = list", "const total = list.reduce((a, i) => i.blocked ? a : a + i.size, 0), sel = list"), // what can't go isn't counted
         ("What npm, Homebrew, pip and friends", "What npm, pip, Cargo and friends"),
+        // where a program runs, only a tick from after the row said so counts, and only for one clean
+        ("unpicked = new Set(), chosen = new Set();", "unpicked = new Set(), chosen = new Set();\n  const running = i => !!i?.after?.includes('is running in this project');\n  const since = list => { for (const i of list) if (running(i) && !running(items?.find(o => o.id === i.id))) { chosen.delete(i.id); picked.delete(i.id); } return list; };"),
+        ("items = c?.items || [];", "items = since(c?.items || []);"),
+        ("l.map(i => [i.id, i.size, i.blocked])", "l.map(i => [i.id, i.size, i.blocked, i.after])"),
+        ("    items = c.items;", "    items = since(c.items);"),
+        ("{ id: i.id, step: activeStep }", "{ id: i.id, step: activeStep, byHand: chosen.has(i.id) && running(i) }"),
+        ("li.classList.add('done'); li.querySelector('.st-st').innerHTML = I.check;", "li.classList.add('done'); li.querySelector('.st-st').innerHTML = I.check; chosen.delete(i.id);"),
+        // nothing comes free before the Trash or the Recycle Bin is emptied
+        ("of it (hard links or clones): that stays on disk until they go too\">shared, frees ${fmtBytes(i.size)}</em>", "of it (hard links): that stays on disk until they go too\">${fmtBytes(i.shared)} of it shared</em>"),
         ("${vol ? '' : `<div class=\"actions-divider\"></div><button class=\"danger\" data-st-action=\"bin\" data-path=\"${esc(s.path)}\" data-name=\"${esc(n.n)}\" data-size=\"${n.s}\" data-color=\"${s.fill}\"${demoOff()}>Add to the bin</button>`}", ""),
     ]),
 ];
@@ -137,10 +146,6 @@ const LINUX: Swaps = &[
         ("macOS keeps this one private", "Not read: closed to you, or another disk"),
         ("const s = S(), notes = [];", "const s = S(), notes = [];\n    if (s.scan?.scanned > s.disk?.data * 1.02) notes.push('<div class=\"st-note\"><span>The files add up to more than the disk has in use: it compresses them, or copies share their space.</span></div>');"),
         ("Show in Finder</button>", "Show in file manager</button>"),
-        // what Hunt picked itself doesn't go when a program has started there since
-        ("{ id: i.id, step: activeStep }", "{ id: i.id, step: activeStep, byHand: chosen.has(i.id) }"),
-        // nothing comes free before the Trash is emptied
-        ("of it (hard links or clones): that stays on disk until they go too\">shared, frees ${fmtBytes(i.size)}</em>", "of it (hard links): that stays on disk until they go too\">${fmtBytes(i.shared)} of it shared</em>"),
         ("'Put Back from the Trash if you change your mind'", "'Restore it from there if you change your mind. The space comes back when you empty it'"),
     ]),
     ("js/views/coding.js", &[("'Claude Code sessions can be resumed later", "'Servers its tools started may keep running. Claude Code sessions can be resumed later")]),

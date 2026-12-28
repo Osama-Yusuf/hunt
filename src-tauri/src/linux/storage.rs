@@ -217,7 +217,7 @@ impl Storage {
         tokio::task::spawn_blocking(move || {
             let mut items = clean::findings(&t, &h, at);
             items.retain_mut(|i| i.look("", std::path::Path::new(&h), now_ms()));
-            clean::in_use(&mut items, &clean::programs());
+            clean::in_use(&mut items, &clean::programs(), "");
             items
         }).await.unwrap_or_default()
     }

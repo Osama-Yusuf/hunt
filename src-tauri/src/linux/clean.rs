@@ -6,7 +6,7 @@
 #[path = "../other/clean.rs"]
 mod shared;
 use shared::*;
-pub use shared::{Item, findings};
+pub use shared::{Item, findings, in_use};
 use crate::walk::{holds, mounts};
 use std::ffi::{CString, OsStr, OsString};
 use std::fs::{File, OpenOptions};
@@ -157,27 +157,12 @@ fn used_by(path: &Path) -> Option<String> {
     }).map(comm)
 }
 
-/// A program that runs now, and where: the folder it works in, its own file, and what it was started with
-pub struct Program { pid: i32, at: Vec<PathBuf> }
 pub fn programs() -> Vec<Program> {
     crate::procs::all_pids().into_iter().filter(|p| *p != std::process::id() as i32).map(|pid| {
         let cwd = crate::procs::cwd(pid);
-        let args = crate::procs::argv(pid).unwrap_or_default().into_iter().filter_map(|a| cwd.as_ref().map_or_else(|| Some(PathBuf::from(&a)), |c| Some(c.join(&a))).filter(|p| p.is_absolute()));
+        let args = crate::procs::argv(pid).unwrap_or_default().into_iter().filter_map(|a| cwd.as_ref().map_or_else(|| Some(PathBuf::from(&a)), |c| Some(c.join(&a))).filter(|p| p.is_absolute()).map(|p| tidy(&p)));
         Program { pid, at: args.chain(cwd.clone()).chain(crate::procs::exe_path(pid).map(PathBuf::from)).collect() }
     }).collect()
-}
-/// A project with a program running in it isn't picked: Node reads a script and closes it, so nothing else tells
-/// that it needs its packages. The innermost repository counts, for a workspace's packages may lie further up
-pub fn in_use(items: &mut [Item], programs: &[Program]) {
-    for i in items {
-        let Some(project) = i.repos.last() else { continue };
-        let mut who: Vec<String> = programs.iter().filter(|p| p.at.iter().any(|a| a.starts_with(project))).map(|p| comm(p.pid)).collect();
-        who.sort();
-        who.dedup();
-        if who.is_empty() { continue; }
-        i.pick = false;
-        i.running = Some(if who.len() > 3 { format!("{}, {} and {} more", who[0], who[1], who.len() - 2) } else { who.join(", ") });
-    }
 }
 fn comm(pid: i32) -> String { std::fs::read_to_string(format!("/proc/{pid}/comm")).map_or_else(|_| "A program".into(), |n| n.trim().to_string()) }
 
@@ -532,7 +517,7 @@ mod tests {
         let list = || {
             let (t, h) = scanned(&f);
             let mut v = findings(&t, &h, crate::util::now_ms());
-            in_use(&mut v, &programs());
+            in_use(&mut v, &programs(), "");
             let mut v: Vec<_> = v.iter().map(|i| (i.title.clone(), i.picked(), i.running.clone(), i.json()["after"].as_str().unwrap().starts_with("sleep is running in this project. "))).collect();
             v.sort();
             v
@@ -552,6 +537,7 @@ mod tests {
         assert_eq!(list(), want(false));
         assert_eq!(during(&f.home.join("app/bot"), None), want(true));
         assert_eq!(during(&f.home, Some("app/bot/server.js")), want(true));
+        assert_eq!(during(&f.home.join("other"), Some("../app/bot/server.js")).iter().filter(|i| !i.1).count(), 3, "started next door");
         assert_eq!(during(&f.home, None), want(false), "in the folder above, with nothing of the project");
         // by hand it still goes: only a program that uses the build folder itself is in the way
         let mut p = std::process::Command::new("sleep").arg("60").current_dir(f.home.join("app")).spawn().unwrap();

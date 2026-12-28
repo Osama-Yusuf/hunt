@@ -77,10 +77,12 @@ fn table() -> Vec<Raw> {
     out
 }
 
+pub fn all_pids() -> Vec<i32> { table().into_iter().map(|p| p.pid).collect() }
+
 /// 100 ns steps since 1601 to seconds since 1970
 fn epoch(t: i64) -> Option<u64> { (t > 0).then(|| ((t - 116_444_736_000_000_000) / 10_000_000) as u64) }
 
-fn slashes(p: &str) -> String { p.strip_prefix(r"\\?\").unwrap_or(p).replace('\\', "/") }
+pub fn slashes(p: &str) -> String { p.strip_prefix(r"\\?\").unwrap_or(p).replace('\\', "/") }
 
 pub fn exe_path(pid: i32) -> Option<String> {
     let h = open(pid, PROCESS_QUERY_LIMITED_INFORMATION)?;
@@ -147,22 +149,32 @@ unsafe fn peek<T>(h: HANDLE, at: usize) -> Option<T> {
 }
 
 /// The project folder a process runs in. Windows has no call for it: it's in the process's own
-/// memory, at offsets every 64-bit Windows shares. A program started from its shortcut runs in the
+/// memory, at offsets every 64-bit Windows shares, and for a 32-bit program at others. A program started from its shortcut runs in the
 /// folder it's installed in, and a service in the system's: neither is a project, so None.
 pub fn cwd(pid: i32) -> Option<PathBuf> { raw_cwd(pid).filter(|d| !installed(d)).map(PathBuf::from) }
 
-fn raw_cwd(pid: i32) -> Option<String> {
-    use windows_sys::Wdk::System::Threading::ProcessBasicInformation;
+pub fn raw_cwd(pid: i32) -> Option<String> {
+    use windows_sys::Wdk::System::Threading::{ProcessBasicInformation, ProcessWow64Information};
     const PARAMETERS: usize = 0x20; // PEB.ProcessParameters
     const CURRENT_DIR: usize = 0x38; // RTL_USER_PROCESS_PARAMETERS.CurrentDirectory.DosPath
     let h = open(pid, PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_VM_READ)?;
     let mut basic = [0usize; 6]; // PROCESS_BASIC_INFORMATION: the PEB's address comes second
     let mut n = 0;
     if unsafe { NtQueryInformationProcess(h.0, ProcessBasicInformation, basic.as_mut_ptr().cast(), size_of_val(&basic) as u32, &mut n) } < 0 { return None; }
-    let params: usize = unsafe { peek(h.0, basic[1] + PARAMETERS) }?;
-    let s: UNICODE_STRING = unsafe { peek(h.0, params + CURRENT_DIR) }?;
-    let mut buf = vec![0u16; s.Length as usize / 2];
-    if buf.is_empty() || unsafe { ReadProcessMemory(h.0, s.Buffer.cast(), buf.as_mut_ptr().cast(), buf.len() * 2, null_mut()) } == 0 { return None; }
+    // a 32-bit program keeps its own, with 32-bit addresses; the 64-bit one beside it isn't kept up to date
+    let mut small = 0usize;
+    let is_small = unsafe { NtQueryInformationProcess(h.0, ProcessWow64Information, (&raw mut small).cast(), size_of::<usize>() as u32, &mut n) } >= 0 && small != 0;
+    let (len, at) = if is_small {
+        let params: u32 = unsafe { peek(h.0, small + 0x10) }?;
+        let [len, at]: [u32; 2] = unsafe { peek(h.0, params as usize + 0x24) }?;
+        (len & 0xffff, at as usize) // the low half: the high one is the room it has
+    } else {
+        let params: usize = unsafe { peek(h.0, basic[1] + PARAMETERS) }?;
+        let s: UNICODE_STRING = unsafe { peek(h.0, params + CURRENT_DIR) }?;
+        (s.Length as u32, s.Buffer as usize)
+    };
+    let mut buf = vec![0u16; len as usize / 2];
+    if buf.is_empty() || unsafe { ReadProcessMemory(h.0, at as *const c_void, buf.as_mut_ptr().cast(), buf.len() * 2, null_mut()) } == 0 { return None; }
     Some(slashes(&String::from_utf16_lossy(&buf)).trim_end_matches('/').to_string())
 }
 
