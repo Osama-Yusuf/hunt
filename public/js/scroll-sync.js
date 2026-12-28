@@ -5,12 +5,7 @@
   if (!/^Mac/.test(navigator.platform)) return;
   let timers = [];
   window.scrollSettling = false; // what listens to scroll and only cares about yours can skip this one
-  // still for two frames, or it would cut short a smooth scroll that has just started
   function settle() {
-    const was = scrollY;
-    requestAnimationFrame(() => requestAnimationFrame(() => { if (scrollY === was) sync(); }));
-  }
-  function sync() {
     const max = document.documentElement.scrollHeight - innerHeight;
     if (max < 1) return;
     const y = Math.max(0, Math.min(scrollY, max));
@@ -24,6 +19,9 @@
     timers.forEach(clearTimeout);
     timers = [150, 500, 1100].map(ms => setTimeout(settle, ms));
   }
+  // a smooth scroll says so as it starts: its first scroll event can come after the timer, which would cut it short
+  window.scrollStarts = later;
+  addEventListener('keydown', later, { passive: true, capture: true });
   addEventListener('wheel', later, { passive: true, capture: true });
   addEventListener('scroll', later, { passive: true });
 })();

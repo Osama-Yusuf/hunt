@@ -1191,7 +1191,7 @@
       }
       const rows = disk ? [view.querySelector('.st-hero')] : [...view.querySelectorAll('#stClean [data-pick]')].filter(b => ids.has(b.dataset.pick)).map(b => b.closest('.st-item'));
       rows.forEach(r => r.classList.add('row-hit'));
-      if (rows[0] && !scrolled) { scrolled = true; rows[0].scrollIntoView({ block: 'center', behavior: 'smooth' }); }
+      if (rows[0] && !scrolled) { scrolled = true; window.scrollStarts?.(); rows[0].scrollIntoView({ block: 'center', behavior: 'smooth' }); }
       if (++n > 22) end();
     };
     end();

@@ -196,7 +196,7 @@ window.revealRow = (tab, key, name, then) => {
   revealTimer = setInterval(() => {
     const row = find();
     if (!row && !searched && ++n > 6 && name && Hunt.tab === tab) { searched = true; searchInput.value = name; searchInput.dispatchEvent(new Event('input')); }
-    if (row) { row.classList.add('row-hit'); if (!scrolled) { scrolled = true; row.scrollIntoView({ block: 'center', behavior: 'smooth' }); } }
+    if (row) { row.classList.add('row-hit'); if (!scrolled) { scrolled = true; window.scrollStarts?.(); row.scrollIntoView({ block: 'center', behavior: 'smooth' }); } }
     if (++n > 22) { clearInterval(revealTimer); root.querySelectorAll('tr.row-hit').forEach(r => r.classList.remove('row-hit')); }
   }, 150);
 };
