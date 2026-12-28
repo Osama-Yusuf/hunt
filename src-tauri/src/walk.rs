@@ -31,13 +31,13 @@ pub const MARKERS: [&str; 15] = [
     "build.gradle", "build.gradle.kts", "pom.xml", "mix.exs", "Gemfile", "composer.json", ".git", "Podfile",
 ];
 
-/// A link, a file kept online or a folder that can't be read
-#[cfg(windows)]
+/// A folder that can't be read or is on another disk. On Windows also a link or a file kept online
+#[cfg(any(windows, target_os = "linux"))]
 pub const AWAY: u8 = 1;
 /// A git repository of its own, .git and all
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 pub const CHECKOUT: u8 = 2;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 fn has_git(markers: u16) -> bool { markers & 1 << MARKERS.iter().position(|m| *m == ".git").unwrap() != 0 }
 
 #[derive(Debug, Default, Clone)]
@@ -70,7 +70,7 @@ pub struct Node {
     /// deleting everything walked wouldn't free them
     pub pooled: u64,
     /// what is in it or anywhere under it: AWAY, CHECKOUT
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux"))]
     pub notes: u8,
 }
 
@@ -197,9 +197,9 @@ impl Tree {
         s(&mut w, &self.show)?;
         w.write_all(&(self.nodes.len() as u32).to_le_bytes())?;
         for n in &self.nodes {
-            #[cfg(windows)]
+            #[cfg(any(windows, target_os = "linux"))]
             let notes = (n.notes as u64) << 2;
-            #[cfg(not(windows))]
+            #[cfg(not(any(windows, target_os = "linux")))]
             let notes = 0;
             s(&mut w, &n.name)?;
             for v in [n.parent as u64, n.size, n.files, n.markers as u64, n.mtime as u64, n.newest as u64, n.closed as u64 | (n.folded as u64) << 1 | notes, n.shared, n.pooled] { w.write_all(&v.to_le_bytes())?; }
@@ -238,7 +238,7 @@ impl Tree {
             let kids = (0..r.u32()?).map(|_| r.u32()).collect::<Option<Vec<u32>>>()?;
             let mut list = || (0..r.u32()?).map(|_| Some((r.str()?.into(), r.u64()?))).collect::<Option<Vec<_>>>();
             let (big, linked) = (list()?, list()?);
-            nodes.push(Node { name, parent: v[0] as u32, size: v[1], files: v[2], markers: v[3] as u16, mtime: v[4] as i64, newest: v[5] as i64, closed: v[6] & 1 != 0, folded: v[6] & 2 != 0, shared: v[7], pooled: v[8], kids, big, linked, #[cfg(windows)] notes: (v[6] >> 2) as u8 });
+            nodes.push(Node { name, parent: v[0] as u32, size: v[1], files: v[2], markers: v[3] as u16, mtime: v[4] as i64, newest: v[5] as i64, closed: v[6] & 1 != 0, folded: v[6] & 2 != 0, shared: v[7], pooled: v[8], kids, big, linked, #[cfg(any(windows, target_os = "linux"))] notes: (v[6] >> 2) as u8 });
         }
         // a walk adds every folder after its parent, so parents point back and kids forward:
         // a damaged file can't send find() off the end or path() round a loop
@@ -348,7 +348,7 @@ fn walk_with(root: &str, skip: &[String], open: &[String], prog: &Progress, n: u
         nodes[p].size += size;
         nodes[p].files += files;
         nodes[p].newest = nodes[p].newest.max(newest);
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "linux"))]
         { nodes[p].notes |= nodes[i].notes | if nodes[i].closed { AWAY } else { 0 } | if has_git(nodes[i].markers) { CHECKOUT } else { 0 }; }
     }
     Tree { nodes, show: root.trim_end_matches('/').to_string(), denied: Some(sh.denied.into_inner().unwrap()), files: Some(top.list()) }
@@ -383,7 +383,7 @@ fn worker(sh: &Shared, dev: i32, skip: &HashSet<&str>, itemize: &HashSet<&str>, 
             Some(d) => {
                 let me = &mut nodes[id as usize];
                 // a file saved in place leaves its folder's own time as it was
-                #[cfg(windows)]
+                #[cfg(any(windows, target_os = "linux"))]
                 { (me.newest, me.notes) = (me.newest.max(d.newest), me.notes | if d.away { AWAY } else { 0 } | if folded && has_git(d.markers) { CHECKOUT } else { 0 }); }
                 me.size += d.size;
                 me.files += d.files;
@@ -593,9 +593,9 @@ struct Dir {
     #[cfg(windows)]
     met: Vec<os::File>,
     /// the latest change to a file in it, and whether something in it leads away or is kept online
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux"))]
     newest: i64,
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux"))]
     away: bool,
 }
 

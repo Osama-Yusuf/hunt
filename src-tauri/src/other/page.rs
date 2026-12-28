@@ -112,6 +112,8 @@ const SWAP: Swaps = &[
         ("Hard links and clones that", "Files with several names that"),
         ("Memory macOS moved to disk", "Memory moved to disk"),
         ("Reading it takes about half a minute; nothing changes.", "It only reads sizes; nothing changes."),
+        ("const total = list.reduce((a, i) => a + i.size, 0), sel = list", "const total = list.reduce((a, i) => i.blocked ? a : a + i.size, 0), sel = list"), // what can't go isn't counted
+        ("What npm, Homebrew, pip and friends", "What npm, pip, Cargo and friends"),
         ("${vol ? '' : `<div class=\"actions-divider\"></div><button class=\"danger\" data-st-action=\"bin\" data-path=\"${esc(s.path)}\" data-name=\"${esc(n.n)}\" data-size=\"${n.s}\" data-color=\"${s.fill}\"${demoOff()}>Add to the bin</button>`}", ""),
     ]),
 ];
@@ -126,7 +128,7 @@ const LINUX_DROP: Drops = &[
 
 const LINUX: Swaps = &[
     ("public/index.html", &[("Scheduled jobs: launchd and cron", "Scheduled jobs: systemd and cron")]),
-    ("js/tabprefs.js", &[("tmux, Zellij, screen, Herdr, Rex · in Ghostty, iTerm2 and more", "tmux, Zellij, screen and herdr, attached or not"), ("Scheduled jobs: launchd and cron", "Scheduled jobs: systemd and cron"), ("What fills your disk, and what can go", "What fills your disk")]),
+    ("js/tabprefs.js", &[("tmux, Zellij, screen, Herdr, Rex · in Ghostty, iTerm2 and more", "tmux, Zellij, screen and herdr, attached or not"), ("Scheduled jobs: launchd and cron", "Scheduled jobs: systemd and cron")]),
     // each disk has its map
     ("js/views/storage.js", &[
         ("if (seq === volsSeq) setVols(v);", "if (seq === volsSeq) setVols(v?.list);"),
@@ -135,6 +137,11 @@ const LINUX: Swaps = &[
         ("macOS keeps this one private", "Not read: closed to you, or another disk"),
         ("const s = S(), notes = [];", "const s = S(), notes = [];\n    if (s.scan?.scanned > s.disk?.data * 1.02) notes.push('<div class=\"st-note\"><span>The files add up to more than the disk has in use: it compresses them, or copies share their space.</span></div>');"),
         ("Show in Finder</button>", "Show in file manager</button>"),
+        // what Hunt picked itself doesn't go when a program has started there since
+        ("{ id: i.id, step: activeStep }", "{ id: i.id, step: activeStep, byHand: chosen.has(i.id) }"),
+        // nothing comes free before the Trash is emptied
+        ("of it (hard links or clones): that stays on disk until they go too\">shared, frees ${fmtBytes(i.size)}</em>", "of it (hard links): that stays on disk until they go too\">${fmtBytes(i.shared)} of it shared</em>"),
+        ("'Put Back from the Trash if you change your mind'", "'Restore it from there if you change your mind. The space comes back when you empty it'"),
     ]),
     ("js/views/coding.js", &[("'Claude Code sessions can be resumed later", "'Servers its tools started may keep running. Claude Code sessions can be resumed later")]),
     ("js/views/sessions.js", &[
@@ -143,7 +150,7 @@ const LINUX: Swaps = &[
     ]),
     ("js/views/containers.js", &[("hints: [['OrbStack', 'open -a OrbStack'], ['Docker Desktop', 'open -a Docker'], ['Colima', 'colima start']]",
         "hints: [['Docker', 'sudo systemctl start docker'], ['Podman', 'systemctl --user start podman.socket'], ['Let your user use Docker, then sign in again', 'sudo usermod -aG docker $USER']]")]),
-    ("js/view-registry.js", &[("Search apps, bundle IDs, processes", "Search apps, app IDs, processes"), ("Search folders and what can go", "Search folders")]),
+    ("js/view-registry.js", &[("Search apps, bundle IDs, processes", "Search apps, app IDs, processes")]),
     ("js/views/apps.js", &[
         ("'Your apps, menu bar apps and background agents'], ['app', 'Apps', 'Apps with a Dock icon'], ['menu', 'Menu bar', 'Menu bar apps and agents without a Dock icon'], ['background', 'Background', 'Background-only processes macOS tracks as apps'], ['system', 'System', \"macOS's own menu bar items and background helpers\"]",
          "'Your apps and what they leave running'], ['app', 'Apps', 'Apps in your menu'], ['background', 'Background', 'Yours, started with the session or kept out of the menu'], ['system', 'System', \"The desktop's own background helpers\"]"),
@@ -285,8 +292,6 @@ const WINDOWS: Swaps = &[
         ("copyText(path, 'Path')", "copyText(tilde(path), 'Path')"),
         ("Show what the scan could identify", "In folders Hunt may not read, in OneDrive, or kept by the file system"),
         ("macOS keeps this one private", "Not read: closed to you, a link, or OneDrive"),
-        ("const total = list.reduce((a, i) => a + i.size, 0), sel = list", "const total = list.reduce((a, i) => i.blocked ? a : a + i.size, 0), sel = list"), // what can't go isn't counted
-        ("What npm, Homebrew, pip and friends", "What npm, pip, Cargo and friends"),
         ("'Moved to the Trash', 'Put Back from the Trash if you change your mind'", "'Moved to the Recycle Bin', 'Restore it from there if you change your mind. The space comes back when you empty it'"),
         ("<button data-st-action=\"reveal\" data-path=\"${esc(s.path)}\"${demoOff()}>Show in Finder</button>", ""),
     ]),
@@ -332,12 +337,12 @@ const WORDS: &[(&str, &str)] = &[
 /// Buttons and rows for what isn't here yet, inside markup too long to take out line by line
 const HIDE: &str = "#orbBtn, #usageReveal, #updateCheck, #autoUpdateRow, .settings-row:has(#rexHintToggle), .settings-row:has(#netAlwaysToggle), \
     .ob-tile[data-free], [onclick^=\"openEditor(\"], .actions-menu [onclick^=\"openTerminal(\"], [onclick^=\"startServer(\"], [onclick^=\"HuntRuns.\"], \
-    [onclick^=\"HuntViews.containers.locate(\"], [onclick^=\"HuntViews.containers.openCompose(\"]";
+    [onclick^=\"HuntViews.containers.locate(\"], [onclick^=\"HuntViews.containers.openCompose(\"], .st-auto, #stPanes [data-v=\"large\"], #stPanes [data-v=\"apps\"], #stPanes [data-v=\"dupes\"]";
 /// Taken out again by html() where something shows notifications
-const HIDE_LINUX: &str = ", .settings-row:has(#notificationsToggle), #stPanes";
+const HIDE_LINUX: &str = ", .settings-row:has(#notificationsToggle)";
 /// Windows has no SIGHUP, can't show where a process writes, and has one way to end it
 const HIDE_WINDOWS: &str = ", [onclick^=\"restartProcess(\"], [onclick^=\"openLogs(\"], .tp-proc button.danger, .actions-menu [onclick^=\"HuntViews.vitals.killGroup\"][onclick$=\",true)\"], \
-    .jobs-recipes, .jc-card:not([data-tpl=\"custom\"]):not([data-tpl=\"script\"]), .jc-browse, .jc-envbox, .jc-logbox, [data-try], [data-preview], [onclick^=\"HuntViews.coding.stop(\"][onclick$=\"true)\"], .st-auto, #stPanes [data-v=\"large\"], #stPanes [data-v=\"apps\"], #stPanes [data-v=\"dupes\"]";
+    .jobs-recipes, .jc-card:not([data-tpl=\"custom\"]):not([data-tpl=\"script\"]), .jc-browse, .jc-envbox, .jc-logbox, [data-try], [data-preview], [onclick^=\"HuntViews.coding.stop(\"][onclick$=\"true)\"]";
 
 fn is(path: &str, file: &str) -> bool { path == file || path.ends_with(&format!("/{file}")) }
 

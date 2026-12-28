@@ -146,6 +146,12 @@ jobs:
         if: ${{ !cancelled() }}
         timeout-minutes: 15
         run: node scripts/cross-platform/containers.mjs "src-tauri/target/debug/hunt" shots
+      - name: Clean in a home folder made for it
+        if: ${{ !cancelled() && runner.os == 'Linux' }}
+        timeout-minutes: 10
+        run: |
+          sudo apt-get install -y --no-install-recommends gvfs gvfs-daemons dbus-daemon libglib2.0-bin
+          node scripts/cross-platform/clean.mjs "src-tauri/target/debug/hunt" shots
       - name: Open the window
         if: ${{ !cancelled() }}
         run: sh scripts/cross-platform/window.sh "src-tauri/target/debug/hunt" shots

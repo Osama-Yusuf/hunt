@@ -30,12 +30,14 @@ pub(super) const BUILDS: [(&str, &[&str], &str); 2] = [
 
 pub struct Item { pub id: String, group: &'static str, pub(super) title: String, pub path: String, pub size: u64, shared: u64, after: &'static str, pub(super) pick: bool, pub(super) age: Option<i64>, pub blocked: Option<String>,
     /// the repositories it's in, outermost first
-    repos: Vec<String> }
+    pub(super) repos: Vec<String>,
+    /// what runs in the innermost of them
+    pub running: Option<String> }
 impl Item {
     pub fn picked(&self) -> bool { self.pick && self.blocked.is_none() }
     pub fn json(&self) -> Value {
         json!({ "id": self.id, "group": self.group, "title": self.title, "path": self.path, "size": self.size, "shared": self.shared, "how": "trash",
-            "after": self.after, "pick": self.picked(), "age": self.age, "blocked": self.blocked })
+            "after": match &self.running { Some(who) => format!("{who} is running in this project. {}", self.after), None => self.after.into() }, "pick": self.picked(), "age": self.age, "blocked": self.blocked })
     }
 
     /// The scan's word against the disk as it is now. False when it's gone or isn't what it was
@@ -76,7 +78,7 @@ pub fn findings(t: &Tree, h: &str, at: i64) -> Vec<Item> {
         let n = &t.nodes[i as usize];
         if n.closed || n.size + n.shared < MIN_ITEM { return; }
         out.push(Item { id, group, title, path: t.path(i), size: n.size, shared: n.shared, after, pick: pick && n.size >= MIN_ITEM, age, repos,
-            blocked: if n.notes & CHECKOUT != 0 || marker(i, ".git") { Some(OWN_GIT.into()) } else { (n.notes & AWAY != 0).then(|| LINKS.into()) } });
+            running: None, blocked: if n.notes & CHECKOUT != 0 || marker(i, ".git") { Some(OWN_GIT.into()) } else { (n.notes & AWAY != 0).then(|| LINKS.into()) } });
     };
     for c in &CACHES {
         if let Some(i) = t.find(&format!("{h}/{}", c.at)) { add("caches", c.at.into(), c.title.into(), i, c.after, c.pick, None, vec![]); }
@@ -138,13 +140,32 @@ pub(super) fn stranger(p: &Path, home: &Path) -> std::result::Result<(), String>
 const QUIET: [(&str, &str); 5] = [("LC_ALL", "C"), ("GIT_ALLOW_PROTOCOL", "none"), ("GIT_NO_LAZY_FETCH", "1"), ("GIT_TERMINAL_PROMPT", "0"), ("GIT_OPTIONAL_LOCKS", "0")];
 
 pub(super) fn git(at: &Path, args: &[&str]) -> std::result::Result<std::process::Command, String> {
+    // a repository that git finds damaged is no reason to ask the one around it. Git compares this as text, so by its real name
+    let at = at.canonicalize().map_err(|e| e.to_string())?;
+    let at = PathBuf::from(at.to_str().ok_or("Hunt can't read the name of its folder")?.trim_start_matches(r"\\?\").replace(std::path::MAIN_SEPARATOR, "/"));
     let mut git = std::process::Command::new(crate::util::find_bin("git").ok_or(NO_GIT)?);
+    // not with the libraries an AppImage brings
+    #[cfg(target_os = "linux")]
+    crate::desktop::clean(&mut git);
     for (k, _) in std::env::vars_os().filter(|v| v.0.to_string_lossy().to_uppercase().starts_with("GIT_")) { git.env_remove(k); }
+    if let Some(up) = at.parent() { git.env("GIT_CEILING_DIRECTORIES", up); }
     git.envs(QUIET).args(["--no-pager", "-c", "core.fsmonitor=false", "-C"]).arg(at).args(args);
     Ok(git)
 }
 
 const LIMIT: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// Of a regular file only: a pipe in its place would keep Hunt waiting forever
+fn plain_file(p: &Path) -> std::io::Result<Vec<u8>> {
+    let mut o = std::fs::OpenOptions::new();
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::custom_flags(o.read(true), libc::O_NONBLOCK);
+    let mut f = o.read(true).open(p)?;
+    if !f.metadata()?.is_file() { return Err(std::io::Error::other("it isn't a file")); }
+    let mut b = vec![];
+    std::io::Read::read_to_end(&mut f, &mut b)?;
+    Ok(b)
+}
 
 /// Without its index, or with a damaged one, git can list nothing, or only a part, and say all went well.
 /// So the index has to be there and match the checksum at its end.
@@ -154,17 +175,21 @@ fn whole(repo: &Path) -> std::result::Result<(), String> {
         // warnings too: git leaves out what it can't read
         if out.status.success() && out.stderr.is_empty() { Ok(out.stdout) } else { Err(String::from_utf8_lossy(&out.stderr).trim().to_string()) }
     };
-    let at = String::from_utf8(ask(&["rev-parse", "--git-path", "index"])?).map_err(|e| e.to_string())?;
-    let at = repo.join(at.trim_end_matches(['\r', '\n']));
-    if std::fs::symlink_metadata(&at).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound) {
+    let said = String::from_utf8(ask(&["rev-parse", "--show-prefix", "--git-path", "index", "--git-path", "logs/HEAD"])?).map_err(|e| e.to_string())?;
+    let said: Vec<&str> = said.lines().collect();
+    // a prefix is what this folder is called in another repository
+    let ["", at, log] = said[..] else { return Err("another repository answered for it".into()) };
+    let (at, log) = (repo.join(at), repo.join(log));
+    let gone = |p: &Path| std::fs::symlink_metadata(p).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound);
+    if gone(&at) {
         // nothing was ever added to a new one
-        return if ask(&["rev-list", "-n", "1", "--all"])?.is_empty() { Ok(()) } else { Err("its index is missing".into()) };
+        return if gone(&log) && ask(&["rev-list", "-n", "1", "--all"])?.is_empty() { Ok(()) } else { Err("its index is missing".into()) };
     }
     // a split index keeps most of it in files beside it
     for f in std::fs::read_dir(at.parent().unwrap_or(repo)).map_err(|e| e.to_string())? {
         let f = f.map_err(|e| e.to_string())?;
         if f.path() != at && !f.file_name().to_string_lossy().starts_with("sharedindex.") { continue; }
-        let b = std::fs::read(f.path()).map_err(|e| format!("its index can't be read: {e}"))?;
+        let b = plain_file(&f.path()).map_err(|e| format!("its index can't be read: {e}"))?;
         // with index.skipHash there are zeros instead: no telling then
         let ends = |a: &'static ring::digest::Algorithm| b.len().checked_sub(a.output_len()).is_some_and(|n| ring::digest::digest(a, &b[..n]).as_ref() == &b[n..]);
         if !ends(&ring::digest::SHA1_FOR_LEGACY_USE_ONLY) && !ends(&ring::digest::SHA256) { return Err("its index is damaged, or has no checksum".into()); }
@@ -176,7 +201,7 @@ fn whole(repo: &Path) -> std::result::Result<(), String> {
 pub(super) fn tracked(p: &Path, home: &Path) -> std::result::Result<(), String> {
     let unsure = |e: String| format!("Hunt couldn't ask git whether it's part of the project: {e}");
     let mut asked = false;
-    for repo in p.ancestors().skip(1).take_while(|a| a.starts_with(home)).filter(|a| a.join(".git").exists()) {
+    for repo in p.ancestors().skip(1).take_while(|a| a.starts_with(home)).filter(|a| a.join(".git").symlink_metadata().is_ok()) {
         whole(repo).map_err(unsure)?;
         // every name it tracks, compared here: git's own patterns know neither [names] nor Ä and ä. Its settings may put
         // its files elsewhere, so it's told where they are. --sparse: a folder it left out is named as one, `packages/`, also when
@@ -266,5 +291,65 @@ mod tests {
         assert_eq!(tracked(&h.join("tree/node_modules"), &h), Ok(()));
         fs::remove_file(p.join(".git/worktrees/tree/index")).unwrap();
         assert!(tracked(&h.join("tree/node_modules"), &h).unwrap_err().contains("index is missing"));
+    }
+
+    /// Your dotfiles in a repository of your home folder know nothing of a project's own files
+    #[test]
+    fn a_damaged_repository_is_not_answered_for_by_the_one_around_it() {
+        let (t, h) = home();
+        let outer = repo(&h, "home", false);
+        let head = repo(&outer, "app", true).join(".git/HEAD");
+        // by its real name, as the system wrote it (a short name on CI's Windows), and through a link
+        let link = h.join("link");
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&outer, &link).unwrap();
+        #[cfg(windows)]
+        assert!(std::process::Command::new("cmd").args(["/c", "mklink", "/J"]).arg(&link).arg(&outer).output().unwrap().status.success());
+        let good = fs::read(&head).unwrap();
+        for home in [&outer, &t.path().join("home"), &link] {
+            let said = || tracked(&home.join("app/node_modules"), home);
+            for bad in [Some(vec![]), Some(vec![0; good.len()]), Some(b"something else".to_vec()), None] {
+                match &bad { Some(b) => fs::write(&head, b).unwrap(), None => fs::remove_file(&head).unwrap() }
+                assert!(said().is_err_and(|e| e.contains("couldn't ask git")), "{} {bad:?}: {:?}", home.display(), said());
+            }
+            fs::write(&head, &good).unwrap();
+            assert!(said().is_err_and(|e| e.contains("Git tracks")), "{}: {:?}", home.display(), said());
+        }
+    }
+
+    #[test]
+    fn a_repository_that_lost_its_branches_and_index_is_no_answer() {
+        let (_t, h) = home();
+        let p = repo(&h, "app", true);
+        fs::remove_file(p.join(".git/index")).unwrap();
+        fs::remove_dir_all(p.join(".git/refs/heads")).unwrap();
+        fs::create_dir(p.join(".git/refs/heads")).unwrap();
+        assert!(tracked(&p.join("node_modules"), &h).unwrap_err().contains("index is missing"));
+    }
+
+    /// As when the drive it leads to is away
+    #[test]
+    fn a_git_that_leads_nowhere_is_no_answer() {
+        let (_t, h) = home();
+        let outer = repo(&h, "home", false);
+        let build = outer.join("app/node_modules");
+        fs::create_dir_all(&build).unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(h.join("away"), outer.join("app/.git")).unwrap();
+        #[cfg(windows)]
+        assert!(std::process::Command::new("cmd").args(["/c", "mklink", "/J"]).arg(outer.join("app").join(".git")).arg(h.join("away")).output().unwrap().status.success());
+        assert!(tracked(&build, &outer).is_err_and(|e| e.contains("couldn't ask git")), "{:?}", tracked(&build, &outer));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_pipe_in_the_place_of_the_index_keeps_nobody_waiting() {
+        let (_t, h) = home();
+        let p = repo(&h, "app", true);
+        let index = p.join(".git/index");
+        fs::remove_file(&index).unwrap();
+        let c = std::ffi::CString::new(index.to_str().unwrap()).unwrap();
+        assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0);
+        assert!(tracked(&p.join("node_modules"), &h).unwrap_err().contains("it isn't a file"));
     }
 }
