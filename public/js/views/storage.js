@@ -622,7 +622,7 @@
     if (!now && Date.now() - volsAt < 30_000) return;
     volsAt = Date.now();
     const seq = ++volsSeq; // a newer list (this one's or chooseFolder's) wins over a late reply
-    return sourceAction('storage', 'volumes', { volume: vol }, () => {}).then(v => { if (seq === volsSeq) setVols(v); });
+    return sourceAction('storage', 'volumes', { volume: vol }, () => {}).then(v => { if (seq === volsSeq) setVols(v?.list); });
   }
   function setVols(v) {
     if (!Array.isArray(v) || JSON.stringify(v) === JSON.stringify(vols)) return;

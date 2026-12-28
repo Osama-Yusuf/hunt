@@ -1859,7 +1859,7 @@ test('Storage volume picker: shown with one disk, boot-only panes hide on anothe
   const boot = { name: 'Boot', path: '/', total: 100, free: 40, boot: true };
   const ext = { name: 'Backup', path: '/Volumes/Backup', total: 50, free: 10, removable: true, kind: 'removable' };
   const storage = { scan: { at: 1 }, disk: { total: 100, free: 40, data: 50 }, vol: { path: '', scan: {} } };
-  replies.set('/api/sources/storage/volumes', [boot]);
+  replies.set('/api/sources/storage/volumes', { ok: true, list: [boot] });
   context.Hunt.sourceData.storage = storage;
   replies.set('/api/sources/storage/tree', { path: '/', s: 9, kids: [{ n: 'first', s: 9 }] });
   replies.set('/api/sources/storage/clean', { items: [] });
@@ -1874,7 +1874,7 @@ test('Storage volume picker: shown with one disk, boot-only panes hide on anothe
   assert.equal(picker.hidden, false, 'one disk: the picker still shows');
   assert.match(picker.dataset.opts, /Boot · Internal</);
   assert.match(root.querySelector('#stCrumbs').firstChild._parentHTML, /Boot/);
-  replies.set('/api/sources/storage/volumes', [boot, ext]);
+  replies.set('/api/sources/storage/volumes', { ok: true, list: [boot, ext] });
   context.HuntViews.storage.render();
   await settle();
   assert.doesNotMatch(picker.dataset.opts, /Backup/, 'a render alone does not ask for the disks again');
@@ -1920,7 +1920,7 @@ test('Storage volume picker: shown with one disk, boot-only panes hide on anothe
   storage.vol.scan = { at: 0 }; // the backend let the map go
   context.HuntViews.storage.render();
   assert.doesNotMatch(list.firstChild?._parentHTML || '', /Photos/, 'no stale rings');
-  replies.set('/api/sources/storage/volumes', [boot]); // unmounted
+  replies.set('/api/sources/storage/volumes', { ok: true, list: [boot] }); // unmounted
   picker.dispatchEvent({ type: 'focus' });
   await settle(); await settle();
   assert.ok(!asked.some(([a]) => a === 'stop'), 'switching disks does not stop the other scan');
@@ -1971,7 +1971,7 @@ test('Storage Scan a folder: the folder gets its own scan, map and Stop, and goe
   const boot = { name: 'Boot', path: '/', total: 100, free: 40, boot: true };
   const ext = { name: 'Backup', path: '/Volumes/Backup', total: 50, free: 10, kind: 'removable' };
   const storage = { scan: { at: 1 }, disk: { total: 100, free: 40, data: 50 }, vol: { path: '', scan: {} } };
-  replies.set('/api/sources/storage/volumes', [boot, ext]);
+  replies.set('/api/sources/storage/volumes', { ok: true, list: [boot, ext] });
   context.Hunt.sourceData.storage = storage;
   replies.set('/api/sources/storage/tree', { path: '/', s: 9, kids: [{ n: 'boot-stuff', s: 9 }] });
   replies.set('/api/sources/storage/clean', { items: [] });
@@ -2008,7 +2008,7 @@ test('Storage Scan a folder: the folder gets its own scan, map and Stop, and goe
   assert.match(root.querySelector('#stVolSpace').textContent, /free on Backup/);
   assert.match(root.querySelector('#stLegend').firstChild._parentHTML, /2 folders need Full Disk Access/, 'skipped protected folders are counted');
   // its disk unmounts: the folder goes and the startup disk is back
-  replies.set('/api/sources/storage/volumes', [boot]);
+  replies.set('/api/sources/storage/volumes', { ok: true, list: [boot] });
   replies.set('/api/sources/storage/tree', { path: '/', s: 9, kids: [{ n: 'boot-stuff', s: 9 }] });
   storage.vol = { path: dir, gone: dir, scan: {} }; // the backend saw its disk go
   picker.dispatchEvent({ type: 'focus' });
@@ -2022,7 +2022,7 @@ test('Storage Scan a folder: a refused scan stays on the current disk, a disk mo
   const boot = { name: 'Boot', path: '/', total: 100, free: 40, boot: true };
   const ext = { name: 'Backup', path: '/Volumes/Backup', total: 50, free: 10, kind: 'removable' };
   const storage = { scan: { at: 1 }, disk: { total: 100, free: 40, data: 50 }, vol: { path: '', scan: {} } };
-  replies.set('/api/sources/storage/volumes', [boot, ext]);
+  replies.set('/api/sources/storage/volumes', { ok: true, list: [boot, ext] });
   context.Hunt.sourceData.storage = storage;
   replies.set('/api/sources/storage/tree', { path: '/', s: 9, kids: [{ n: 'boot-stuff', s: 9 }] });
   replies.set('/api/sources/storage/clean', { items: [] });
@@ -2050,7 +2050,7 @@ test('Scan a folder on an unlisted mount root maps it as a folder and never boun
   const { context, document, replies } = dashboard();
   storageWithTreeCount(context, replies);
   const boot = { name: 'Macintosh HD', path: '/', kind: 'internal', boot: true, total: 100, free: 80 };
-  replies.set('/api/sources/storage/volumes', [boot]);
+  replies.set('/api/sources/storage/volumes', { ok: true, list: [boot] });
   replies.set('/api/sources/storage/chooseFolder', { path: '/Users/me/OrbStack', host: { path: '/Users/me/OrbStack', name: 'OrbStack', total: 50, free: 40 } });
   replies.set('/api/sources/storage/scan', {});
   const fetch = context.fetch, sent = [];
@@ -2079,7 +2079,7 @@ test('Storage Scan a folder keeps the startup disk and listed disks in the picke
     storageWithTreeCount(context, replies);
     replies.set('/api/sources/storage/chooseFolder', { path: '/Users/me/src', host: { path: '/', name: 'Macintosh HD', total: 100, free: 80 } });
     replies.set('/api/sources/storage/scan', {});
-    replies.set('/api/sources/storage/volumes', listed);
+    replies.set('/api/sources/storage/volumes', { ok: true, list: listed });
     context.setTab('storage');
     await settle(); await settle();
     const pick = document.getElementById('stVol');

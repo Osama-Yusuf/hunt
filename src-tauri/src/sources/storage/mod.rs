@@ -41,10 +41,10 @@ impl Storage {
         if c.demo && demo_refuses(name) { return Err(ApiErr::bad("Not in the demo")); }
         source_action! { name;
             "scan" | "stop" if c.demo => Ok(json!({})),
-            "volumes" if c.demo => Ok(json!([])),
+            "volumes" if c.demo => Ok(json!({ "list": [] })),
             "chooseFolder" if c.demo => Ok(json!({ "cancelled": true })),
             "chooseFolder" => Self::choose_folder().await,
-            "volumes" => { self.vol_map(vol_of(p)); Ok(json!(self.volumes(false).await)) } // the page is looking at it: keep its map
+            "volumes" => { self.vol_map(vol_of(p)); Ok(json!({ "list": self.volumes(false).await })) } // the page is looking at it: keep its map
             "tree" if c.demo && !vol_of(p).is_empty() => {
                 let t = crate::demo::get_frozen("storageVolTree");
                 if vol_of(p) == t.str_of("path") && matches!(p.str_of("path"), "" | "/") { Ok(t) } else { Err(ApiErr::gone("No demo scan for that disk")) }

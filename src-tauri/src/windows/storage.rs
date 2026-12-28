@@ -69,7 +69,7 @@ impl Storage {
                 let i = t.find(p.str_of("path")).ok_or_else(|| ApiErr::gone("That folder is gone"))?;
                 Ok(view::view(&t, i, p["depth"].as_u64().unwrap_or(4).min(6) as usize))
             }
-            "volumes" => Ok(json!([{ "name": root().trim_end_matches('/'), "path": "/", "boot": true, "kind": "internal" }])),
+            "volumes" => Ok(json!({ "list": [{ "name": root().trim_end_matches('/'), "path": "/", "boot": true, "kind": "internal" }] })),
             "clean" => Ok(json!({ "items": self.items(c).await.iter().map(clean::Item::json).collect::<Vec<_>>() })),
             "run" => self.run(c, p.str_of("id"), p["byHand"] == true).await,
             "stopClean" => Ok(json!({ "active": false })), // each step is one move, with nothing to stop halfway
