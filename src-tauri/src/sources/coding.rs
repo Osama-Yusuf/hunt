@@ -41,7 +41,10 @@ fn bundled(comm: &str) -> bool {
 }
 
 #[cfg(target_os = "macos")]
-fn agent(p: &crate::table::Proc) -> Option<&'static str> { agent_of(&p.comm) }
+fn agent(p: &crate::table::Proc) -> Option<&'static str> { agent_of(&p.comm).filter(|a| *a != "Claude Code" || !service(p.pid)) }
+/// `claude daemon run`, Claude Code's service for background sessions: only its arguments tell it from a session
+#[cfg(target_os = "macos")]
+fn service(pid: i32) -> bool { crate::procs::argv(pid).is_some_and(|a| a.get(1).is_some_and(|x| x == "daemon")) }
 #[cfg(not(target_os = "macos"))]
 use elsewhere::agent;
 
@@ -339,6 +342,21 @@ mod tests {
             (500, 1, "/Users/me/.local/share/claude/versions/2.1.322"), // the native install
         ]);
         assert_eq!(agent_pids(&t), [102, 201, 400, 500]);
+    }
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn claude_codes_service_is_not_an_agent_and_its_sessions_are() {
+        let dir = tempfile::tempdir().unwrap();
+        for f in ["daemon", "session"] { std::fs::write(dir.path().join(f), "").unwrap(); }
+        // stand-ins that wait on their input, with the arguments a service and a session have
+        let run = |arg: &str| std::process::Command::new("/bin/cat").args([arg, "-"]).current_dir(dir.path())
+            .stdin(std::process::Stdio::piped()).spawn().unwrap();
+        let mut both = [run("daemon"), run("session")];
+        let [service, session] = [&both[0], &both[1]].map(|c| c.id() as i32);
+        let claude = "/Users/me/.local/bin/claude";
+        let found = agent_pids(&table(&[(service, 1, claude), (session, service, claude)]));
+        for c in &mut both { c.kill().unwrap(); c.wait().unwrap(); }
+        assert_eq!(found, [session]);
     }
     #[test]
     fn where_it_lives() {
