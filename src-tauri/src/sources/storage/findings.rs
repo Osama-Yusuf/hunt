@@ -204,6 +204,17 @@ pub fn findings(t: &Tree, h: &str, now: i64, running: &[(String, String)], has: 
         }
     }
 
+    // one by one: Playwright's MCP server and agents keep sign-ins in the same folder
+    let playwright = format!("{caches}/ms-playwright");
+    if let Some(i) = t.find(&playwright) {
+        for k in &t.nodes[i as usize].kids {
+            let name = &*t.nodes[*k as usize].name;
+            let path = format!("{playwright}/{name}");
+            if !crate::util::playwright_browser(name) || held(&path) == 0 { continue; }
+            out.push(del("caches", format!("cache:playwright/{name}"), &format!("Playwright's {name}"), path, "npx playwright install downloads it again", false));
+        }
+    }
+
     // Xcode's own clutter that needs no tool to find
     let dev = format!("{h}/Library/Developer");
     for (id, rel, title, after, pick) in [
@@ -273,7 +284,7 @@ const BUILD_NAMES: [&str; 6] = ["node_modules", "target", ".venv", "venv", "Pods
 
 /// id, folder under home, title, clean command, picked, what happens after
 type Cache = (&'static str, &'static str, &'static str, Option<&'static [&'static str]>, bool, &'static str);
-pub(super) const CACHES: [Cache; 13] = [
+pub(super) const CACHES: [Cache; 12] = [
     ("npm", ".npm/_cacache", "npm cache", Some(&["npm", "cache", "clean", "--force"]), true, "npm downloads packages again as needed"),
     ("pnpm", "Library/pnpm/store", "pnpm store (unused packages)", Some(&["pnpm", "store", "prune"]), true, "Only packages no project uses are removed"),
     ("yarn", "Library/Caches/Yarn", "Yarn cache", Some(&["yarn", "cache", "clean"]), true, "Yarn downloads packages again as needed"),
@@ -285,7 +296,6 @@ pub(super) const CACHES: [Cache; 13] = [
     ("go", "go/pkg/mod", "Go module cache", Some(&["go", "clean", "-modcache"]), false, "Every Go project downloads its modules again"),
     ("cargo", ".cargo/registry", "Cargo registry", None, false, "Every Rust project downloads its crates again"),
     ("gradle", ".gradle/caches", "Gradle caches", None, false, "The next Gradle build is slow while it downloads again"),
-    ("playwright", "Library/Caches/ms-playwright", "Playwright browsers", None, false, "Tests download the browsers again"),
     ("jetbrains", "Library/Caches/JetBrains", "JetBrains caches", None, false, "IDEs re-index projects on next open"),
 ];
 

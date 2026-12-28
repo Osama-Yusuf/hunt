@@ -1,6 +1,7 @@
 //! What cleaning means the same on Windows and Linux: what may be listed, when it's picked, and what git is
 //! asked before a build folder moves. The caches, the checks of the disk and the move are each system's own.
 use super::{APART, CACHES, LINKED, LINKS, PLAYWRIGHT, comm, within};
+use crate::util::playwright_browser as browser;
 use crate::walk::{AWAY, CHECKOUT, MARKERS, Tree};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
@@ -15,12 +16,6 @@ pub(super) struct Cache { pub title: &'static str, pub at: &'static str, pub aft
 pub(super) fn hex(s: &str, n: usize) -> bool { s.len() >= n && s.bytes().take(n).all(|b| b.is_ascii_hexdigit()) }
 /// 20.11.0, 23.0.0-nightly…
 pub(super) fn version(s: &str) -> bool { s.starts_with(|c: char| c.is_ascii_digit()) && s.contains('.') }
-/// chromium-1200, firefox_beta-1500: the names Playwright downloads under. Its MCP server and its agents keep
-/// profiles, with sign-ins, beside them (mcp-chrome-…, daemon)
-pub(super) fn browser(s: &str) -> bool {
-    s.rsplit_once('-').is_some_and(|(name, n)| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()) && ["chromium", "chromium_headless_shell", "chromium_tip_of_tree",
-        "chromium_tip_of_tree_headless_shell", "firefox", "firefox_beta", "webkit", "ffmpeg", "winldd", "android"].contains(&name))
-}
 
 /// What a project builds into, by the file that makes it one
 pub(super) const BUILDS: [(&str, &[&str], &str); 2] = [
