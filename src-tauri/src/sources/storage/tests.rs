@@ -241,6 +241,8 @@ fn clean_list_finds_stale_builds_caches_and_open_apps() {
     big(h.join("Library/Caches/com.tinyspeck.slackmacgap/Cache.db"));
     fs::write(h.join("Library/Caches/com.tinyspeck.slackmacgap/more"), vec![1u8; 90 << 20]).unwrap();
     big(h.join("Library/Caches/Homebrew/x.tar.gz"));
+    big(h.join("Library/Caches/ms-playwright/chromium-1255/chrome"));
+    for p in ["mcp-chrome-profile/Default/Cookies", "daemon/profile/Cookies", "chromium-old/mine"] { big(h.join("Library/Caches/ms-playwright").join(p)); } // sign-ins, and a name that isn't Playwright's
     for v in ["16.1 (20B)", "17.0 (21A)", "17.2 (21C)"] { big(h.join(format!("Library/Developer/Xcode/iOS DeviceSupport/{v}/Symbols/a"))); std::thread::sleep(Duration::from_millis(1100)); }
     let mut tree = walk::walk(&t.to_string_lossy(), &[], &Progress::default());
     tree.show = t.to_string_lossy().into_owned();
@@ -261,6 +263,8 @@ fn clean_list_finds_stale_builds_caches_and_open_apps() {
 
     assert_eq!(get("cache:npm").how, How::Command(vec!["npm".into(), "cache".into(), "clean".into(), "--force".into()]));
     assert!(!items.iter().any(|i| i.id == "cache:brew"), "no brew here: its folder isn't offered");
+    let pw: Vec<_> = items.iter().filter(|i| i.path.as_deref().is_some_and(|p| p.contains("ms-playwright"))).map(|i| (i.id.as_str(), i.pick)).collect();
+    assert_eq!(pw, [("cache:playwright/chromium-1255", false)], "the browser only, never the sign-ins beside it");
     assert_eq!(get("com.tinyspeck.slackmacgap").blocked.as_deref(), Some("Quit Slack first"));
     assert!(!get("com.tinyspeck.slackmacgap").pick, "app caches are offered, not picked");
     let ds: Vec<&Item> = items.iter().filter(|i| i.id.starts_with("devsupport:")).collect();

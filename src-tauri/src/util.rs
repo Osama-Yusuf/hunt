@@ -173,6 +173,13 @@ pub fn pid_of(v: &serde_json::Value) -> Option<i32> {
 
 pub fn round1(x: f64) -> f64 { (x * 10.0).round() / 10.0 }
 
+/// chromium-1200, firefox_beta-1500: the names Playwright downloads under. Its MCP server and its agents keep
+/// profiles, with sign-ins, beside them (mcp-chrome-…, daemon)
+pub fn playwright_browser(s: &str) -> bool {
+    s.rsplit_once('-').is_some_and(|(name, n)| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()) && ["chromium", "chromium_headless_shell", "chromium_tip_of_tree",
+        "chromium_tip_of_tree_headless_shell", "firefox", "firefox_beta", "webkit", "ffmpeg", "winldd", "android"].contains(&name))
+}
+
 #[cfg(unix)]
 #[cfg(test)]
 mod tests {
