@@ -193,7 +193,7 @@
       starting = false;
       if (!r) return paint();
       if (r.refused.length) showToast(r.refused.length === 1 ? r.refused[0].error : `${r.refused.length} files were skipped: ${r.refused[0].error}`, 'warn');
-      if (r.added.length) { try { localStorage.setItem('hunt:compress-preset', preset); } catch {} HuntLarge.unpick?.(); close(); window.scrollTo({ top: 0, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }); } else paint();
+      if (r.added.length) { try { localStorage.setItem('hunt:compress-preset', preset); } catch {} HuntLarge.unpick?.(); close(); window.scrollStarts?.(); window.scrollTo({ top: 0, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }); } else paint();
     }
     ov.addEventListener('click', e => { const a = e.target.closest('[data-sh]')?.dataset.sh; if (e.target === ov || a === 'close') close(); else if (a === 'go') go(); });
     ov.addEventListener('change', e => { if (e.target.name === 'cxPreset') { preset = e.target.value; paint(); measure(); } });

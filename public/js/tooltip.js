@@ -44,5 +44,5 @@ html[data-theme="light"] .tip { background: var(--text); color: var(--bg-deep); 
   });
   document.addEventListener('hunt:leave', hide);
   document.addEventListener('mousedown', hide);
-  document.addEventListener('scroll', hide, true);
+  document.addEventListener('scroll', () => { if (!window.scrollSettling) hide(); }, true);
 })();
