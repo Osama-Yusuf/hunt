@@ -254,7 +254,8 @@ const WINDOWS: Swaps = &[
         (r#"<span class="link">Attach ›</span></button>"#, "</div>"),
         ("(shellHint(m))}</div></section>", r#"(shellHint(m))}</div><p class="hcap mnote">Hunt can't attach to a machine's sessions from Windows yet, so it only lists them.</p></section>"#),
     ]),
-    ("js/view-registry.js", &[("Search sessions, folders, branches, agents", "Search sessions, folders, agents")]),
+    ("js/view-registry.js", &[("Search sessions, folders, branches, agents", "Search sessions, folders, agents"), ("Search apps, bundle IDs, processes", "Search apps, processes")]),
+    ("js/views/servers.js", &[("python3 -m http.server", "python -m http.server")]), // python.org's installer adds no python3
     ("js/terminal.js", &[("DETACH_KEYS[params.mux] ?", "DETACH_KEYS[params.mux?.split(':')[0]] ?"), ("esc(DETACH_KEYS[params.mux])", "esc(DETACH_KEYS[params.mux.split(':')[0]])")]),
     // Task Scheduler's tasks in the Mac's form: one program instead of a shell's line, no log or variables of its own
     ("js/views/jobs.js", &[
@@ -355,7 +356,7 @@ const HIDE: &str = "#orbBtn, #usageReveal, #autoUpdateRow, .settings-row:has(#re
 /// Taken out again by html() where something shows notifications
 const HIDE_LINUX: &str = ", .settings-row:has(#notificationsToggle)";
 /// Windows has no SIGHUP, can't show where a process writes, and has one way to end it
-const HIDE_WINDOWS: &str = ", [onclick^=\"restartProcess(\"], [onclick^=\"openLogs(\"], .tp-proc button.danger, .actions-menu [onclick^=\"HuntViews.vitals.killGroup\"][onclick$=\",true)\"], \
+const HIDE_WINDOWS: &str = ", [onclick^=\"restartProcess(\"], [onclick^=\"openLogs(\"], [onclick^=\"openLogs(\"] + .actions-divider, .tp-proc button.danger, .actions-menu [onclick^=\"HuntViews.vitals.killGroup\"][onclick$=\",true)\"], \
     .jobs-recipes, .jc-card:not([data-tpl=\"custom\"]):not([data-tpl=\"script\"]), .jc-browse, .jc-envbox, .jc-logbox, [data-try], [data-preview], [onclick^=\"HuntViews.coding.stop(\"][onclick$=\"true)\"]";
 
 fn is(path: &str, file: &str) -> bool { path == file || path.ends_with(&format!("/{file}")) }

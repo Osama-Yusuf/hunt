@@ -27,9 +27,13 @@ fn window(app: &AppHandle, focus: bool) {
         .title("Hunt")
         .inner_size(1400.0, 850.0)
         .min_inner_size(800.0, 500.0)
+        .prevent_overflow() // a laptop's screen may be smaller than that
+        .center()
         .focused(focus)
         .background_color(tauri::window::Color(12, 13, 15, 255))
-        .initialization_script("window.__HUNT_APP__ = true;")
+        // the browser's own menu (Back, Save as, Print) stays only where there is text to copy or paste
+        .initialization_script("window.__HUNT_APP__ = true; addEventListener('contextmenu', e => { \
+            if (!e.target.closest?.('input, textarea, .xterm') && !String(getSelection())) e.preventDefault(); });")
         .on_navigation(move |u| {
             // links away from Hunt open in the browser, not in this window
             let ours = matches!(u.host_str(), Some("localhost" | "127.0.0.1")) && u.port() == Some(crate::server::port());

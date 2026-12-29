@@ -398,6 +398,11 @@ impl Jobs {
             "run" => self.change(&p["id"], |_, t, _| {
                 if unsafe { t.State() }? == TASK_STATE_RUNNING { return Err(ApiErr::bad("Already running")); }
                 unsafe { t.Run(&VARIANT::default()) }?;
+                // the next look is a minute away, so a short job gets the time to end before this one
+                for _ in 0..20 {
+                    std::thread::sleep(std::time::Duration::from_millis(100));
+                    if !matches!(unsafe { t.State() }?, TASK_STATE_RUNNING | TASK_STATE_QUEUED) { break; }
+                }
                 Ok(())
             }),
             "toggle" => { let on = p["enable"].as_bool().ok_or_else(|| ApiErr::bad("Say enable true or false"))?; self.toggle(&p["id"], on) }
