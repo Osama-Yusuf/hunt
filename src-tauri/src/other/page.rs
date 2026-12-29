@@ -56,6 +56,9 @@ const SWAP: Swaps = &[
         ("pill.style.display = ready ?", "pill.style.display = u.available ?"),
         ("`Restart to update to ${u.latest}`", "`Hunt ${u.latest} is out`"),
         ("$('updateBadge').addEventListener('click', installUpdate);", "$('updateBadge').addEventListener('click', () => window.open(update.url, '_blank'));"),
+        // the outline follows the arrow keys
+        ("showPane(btns[(i + (e.key === 'ArrowDown' ? 1 : btns.length - 1)) % btns.length].dataset.pane);",
+         "const next = btns[(i + (e.key === 'ArrowDown' ? 1 : btns.length - 1)) % btns.length]; showPane(next.dataset.pane); next.focus();"),
     ]),
     ("views/history.html", &[]),
     ("views/lock.html", &[("Unlock with Touch ID", "Unlock")]),
