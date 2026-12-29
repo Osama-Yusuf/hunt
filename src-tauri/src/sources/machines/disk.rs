@@ -9,10 +9,10 @@ use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 
 /// Given to `sh` on its standard input, so a login shell that isn't like sh (fish, csh) never reads any of it.
 /// $1 the mount, $2 the smallest size worth a line, in KB. Lines out, tab after each letter:
-/// P the folder du walks, M another Btrfs subvolume of that disk mounted inside it, R when it reads as root,
+/// P the folder du walks, M that and the other Btrfs subvolumes of its disk mounted inside it, R when it reads as root,
 /// N lines so far, D/F size and path of a folder or a file, E how many things it couldn't read.
 /// du names a folder right after what is in it, which tells the two apart. It stops at a subvolume, as at any
-/// other disk, so those are walked first, inner ones before outer ones, and the folders above get their size here.
+/// other disk, so those are walked first, inner ones before outer ones, and the folders above, which are listed however small, get their size here.
 const SCRIPT: &str = r#"{ export LC_ALL=C
 p=$1; min=$2; s=
 if [ "$(uname)" = Darwin ] && [ "$p" = / ] && [ -d /System/Volumes/Data ]; then p=/System/Volumes/Data; fi
@@ -28,15 +28,16 @@ if [ -r /proc/mounts ]; then
     case $at in *\\*) continue;; "${p%/}"/*) ;; *) continue;; esac
     d=$(stat -c %d "$at" 2>/dev/null) || continue
     case $seen in *" $d "*) continue;; esac
-    seen="$seen$d "; set -- "$at" "$@"; echo "M	$at"
+    seen="$seen$d "; set -- "$at" "$@"
   done </proc/mounts
 fi
-{ $s $n du -xak "$@" 2>&1 >&3 3>&- | awk 'END { print "E\t" NR }' >&3; } 3>&1 | awk -v min="$min" '
+{ for a; do echo "M	$a" >&3; done; $s $n du -xak "$@" 2>&1 >&3 3>&- | awk 'END { print "E\t" NR }' >&3; } 3>&1 | awk -v min="$min" '
 { i = index($0, "\t"); k = substr($0, 1, i - 1); f = substr($0, i + 1)
   if (k == "E") e = f
+  if (k == "M") { print; do up[f] = up["/" f] = 1; while (sub("/[^/]*$", "", f) && f != "") }
   if (k !~ /^[0-9]+$/) next
   n++
-  if (k + 0 >= min) { q = f; if (q !~ /\/$/) q = q "/"; print (index(prev, q) == 1 ? "D" : "F") "\t" k "\t" f }
+  if (k + 0 >= min || f in up) { q = f; if (q !~ /\/$/) q = q "/"; print (index(prev, q) == 1 ? "D" : "F") "\t" k "\t" f }
   prev = f; if (n % 5000 == 0) { print "N\t" n; fflush() } }
 END { print "N\t" n; print "E\t" e }'
 exit; } </dev/null
@@ -290,11 +291,13 @@ mod tests {
         std::fs::write(d.join("small"), "x").unwrap();
         std::fs::create_dir(d.join("shut")).unwrap();
         std::fs::set_permissions(d.join("shut"), std::os::unix::fs::PermissionsExt::from_mode(0)).unwrap();
-        let mut c = std::process::Command::new("sh").stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).spawn().unwrap();
-        std::io::Write::write_all(&mut c.stdin.take().unwrap(), script(d.to_str().unwrap(), 0.0).as_bytes()).unwrap();
-        let o = c.wait_with_output().unwrap();
+        let run = |used| { let mut c = std::process::Command::new("sh").stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).spawn().unwrap();
+        std::io::Write::write_all(&mut c.stdin.take().unwrap(), script(d.to_str().unwrap(), used).as_bytes()).unwrap();
+            c.wait_with_output().unwrap() };
+        let (o, all_small) = (run(0.0), run(1e14));
         std::fs::set_permissions(d.join("shut"), std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
         std::fs::remove_dir_all(&d).unwrap();
+        assert!(fold(&String::from_utf8_lossy(&all_small.stdout)).top.is_some_and(|t| t["kids"].is_null()), "the disk itself is always there");
         let out = String::from_utf8_lossy(&o.stdout);
         let f = fold(&out);
         let t = f.top.unwrap_or_else(|| panic!("{out} {}", String::from_utf8_lossy(&o.stderr)));
