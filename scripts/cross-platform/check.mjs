@@ -147,7 +147,7 @@ try {
   if (win) check('the map on its tab', ['Windows', 'Users', 'Program Files'].filter(n => seen.text.storage.includes(n)).join(', ') || seen.text.storage, 'Windows, Users, Program Files', 'expected', ['Windows', 'Users', 'Program Files'].every(n => seen.text.storage.includes(n)));
   check('script errors in the page', seen.errors.join(' | ') || 'none', 'none', 'expected', !seen.errors.length);
   check('our server on the page', seen.ports.some(p => p.includes(String(OURS))) ? 'listed' : 'missing', 'listed', 'expected', seen.ports.some(p => p.includes(String(OURS))));
-  check('arrow keys in a row menu', seen.arrows ? 'move' : 'stuck', 'move', 'expected', seen.arrows);
+  check('arrow keys in a row menu and Settings', seen.arrows ? 'move' : 'stuck', 'move', 'expected', seen.arrows);
   if (!win) next('sessions');
   if (!win) await sessions({ api, check, project, url: `ws://127.0.0.1:${PORT}/`, headers, page });
   if (win) {

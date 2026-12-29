@@ -69,6 +69,8 @@ export async function openPage(link, out) {
       await run(`huntCommand('settings')`);
       await sleep(1500);
       await picture('settings');
+      await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'ArrowDown', code: 'ArrowDown' });
+      const outline = await run(`document.activeElement.matches('#settingsNav button.active')`);
       const tabs = await run(`[...document.querySelectorAll('#tabs [data-tab]')].map(b => b.dataset.tab)`) ?? [];
       await run('document.querySelector("#settingsModal").style.display = "none"');
       await run(`fetch('/api/settings', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: '{"hiddenTabs":[]}' }); Hunt.applyTabs([])`); // Jobs starts turned off
@@ -79,7 +81,7 @@ export async function openPage(link, out) {
         await picture(t);
         text[t] = await run(`document.querySelector('#${t}View').innerText`) ?? '';
       }
-      return { tabs, text, ports, errors, arrows: focused.every(Boolean) && new Set(focused).size === 3 };
+      return { tabs, text, ports, errors, arrows: outline && focused.every(Boolean) && new Set(focused).size === 3 };
     },
     async close() {
       clearInterval(refused);
