@@ -399,7 +399,8 @@ export async function storage({ source, check, api, bin }) {
   await until(() => !scan().running, 20000);
   check('a stopped scan', `${scan().running}, scanned: ${scan().at}`, 'false, scanned: 0', 'expected', scan().running === false && scan().at === 0);
   await act('scan');
-  await until(() => !scan().running && scan().at, 600000);
+  // a fresh runner's disk is slow: 5 to 9 minutes the first time, 20 seconds once Windows has it in memory
+  if (!await until(() => !scan().running && scan().at, 900000)) throw new Error(`No map after 15 minutes: ${JSON.stringify(scan())}`);
   const [size, free] = ps(`$d = Get-CimInstance Win32_LogicalDisk -Filter "DeviceID='$env:SystemDrive'"; "$($d.Size) $($d.FreeSpace)"`).split(' ').map(Number), gb = n => `${(n / 1e9).toFixed(1)} GB`;
   await until(() => Math.abs(source.storage.disk.free - free) < 1e9, 15000);
   const { disk } = source.storage;
