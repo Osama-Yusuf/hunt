@@ -1,6 +1,5 @@
 #!/bin/sh
 # Release settings shared with installations made under the previous name.
-previous_agent=devdock-agent
 
 release_file() {
   current="$HOME/.config/hunt/$1"
