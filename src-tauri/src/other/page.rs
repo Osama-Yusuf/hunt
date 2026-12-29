@@ -375,7 +375,8 @@ fn change(path: &str, text: &str, windows: bool) -> String {
     out = swapped(&path, &swapped(&path, &out, SWAP), if windows { WINDOWS } else { LINUX });
     for (from, to) in WORDS { out = out.replace(from, to); }
     if path.ends_with(".html") {
-        let hide = format!("<style>{HIDE}{} {{ display: none !important; }}</style>\n</head>", if windows { HIDE_WINDOWS } else { HIDE_LINUX });
+        // scrollbars are always there on these systems, and white unless told otherwise
+        let hide = format!("<style>{HIDE}{} {{ display: none !important; }} html {{ scrollbar-color: rgb(128 128 128 / .5) transparent; }}</style>\n</head>", if windows { HIDE_WINDOWS } else { HIDE_LINUX });
         out = out.replacen("</head>", &hide, 1);
     }
     out
