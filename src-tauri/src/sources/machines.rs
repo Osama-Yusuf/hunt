@@ -23,6 +23,7 @@ use std::time::Duration;
 use tauri::webview::cookie::time::{format_description::well_known::Rfc3339, OffsetDateTime};
 
 pub mod pin;
+mod disk;
 mod history;
 #[cfg(not(target_os = "macos"))]
 #[path = "../other/machines.rs"]
@@ -398,6 +399,7 @@ pub struct Machines {
     master: Mutex<Option<Arc<Master>>>,
     live: Mutex<HashMap<String, Live>>,
     agent_release: Arc<Mutex<AgentReleaseCache>>,
+    disk: Mutex<Option<disk::Kept>>,
 }
 
 struct Paths { dir: PathBuf, key: PathBuf, cert: PathBuf, file: PathBuf, pics: PathBuf, action_key: PathBuf }
@@ -816,7 +818,7 @@ impl Machines {
     }
 
     pub(super) fn quiet(name: &str) -> bool {
-        matches!(name, "usage" | "portHealth" | "portPhone")
+        matches!(name, "usage" | "portHealth" | "portPhone" | "disk" | "diskScan" | "diskStop")
     }
 
     pub async fn action(&self, c: &Ctx, name: &str, p: &Value) -> ApiResult<Value> {
@@ -869,6 +871,9 @@ impl Machines {
             "act" => self.act(c, p).await,
             "sessions" => remote_sessions(c, p).await,
             "sshCheck" => ssh_check(c, p).await,
+            "diskScan" => self.disk_scan(c, p),
+            "disk" => Ok(self.disk(p)),
+            "diskStop" => Ok(self.disk_stop(p)),
             "customize" => customize(c, p),
             "picture" => picture(c, p),
             "repair" => {
@@ -916,6 +921,7 @@ impl Machines {
     fn forget(&self, c: &Ctx, list: Vec<Value>, id: &str) -> ApiResult<Value> {
         save(c, &list.into_iter().filter(|m| m.str_of("id") != id).collect::<Vec<_>>())?;
         self.live.lock().unwrap().remove(id);
+        self.disk.lock().unwrap().take_if(|k| k.of(id));
         let _ = std::fs::remove_file(paths(&c.data).pics.join(format!("{id}.png")));
         history::remove(&c.data, id).map_err(|e| ApiErr::new(500, e.to_string()))?;
         Ok(json!({}))
@@ -1046,6 +1052,11 @@ impl Machines {
             base.push(if legacy { Self::reinstall_command(c, &master, m, true)? } else { UPDATE_COMMAND.replace("{key}", &key_code(m.str_of("agentFp"))) });
             return Ok(Some(TermSpec { keep: true, ..ssh(base) }));
         }
+        if p.str_of("kind") == "disk-clean" {
+            if !has(m, "agentFp") { return Err(bad("Pair this machine first")); }
+            base.push(Self::disk_clean(p.str_of("target"))?);
+            return Ok(Some(TermSpec { keep: true, ..ssh(base) }));
+        }
         if has(p, "kind") {
             let live = self.live.lock().unwrap();
             let s = live.get(m.str_of("id")).and_then(|l| l.snap.as_ref());
@@ -1101,6 +1112,13 @@ pub fn ssh_config_hosts(cfg: &str) -> Vec<(String, String)> {
     out
 }
 
+/// What to do about ssh's own failure (exit code 255)
+fn ssh_error(e: &str) -> String {
+    if re("(?i)Host key|known_hosts").is_match(e) { "Open a shell once to trust its SSH key".into() }
+    else if re("(?i)denied").is_match(e) { "SSH needs a key here: set who to connect as, or add your key to the machine".into() }
+    else { format!("SSH couldn't connect: {}", e.trim().split('\n').next_back().unwrap_or("")) }
+}
+
 /// Multiplexer sessions, over SSH with keys only: no prompt can hang it
 async fn remote_sessions(c: &Ctx, p: &Value) -> ApiResult<Value> {
     let mut list = load(&c.data);
@@ -1108,11 +1126,7 @@ async fn remote_sessions(c: &Ctx, p: &Value) -> ApiResult<Value> {
     let r = run(ssh().as_ref(), &["-o", "BatchMode=yes", "-o", "ConnectTimeout=5", "--", &ssh_target(m, ssh_config),
         "tmux -u ls -F \"tmux #{session_name} #{session_windows} #{session_attached}\" 2>/dev/null; zellij ls -n -s 2>/dev/null | sed \"s/^/zellij /\""], secs(12)).await;
     if r.code == 255 {
-        let e = &r.stderr;
-        let msg = if re("(?i)Host key|known_hosts").is_match(e) { "Open a shell once to trust its SSH key".to_string() }
-            else if re("(?i)denied").is_match(e) { "SSH needs a key here: set who to connect as, or add your key to the machine".into() }
-            else { format!("SSH couldn't connect: {}", e.trim().split('\n').next_back().unwrap_or("")) };
-        return Ok(json!({ "error": msg }));
+        return Ok(json!({ "error": ssh_error(&r.stderr) }));
     }
     Ok(json!({ "sessions": parse_sessions(&r.stdout) }))
 }

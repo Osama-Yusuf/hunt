@@ -445,7 +445,7 @@ pub fn read_action(source: &str, name: &str) -> bool {
         ("home", "top" | "usage" | "usageInfo" | "usageClear" | "usageReveal" | "netKeep")
         | ("containers", "apps" | "appPlan" | "appFolder" | "appInstall" | "appProgress" | "appCancel" | "appSecrets" | "appUninstall")
         | ("jobs", "detail" | "probe" | "which" | "complete" | "dryrun" | "name" | "recipes" | "recipeCheck" | "recipeTry")
-        | ("machines", "usage" | "portPhone" | "portHealth")
+        | ("machines", "usage" | "portPhone" | "portHealth" | "disk" | "diskScan" | "diskStop")
         | ("storage", "tree" | "large" | "clean")
         | ("k8s", "fetch" | "object" | "namespaces" | "probe" | "clusters" | "clusterPlan"))
 }
