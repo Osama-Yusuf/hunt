@@ -114,6 +114,7 @@ pub fn run() {
             let listener = bind();
             start(resources(Some(app.handle())));
             tauri::async_runtime::spawn(crate::server::serve(listener));
+            crate::update::start();
             #[cfg(windows)]
             if let Err(e) = crate::tray::start(app.handle(), show) { eprintln!("No icon by the clock: {e}"); }
             #[cfg(target_os = "linux")]

@@ -43,6 +43,7 @@ pub mod top;
 mod tray;
 pub mod usage;
 pub mod walk;
+#[cfg_attr(not(target_os = "macos"), path = "other/update.rs")]
 pub mod update;
 pub mod util;
 
