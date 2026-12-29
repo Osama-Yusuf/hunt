@@ -6,7 +6,7 @@ async function tab(machine, answer) {
   const on = {}, slot = { isConnected: true, offsetParent: {}, clientWidth: 900, querySelector: () => null, querySelectorAll: () => [], addEventListener: (t, f) => { on[t] = f; }, set html(v) { this.text = v; } };
   const calls = [], w = {
     viewIcon: () => '', emptyHero: o => o.title, esc: s => String(s).replace(/</g, '&lt;').replace(/"/g, '&quot;'), timeAgo: () => 'just now', localStorage: { getItem: () => null, setItem() {} },
-    document: { addEventListener() {} }, ResizeObserver: class { observe() {} disconnect() {} }, setTimeout: () => 0, clearTimeout() {}, showToast() {},
+    document: { addEventListener() {} }, ResizeObserver: class { observe() {} disconnect() {} }, setTimeout: f => { w.tick = f; return 1; }, clearTimeout() {}, showToast() {},
     HuntDiskLayout: { sunLayout: l => (l.kids || []).map(k => ({ depth: 1, node: k, fill: '#000', path: k.rest == null && !k.v ? `${l.path === '/' ? '' : l.path}/${k.n}` : null })) },
     sourceAction: async (...a) => { calls.push(a); return answer; }, confirmDialog: async () => true, openSession: (...a) => calls.push(['open', ...a]),
   };
@@ -15,7 +15,8 @@ async function tab(machine, answer) {
   w.HuntMachineDisk.mount(slot, machine, n => `${n}B`);
   await new Promise(setImmediate);
   const press = async data => { on.click({ target: { closest: () => ({ dataset: data }) } }); await new Promise(setImmediate); };
-  return { slot, calls, press };
+  const redraw = async () => { w.HuntMachineDisk.mount(slot, machine, n => `${n}B`); await new Promise(setImmediate); };
+  return { slot, calls, press, redraw, w };
 }
 const GB = 1e9;
 const machine = (over = {}) => ({ id: 'a', name: 'box', host: 'box', status: 'online', scope: { containers: true, actions: true }, snap: { disks: [{ mount: '/', total: 100 * GB, used: 50 * GB }, { mount: 'C:', total: 1, used: 1 }], dockerDisk: { images: { reclaimable: 3 * GB } } }, ...over });
@@ -44,6 +45,14 @@ test('cleanups show only for what is there, and only a name is sent', async () =
   assert.deepEqual({ ...calls.at(-1)[1] }, { id: 'a', kind: 'disk-clean', target: 'journal' });
   const watch = await tab(machine({ scope: { containers: true } }), done);
   assert.doesNotMatch(watch.slot.text, /docker-prune/, 'no button where the agent refuses actions');
+});
+
+test('a scan is followed again after its tab was out of sight', async () => {
+  const { slot, calls, redraw, w } = await tab(machine(), { running: true, mount: '/', started: 5, files: 9 });
+  slot.offsetParent = null; await w.tick();
+  const before = calls.length;
+  slot.offsetParent = {}; await redraw(); await redraw();
+  assert.equal(calls.length, before + 1, 'asked once, not at every redraw');
 });
 
 test('an ssh problem is said in words', async () => {

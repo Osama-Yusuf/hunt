@@ -5,24 +5,42 @@ use super::{bad, find, load, now_ms, secs, sq, ssh, ssh_config, ssh_error, ssh_t
 use serde_json::{json, Value};
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
-use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 
+/// Given to `sh` on its standard input, so a login shell that isn't like sh (fish, csh) never reads any of it.
 /// $1 the mount, $2 the smallest size worth a line, in KB. Lines out, tab after each letter:
-/// P the folder du walks, R when it reads as root, N lines so far, D/F size and path of a folder or a file,
-/// E how many things it couldn't read. du names a folder right after what is in it, which tells the two apart.
-const SCRIPT: &str = r#"export LC_ALL=C
-p=$1; s=
+/// P the folder du walks, M another Btrfs subvolume of that disk mounted inside it, R when it reads as root,
+/// N lines so far, D/F size and path of a folder or a file, E how many things it couldn't read.
+/// du names a folder right after what is in it, which tells the two apart. It stops at a subvolume, as at any
+/// other disk, so those are walked first, inner ones before outer ones, and the folders above get their size here.
+const SCRIPT: &str = r#"{ export LC_ALL=C
+p=$1; min=$2; s=
 if [ "$(uname)" = Darwin ] && [ "$p" = / ] && [ -d /System/Volumes/Data ]; then p=/System/Volumes/Data; fi
 if [ "$(id -u)" = 0 ]; then echo "R	1"; elif command -v sudo >/dev/null 2>&1 && sudo -n true 2>/dev/null; then s="sudo -n"; echo "R	1"; fi
 n="nice -n 19"; if ionice -c3 true 2>/dev/null; then n="$n ionice -c3"; fi
 echo "P	$p"
-exec 4>&1
-{ $s $n du -xak "$p" 2>&1 >&3 3>&- 4>&- | awk 'END { print "E\t" NR }' >&4; } 3>&1 | awk -v min="$2" '
-{ i = index($0, "\t"); k = substr($0, 1, i - 1); if (k !~ /^[0-9]+$/) next
-  f = substr($0, i + 1); n++
+set -- "$p"
+if [ -r /proc/mounts ]; then
+  from=; seen=" $(stat -c %d "$p" 2>/dev/null) "
+  while read -r src at kind _; do if [ "$at" = "$p" ]; then from=; [ "$kind" != btrfs ] || from=$src; fi; done </proc/mounts
+  [ -z "$from" ] || while read -r src at kind _; do
+    if [ "$kind" != btrfs ] || [ "$src" != "$from" ] || [ "$at" = "$p" ]; then continue; fi
+    case $at in *\\*) continue;; "${p%/}"/*) ;; *) continue;; esac
+    d=$(stat -c %d "$at" 2>/dev/null) || continue
+    case $seen in *" $d "*) continue;; esac
+    seen="$seen$d "; set -- "$at" "$@"; echo "M	$at"
+  done </proc/mounts
+fi
+{ $s $n du -xak "$@" 2>&1 >&3 3>&- | awk 'END { print "E\t" NR }' >&3; } 3>&1 | awk -v min="$min" '
+{ i = index($0, "\t"); k = substr($0, 1, i - 1); f = substr($0, i + 1)
+  if (k == "E") e = f
+  if (k !~ /^[0-9]+$/) next
+  n++
   if (k + 0 >= min) { q = f; if (q !~ /\/$/) q = q "/"; print (index(prev, q) == 1 ? "D" : "F") "\t" k "\t" f }
   prev = f; if (n % 5000 == 0) { print "N\t" n; fflush() } }
-END { print "N\t" n }'"#;
+END { print "N\t" n; print "E\t" e }'
+exit; } </dev/null
+"#;
 /// More lines than the smallest size allows for means something is off
 const MOST: usize = 200_000;
 /// Folders deeper than this count into the one above
@@ -63,17 +81,21 @@ D 1000 /";
 #[derive(Default)]
 pub(super) struct Scan { id: String, mount: String, started: i64, files: AtomicU64, done: Mutex<Option<Value>> }
 pub(super) struct Kept(Arc<Scan>, tokio::task::JoinHandle<()>);
+impl Kept { pub(super) fn of(&self, id: &str) -> bool { self.0.id == id } }
 impl Drop for Kept { fn drop(&mut self) { self.1.abort(); } } // ends ssh too: kill_on_drop
 
 /// du's lines, folded into folders inside folders
 #[derive(Default)]
-struct Fold { root: String, sudo: bool, denied: u64, lines: usize, open: Vec<(String, Value)>, top: Option<Value> }
+struct Fold { root: String, sudo: bool, denied: u64, lines: usize, open: Vec<(String, Value)>, top: Option<Value>,
+    /// the subvolumes to expect, those read but not in a folder yet, and what each adds to the folders above it
+    parts: Vec<String>, loose: Vec<(String, Value)>, more: Vec<(String, u64)> }
 impl Fold {
     /// Err when the answer is too long; Ok(Some) for a new count of what was read
     fn line(&mut self, l: &str) -> Result<Option<u64>, ()> {
         let Some((kind, rest)) = l.split_once('\t') else { return Ok(None) };
         match kind {
             "P" => self.root = rest.into(),
+            "M" => self.parts.push(rest.into()),
             "R" => self.sudo = true,
             "E" => self.denied = rest.trim().parse().unwrap_or(0),
             "N" => return Ok(rest.trim().parse().ok()),
@@ -81,23 +103,29 @@ impl Fold {
                 self.lines += 1;
                 if self.lines > MOST { return Err(()); }
                 let Some((kb, path)) = rest.split_once('\t') else { return Ok(None) };
-                let size = kb.parse::<u64>().unwrap_or(0).saturating_mul(1024);
+                let mut size = kb.parse::<u64>().unwrap_or(0).saturating_mul(1024);
                 let whole = path.trim_end_matches('/') == self.root.trim_end_matches('/');
                 // some du write //etc for the root's own folders
                 let path = path.replace("//", "/");
                 if !whole && path.matches('/').count() > DEEP { return Ok(None); }
                 let inside = format!("{}/", path.trim_end_matches('/'));
                 let at = self.open.iter().rposition(|(p, _)| !p.starts_with(&inside)).map_or(0, |i| i + 1);
-                let mut kids: Vec<Value> = self.open.drain(at..).map(|(p, mut v)| { v["n"] = json!(p[inside.len()..]); v }).collect();
+                let mut kids: Vec<Value> = self.open.drain(at..).chain(self.loose.extract_if(.., |(p, _)| p.starts_with(&inside))).map(|(p, mut v)| { v["n"] = json!(p[inside.len()..]); v }).collect();
                 kids.sort_by_key(|k| std::cmp::Reverse(k["s"].as_u64()));
+                let part = self.parts.contains(&path);
+                size += self.more.iter().filter(|(p, _)| p.starts_with(&inside)).map(|x| x.1).sum::<u64>();
                 let rest = size.saturating_sub(kids.iter().filter_map(|k| k["s"].as_u64()).sum());
                 let mut v = json!({ "s": size });
-                if kind == "D" { v["d"] = json!(1); }
+                if kind == "D" || part || !kids.is_empty() { v["d"] = json!(1); }
                 if !kids.is_empty() {
                     if rest > 0 { kids.push(json!({ "n": "Smaller items", "s": rest, "rest": 1 })); }
                     v["kids"] = json!(kids);
                 }
-                if whole { self.top = Some(v); } else { self.open.push((path, v)); }
+                if whole { self.top = Some(v); } else if part {
+                    self.more.retain(|(p, _)| !p.starts_with(&inside));
+                    self.more.push((path.clone(), size));
+                    self.loose.push((path, v));
+                } else { self.open.push((path, v)); }
             }
             _ => {}
         }
@@ -105,22 +133,23 @@ impl Fold {
     }
 }
 
-fn command(mount: &str, used: f64) -> String {
+fn script(mount: &str, used: f64) -> String {
     // at most 4,000 separate items on a disk, whatever it holds, and none under 1 MB
     let min = ((used / 4000.0 / 1024.0) as u64).max(1024);
-    format!("sh -c {} hunt {} {min}", sq(SCRIPT), sq(mount))
+    format!("set -- {} {min}\n{SCRIPT}", sq(mount))
 }
 
-async fn scan(target: String, cmd: String, s: &Scan) -> Value {
+async fn scan(target: String, script: String, s: &Scan) -> Value {
     let fail = |e: String| json!({ "error": e });
     let mut c = tokio::process::Command::new(ssh());
     #[cfg(target_os = "linux")]
     crate::desktop::clean(c.as_std_mut());
     #[cfg(windows)]
     c.creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW);
-    c.args(["-o", "BatchMode=yes", "-o", "ConnectTimeout=5", "-o", "ServerAliveInterval=15", "--", &target, &cmd]).env("PATH", crate::util::search_path())
-        .kill_on_drop(true).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped());
+    c.args(["-o", "BatchMode=yes", "-o", "ConnectTimeout=5", "-o", "ServerAliveInterval=15", "--", &target, "sh"]).env("PATH", crate::util::search_path())
+        .kill_on_drop(true).stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped());
     let mut child = match c.spawn() { Ok(c) => c, Err(e) => return fail(e.to_string()) };
+    if let Some(mut i) = child.stdin.take() { let _ = i.write_all(script.as_bytes()).await; }
     let (mut out, err) = (BufReader::new(child.stdout.take().unwrap()), child.stderr.take().unwrap());
     let said = tokio::spawn(async move { let mut b = vec![]; let _ = err.take(16_384).read_to_end(&mut b).await; String::from_utf8_lossy(&b).into_owned() });
     let (mut fold, mut buf) = (Fold::default(), vec![]);
@@ -155,11 +184,11 @@ impl Machines {
         let used = self.live.lock().unwrap().get(id).and_then(|l| l.snap.as_ref()).and_then(|s| s["disks"].as_array())
             .and_then(|d| d.iter().find(|d| d["mount"] == mount)).map(|d| d["used"].as_f64().unwrap_or(0.0)).ok_or_else(|| bad("This machine doesn't have that disk"))?;
         if !mount.starts_with('/') { return Err(bad("Hunt can't read this kind of disk")); }
-        let (target, cmd) = (ssh_target(m, ssh_config), command(mount, used));
+        let (target, script) = (ssh_target(m, ssh_config), script(mount, used));
         let s = Arc::new(Scan { id: id.into(), mount: mount.into(), started: now_ms(), ..Default::default() });
         let mine = s.clone();
         let task = tokio::spawn(async move {
-            let r = tokio::time::timeout(secs(3600), scan(target, cmd, &mine)).await.unwrap_or_else(|_| json!({ "error": "Stopped after an hour" }));
+            let r = tokio::time::timeout(secs(3600), scan(target, script, &mine)).await.unwrap_or_else(|_| json!({ "error": "Stopped after an hour" }));
             *mine.done.lock().unwrap() = Some(r);
         });
         *self.disk.lock().unwrap() = Some(Kept(s, task));
@@ -198,7 +227,7 @@ impl Machines {
     }
 
     pub(super) fn disk_stop(&self, p: &Value) -> Value {
-        self.disk.lock().unwrap().take_if(|k| k.0.id == p.str_of("id") && k.0.done.lock().unwrap().is_none());
+        self.disk.lock().unwrap().take_if(|k| k.of(p.str_of("id")) && k.0.done.lock().unwrap().is_none());
         json!({})
     }
 
@@ -240,6 +269,16 @@ mod tests {
         assert!(f.line("F\t1\t/a").is_err());
     }
 
+    #[test]
+    fn a_subvolume_counts_in_the_folders_above_it() {
+        let t = fold("P\t/\nM\t/home\nM\t/home/me\nM\t/var/lib/box\nF\t70\t/var/lib/box/a\nD\t80\t/var/lib/box\nF\t30\t/home/me/b\nD\t30\t/home/me\nF\t5\t/home/c\nD\t10\t/home\nF\t7\t/bin\nF\t3\t/var/lib\nD\t9\t/var\nD\t20\t/").top.unwrap();
+        let kb = |v: &Value| v["s"].as_u64().unwrap() / 1024;
+        assert_eq!(kb(&t), 140, "{t}");
+        assert_eq!(t["kids"].as_array().unwrap().iter().map(|k| (k["n"].as_str().unwrap(), kb(k))).collect::<Vec<_>>(), [("var", 89), ("home", 40), ("bin", 7), ("Smaller items", 4)]);
+        assert_eq!((&t["kids"][0]["kids"][0]["n"], kb(&t["kids"][0]["kids"][0]), &t["kids"][0]["kids"][0]["d"]), (&json!("lib"), 83, &json!(1)));
+        assert_eq!((&t["kids"][1]["kids"][0]["n"], kb(&t["kids"][1]["kids"][0])), (&json!("me"), 30));
+    }
+
     /// The script itself, with this computer's own du and awk
     #[test]
     fn the_script_reads_a_folder() {
@@ -249,12 +288,18 @@ mod tests {
         std::fs::create_dir_all(&odd).unwrap();
         std::fs::write(odd.join("big\ttab"), vec![1u8; 3 << 20]).unwrap();
         std::fs::write(d.join("small"), "x").unwrap();
-        let o = std::process::Command::new("sh").args(["-c", &command(d.to_str().unwrap(), 0.0)]).output().unwrap();
+        std::fs::create_dir(d.join("shut")).unwrap();
+        std::fs::set_permissions(d.join("shut"), std::os::unix::fs::PermissionsExt::from_mode(0)).unwrap();
+        let mut c = std::process::Command::new("sh").stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).spawn().unwrap();
+        std::io::Write::write_all(&mut c.stdin.take().unwrap(), script(d.to_str().unwrap(), 0.0).as_bytes()).unwrap();
+        let o = c.wait_with_output().unwrap();
+        std::fs::set_permissions(d.join("shut"), std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
         std::fs::remove_dir_all(&d).unwrap();
         let out = String::from_utf8_lossy(&o.stdout);
         let f = fold(&out);
         let t = f.top.unwrap_or_else(|| panic!("{out} {}", String::from_utf8_lossy(&o.stderr)));
-        assert_eq!((f.denied, &t["kids"][0]["n"], &t["kids"][0]["d"]), (0, &json!("it's $(touch no)"), &json!(1)), "{t}");
+        assert_eq!((f.denied, f.sudo) , (!f.sudo as u64, f.sudo), "{out}");
+        assert_eq!((&t["kids"][0]["n"], &t["kids"][0]["d"]), (&json!("it's $(touch no)"), &json!(1)), "{t}");
         let file = &t["kids"][0]["kids"][0]["kids"][0];
         assert!(file["n"] == "big\ttab" && file["d"].is_null() && file["s"].as_u64().unwrap() >= 3 << 20, "{t}");
         assert!(out.lines().any(|l| l.starts_with("N\t")));

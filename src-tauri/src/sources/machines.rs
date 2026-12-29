@@ -921,6 +921,7 @@ impl Machines {
     fn forget(&self, c: &Ctx, list: Vec<Value>, id: &str) -> ApiResult<Value> {
         save(c, &list.into_iter().filter(|m| m.str_of("id") != id).collect::<Vec<_>>())?;
         self.live.lock().unwrap().remove(id);
+        self.disk.lock().unwrap().take_if(|k| k.of(id));
         let _ = std::fs::remove_file(paths(&c.data).pics.join(format!("{id}.png")));
         history::remove(&c.data, id).map_err(|e| ApiErr::new(500, e.to_string()))?;
         Ok(json!({}))

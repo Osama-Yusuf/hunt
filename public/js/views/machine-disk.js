@@ -26,7 +26,7 @@
     ['containers', 'docker-prune-containers', 'Stopped containers', 'Removes every stopped container and what was written inside it. Volumes stay'],
   ];
   const WORTH = 50 * 1048576;
-  let slot, m, bytes, canvas, shapes = [], hot = null, mode = 'sun', W = 0, H = 0, timer, resize;
+  let slot, m, bytes, canvas, shapes = [], hot = null, mode = 'sun', W = 0, H = 0, timer, busy = 0, resize;
   try { mode = localStorage.getItem('hunt:machine-disk') === 'tree' ? 'tree' : 'sun'; } catch {}
   const state = new Map(); // machine id -> { mount, scan, tree, started, path }
   const of = id => { if (!state.has(id)) state.set(id, { path: [] }); return state.get(id); };
@@ -164,9 +164,10 @@
   function go(path) { of(m.id).path = path; paint(true); }
 
   async function poll() {
-    clearTimeout(timer);
-    if (!shown()) return;
-    const id = m.id, s = of(id), r = await sourceAction('machines', 'disk', { id, has: s.started }, () => {});
+    clearTimeout(timer); timer = null;
+    if (!shown()) return; // mount() goes on when the page is looked at again
+    busy++;
+    const id = m.id, s = of(id), r = await sourceAction('machines', 'disk', { id, has: s.started }, () => {}).finally(() => busy--);
     if (r && 'running' in r) {
       s.scan = r;
       if (r.tree) Object.assign(s, { tree: r.tree, started: r.started, at: r.at, denied: r.denied, root: r.root, path: [] });
@@ -179,7 +180,8 @@
     const id = m.id, s = of(id), mount = disk().mount;
     s.scan = { running: true, mount, files: 0 };
     paint();
-    if (!await sourceAction('machines', 'diskScan', { id, mount })) { s.scan = null; return paint(); }
+    busy++;
+    if (!await sourceAction('machines', 'diskScan', { id, mount }).finally(() => busy--)) { s.scan = null; return paint(); }
     poll();
   }
   async function clean(id) {
@@ -239,7 +241,9 @@
         resize = new ResizeObserver(() => { if (shown() && Math.abs(el.clientWidth - w) > 1) { w = el.clientWidth; paint(true); } });
         resize.observe(el);
       }
-      if (other) { shapes = []; paint(true); poll(); } else if (!hot) paint(); // the row or slice under the pointer stays as it is
+      if (other) { shapes = []; paint(true); poll(); return; }
+      if (of(m.id).scan?.running && !timer && !busy) poll();
+      if (!hot) paint(); // the row or slice under the pointer stays as it is
     },
   };
 })();
