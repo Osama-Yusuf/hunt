@@ -27,6 +27,8 @@ fn window(app: &AppHandle, focus: bool) {
         .title("Hunt")
         .inner_size(1400.0, 850.0)
         .min_inner_size(800.0, 500.0)
+        .prevent_overflow() // a laptop's screen may be smaller than that
+        .center()
         .focused(focus)
         .background_color(tauri::window::Color(12, 13, 15, 255))
         .initialization_script("window.__HUNT_APP__ = true;")
