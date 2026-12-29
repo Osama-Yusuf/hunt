@@ -9,7 +9,7 @@ Find which project or coding agent started a dev server on your Mac, then jump t
   <img src="docs/hero.gif" alt="Hunt traces port 3000 to Claude Code in storefront on feat/checkout, then shows the runaway CPU, memory leak, waiting agent, disk map, and remote machines in the desktop app." />
 </picture>
 
-[Install with Homebrew](#install) · [Download for macOS](https://github.com/Osama-Yusuf/hunt/releases/latest) · [Watch in HD](docs/hero.mp4) · [View the still image](docs/hero-poster.png)
+[Install with Homebrew](#install) · [Download for macOS](https://github.com/Osama-Yusuf/hunt/releases/latest) · [Linux and Windows beta](#linux-and-windows-beta) · [Watch in HD](docs/hero.mp4) · [View the still image](docs/hero-poster.png)
 
 ## Port 3000 already in use?
 
@@ -32,6 +32,18 @@ Requires macOS 13 or later on Apple Silicon. Hunt checks GitHub for new releases
 <p align="center"><img src="docs/onboarding.png" width="720" alt="First run: what Hunt already sees, then pick your tabs" /></p>
 
 On first run Hunt shows what it already found on your Mac and lets you pick which tabs to keep. You can change that later in Settings. `⌘1` to `⌘9` follow the tabs you keep, so hiding one moves the rest up.
+
+## Linux and Windows (beta)
+
+Get the file for your system from the [latest release](https://github.com/Osama-Yusuf/hunt/releases/latest).
+
+- **Windows 11, x64**: run `Hunt-…-windows-x64-setup.exe`. It needs no administrator. It isn't signed yet, so Windows warns about an unknown publisher: choose **More info**, then **Run anyway**.
+- **Ubuntu 22.04 or later, Debian 12 or later**: `sudo apt install ./hunt-desktop_…_amd64.deb`, or `arm64`. The package is called `hunt-desktop` because `hunt` is another program there.
+- **Other Linux**: `chmod +x` the `.AppImage` and open it. If your system has no FUSE, add `--appimage-extract-and-run`. The AppImage is tested on Kali. Fedora and Arch are untested.
+
+All nine tabs are there. Not yet: Ask Hunt, alerts, app and cluster installs, starting servers or agents from Hunt, worktrees, uninstalling apps, large and duplicate files, jumping to a terminal window, and actions on remote machines, which you can only watch. On Windows, Sessions shows tmux inside WSL.
+
+Hunt says when a newer version is out and links to it. You install it yourself. Cleaning moves things to the Trash or the Recycle Bin, so look there first if something is missing. Found a problem? [Open an issue](https://github.com/Osama-Yusuf/hunt/issues) with your system's name and version.
 
 ## What's in each tab
 
