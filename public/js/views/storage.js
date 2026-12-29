@@ -1201,6 +1201,7 @@
 
   let lastQ = '';
   window.addEventListener('hunt-bin-stale', () => { loadedAt = 0; });
+  window.HuntDiskLayout = { sunLayout, treeLayout, hsl, ink }; // a machine's Storage tab draws the same map (machine-disk.js)
   HuntViews.storage = {
     // the last cleanup scan's rows, for the Jobs composer's size hints (null before Storage has loaded)
     cleanItems: () => items,

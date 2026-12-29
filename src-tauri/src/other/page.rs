@@ -376,7 +376,8 @@ fn change(path: &str, text: &str, windows: bool) -> String {
     out = swapped(&path, &swapped(&path, &out, SWAP), if windows { WINDOWS } else { LINUX });
     for (from, to) in WORDS { out = out.replace(from, to); }
     if path.ends_with(".html") {
-        let hide = format!("<style>{HIDE}{} {{ display: none !important; }}</style>\n</head>", if windows { HIDE_WINDOWS } else { HIDE_LINUX });
+        // scrollbars are always there on these systems, and white unless told otherwise
+        let hide = format!("<style>{HIDE}{} {{ display: none !important; }} html {{ scrollbar-color: rgb(128 128 128 / .5) transparent; }}</style>\n</head>", if windows { HIDE_WINDOWS } else { HIDE_LINUX });
         out = out.replacen("</head>", &hide, 1);
     }
     out
@@ -430,7 +431,7 @@ mod tests {
     fn no_mac_words_are_left_where_people_look() {
         for windows in [false, true] {
             for f in ["public/index.html", "views/history.html", "views/lock.html", "js/tabprefs.js", "js/onboarding.js", "js/keys.js", "js/history.js", "js/menus.js", "js/view-helpers.js",
-                "js/view-registry.js", "js/settings.js", "js/views/home.js", "js/views/servers.js", "js/views/vitals.js", "js/views/containers.js", "js/views/sessions.js", "js/views/coding.js", "js/views/machines.js", "js/terminal.js", "js/views/jobs.js", "js/views/apps.js", "js/views/storage.js"] {
+                "js/view-registry.js", "js/settings.js", "js/views/home.js", "js/views/servers.js", "js/views/vitals.js", "js/views/containers.js", "js/views/sessions.js", "js/views/coding.js", "js/views/machines.js", "js/views/machine-disk.js", "js/terminal.js", "js/views/jobs.js", "js/views/apps.js", "js/views/storage.js"] {
                 let mut text = change(f, &file(f), windows);
                 // what a Mac says about its volumes, snapshots and Full Disk Access: storage.rs sends none of it
                 for (from, to) in [("function systemLines", "// folders skipped"), ("async function thinSnapshots", "// the disk as one ring"), ("(snapshotNote ?", "const details"), ("if (s.fda === false", "view.querySelector('#stNotes')")] {
