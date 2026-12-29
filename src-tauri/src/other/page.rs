@@ -49,6 +49,13 @@ const SWAP: Swaps = &[
         ("Hold &#8984; &#8997; &#8963;", "Hold Ctrl or Alt"),
         ("to copy it, right-click to open a terminal there.", "to copy it."),
         ("before, with restart<", "before<"),
+        ("The update is downloaded and verified. Hunt restarts in a second.", "Opens its download page"),
+    ]),
+    // a newer version is something to download yourself
+    ("js/settings.js", &[
+        ("pill.style.display = ready ?", "pill.style.display = u.available ?"),
+        ("`Restart to update to ${u.latest}`", "`Hunt ${u.latest} is out`"),
+        ("$('updateBadge').addEventListener('click', installUpdate);", "$('updateBadge').addEventListener('click', () => window.open(update.url, '_blank'));"),
     ]),
     ("views/history.html", &[]),
     ("views/lock.html", &[("Unlock with Touch ID", "Unlock")]),
@@ -339,7 +346,7 @@ const WORDS: &[(&str, &str)] = &[
 ];
 
 /// Buttons and rows for what isn't here yet, inside markup too long to take out line by line
-const HIDE: &str = "#orbBtn, #usageReveal, #updateCheck, #autoUpdateRow, .settings-row:has(#rexHintToggle), .settings-row:has(#netAlwaysToggle), \
+const HIDE: &str = "#orbBtn, #usageReveal, #autoUpdateRow, .settings-row:has(#rexHintToggle), .settings-row:has(#netAlwaysToggle), \
     .ob-tile[data-free], [onclick^=\"openEditor(\"], .actions-menu [onclick^=\"openTerminal(\"], [onclick^=\"startServer(\"], [onclick^=\"HuntRuns.\"], \
     [onclick^=\"HuntViews.containers.locate(\"], [onclick^=\"HuntViews.containers.openCompose(\"], .st-auto, #stPanes [data-v=\"large\"], #stPanes [data-v=\"apps\"], #stPanes [data-v=\"dupes\"]";
 /// Taken out again by html() where something shows notifications
