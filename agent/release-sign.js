@@ -4,7 +4,7 @@
 //
 //   node agent/release-sign.js keygen          create the key (once; back it up, keep it off GitHub)
 //   node agent/release-sign.js pub             the lines to embed: install-agent.sh and -X main.updateKey
-//   node agent/release-sign.js sign <file>     writes <file>.sig (SSHSIG, for install-agent.sh)
+//   node agent/release-sign.js sign <file>     writes <file>.hunt.sig (SSHSIG, for install-agent.sh)
 //   node agent/release-sign.js raw <file>      writes <file>.sig (base64 Ed25519, for the agent's self-update)
 //
 // Key: $HUNT_RELEASE_KEY or ~/.config/hunt/release-key.pem
@@ -35,9 +35,9 @@ if (cmd === 'keygen') {
   const pub = crypto.createPublicKey(load());
   console.log(`install-agent.sh:  ssh-ed25519 ${sshPub(pub).toString('base64')}`);
   console.log(`-X main.updateKey=${raw(pub).toString('base64')}`);
-} else if ((cmd === 'sign' || cmd === 'sign-legacy') && file) {
-  fs.writeFileSync(file + (cmd === 'sign' ? '.hunt.sig' : '.sig'), sign(load(), fs.readFileSync(file)));
-  console.log(`Signed ${file}.sig`);
+} else if (cmd === 'sign' && file) {
+  fs.writeFileSync(file + '.hunt.sig', sign(load(), fs.readFileSync(file)));
+  console.log(`Signed ${file}.hunt.sig`);
 } else if (cmd === 'raw' && file) {
   fs.writeFileSync(file + '.sig', crypto.sign(null, fs.readFileSync(file), load()).toString('base64') + '\n');
   console.log(`Signed ${file}.sig`);
