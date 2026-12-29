@@ -51,7 +51,11 @@ try {
   await machine();
   next('The machine is ready');
   await until('SSH to answer', () => { try { return there('echo yes'); } catch (e) { console.log(String(e.stderr)); } }, 60);
-  hunt = await start(bin, 4609);
+  // the pull request that raises the version runs before that release exists: the latest one's installer then, still checked against ours
+  const from = 'https://github.com/Osama-Yusuf/hunt/releases', { version } = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url)));
+  const out = (await fetch(`${from}/download/v${version}/install-agent.sh`, { method: 'HEAD' })).status !== 404;
+  if (!out) console.log(`v${version} isn't out yet: the latest release's installer`);
+  hunt = await start(bin, 4609, out ? {} : { HUNT_INSTALL_URL: `${from}/latest/download/install-agent.sh` });
   const act = (name, body) => hunt.act('machines', name, body);
   const first = await until('Machines', () => hunt.latest.machines);
   check('a key of its own', /^[0-9a-f]{64}$/.test(first.masterFp), true, 'expected');
