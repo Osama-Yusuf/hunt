@@ -140,6 +140,7 @@
       regions.render(view, page(m, regions));
       syncPortChecks();
       HuntViews.machines.panel?.refresh();
+      if (mtab === 'storage' && m.snap) HuntMachineDisk.mount(document.getElementById('machineDisk'), m, bytes);
       if (mtab === 'sessions' && !muxes[m.id]) HuntViews.machines.sessions(m.id);
       return;
     }
@@ -396,13 +397,13 @@
 
   // ── One machine: a page with the same tabs as Hunt itself ───────
   const TABS = [
-    ['overview', 'Home'], ['ports', 'Ports', 'ports'], ['sessions', 'Sessions'], ['containers', 'Containers', 'containers'],
+    ['overview', 'Home'], ['ports', 'Ports', 'ports'], ['sessions', 'Sessions'], ['containers', 'Containers', 'containers'], ['storage', 'Storage', 'system'],
     ['agents', 'Agents', 'processes'], ['processes', 'Processes', 'processes'], ['services', 'Services'], ['settings', 'Settings'],
   ];
   const navIcon = sel => document.querySelector(sel)?.outerHTML || '';
   const TAB_ICON = {
     overview: () => navIcon('#tabs [data-tab="home"] svg'), ports: () => navIcon('#tabs [data-tab="servers"] svg'),
-    containers: () => navIcon('#tabs [data-tab="containers"] svg'), agents: () => navIcon('#tabs [data-tab="coding"] svg'), sessions: () => navIcon('#tabs [data-tab="sessions"] svg'),
+    containers: () => navIcon('#tabs [data-tab="containers"] svg'), agents: () => navIcon('#tabs [data-tab="coding"] svg'), sessions: () => navIcon('#tabs [data-tab="sessions"] svg'), storage: () => navIcon('#tabs [data-tab="storage"] svg'),
     services: () => ICON.sliders, settings: () => navIcon('#settingsBtn svg'), processes: () => svg('<polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/>'),
   };
   let mtab = 'overview';
@@ -446,7 +447,8 @@
       case 'crash': return card('Crash loop', `Container <b>${esc(s.name)}</b> keeps restarting`, `<div class="hval">${it.value || '?'}<small> restarts</small></div><div class="hdots">${Array.from({ length: Math.min(12, it.value || 1) }, (_, i) => `<i style="animation-delay:${90 * i}ms"></i>`).join('')}</div>`, show('containers', `c:${s.id}`) + (m.scope?.actions ? actBtn(m, 'container-stop', s.id, s.name, 'hbtn danger', `${ICON.stop}Stop it`) : ''), `<div class="hcard-meta"><span class="trunc">${esc(s.image || '')}</span><span class="trunc">${esc(it.status || '')}</span></div>`);
       case 'disk': {
         const reclaim = Object.values(m.snap?.dockerDisk || {}).reduce((n, b) => n + (b.reclaimable || 0), 0);
-        return card(it.severity === 'critical' ? 'Disk almost full' : 'Disk filling up', `<b>${esc(s.mount)}</b> is ${Math.round(it.value)}% full, ${bytes(it.free)} left${reclaim && s.mount === dockerMount ? ` · ${bytes(reclaim)} reclaimable in Docker` : ''}`, `<div class="hval">${Math.round(it.value)}<small>%</small></div>`);
+        return card(it.severity === 'critical' ? 'Disk almost full' : 'Disk filling up', `<b>${esc(s.mount)}</b> is ${Math.round(it.value)}% full, ${bytes(it.free)} left${reclaim && s.mount === dockerMount ? ` · ${bytes(reclaim)} reclaimable in Docker` : ''}`, `<div class="hval">${Math.round(it.value)}<small>%</small></div>`,
+          `<button class="hbtn" data-v="${esc(s.mount)}" onclick="HuntMachineDisk.show('${m.id}', this.dataset.v)">${ICON.jump}See what fills it</button>`);
       }
       case 'pressure': return card('Out of memory', `Memory has been over 90% for 5 minutes`, line(`${Math.round(it.value)}<small>%</small>`, 'var(--red)', 'last 5 min'));
       case 'finished': return `<div data-key="${esc(it.id)}" class="hrow hdone sev-done${Date.now() - it.since < 120000 ? ' fresh' : ''}">
@@ -541,7 +543,7 @@
       }).join('')}
       ${(m.items || []).length > all.length ? `<div class="hfoot">${m.items.length - all.length} snoozed · <button class="link-btn" onclick="HuntViews.machines.snooze()">show them</button></div>` : ''}
       <div class="mcols2">
-        ${s?.disks?.length ? `<section class="mgroup"><h4>Storage</h4>${s.disks.map(d => `<div class="mdisk"><span class="trunc">${esc(d.mount)}</span><span class="hbar"><i style="width:${pct(d.used, d.total).toFixed(1)}%;background:${pct(d.used, d.total) > 90 ? 'var(--red)' : '#34d399'}"></i></span><em>${bytes(d.total - d.used)} free</em></div>`).join('')}</section>` : ''}
+        ${s?.disks?.length ? `<section class="mgroup"><h4>Storage <button class="link-btn" onclick="HuntViews.machines.tab('storage')">What fills it</button></h4>${s.disks.map(d => `<div class="mdisk"><span class="trunc">${esc(d.mount)}</span><span class="hbar"><i style="width:${pct(d.used, d.total).toFixed(1)}%;background:${pct(d.used, d.total) > 90 ? 'var(--red)' : '#34d399'}"></i></span><em>${bytes(d.total - d.used)} free</em></div>`).join('')}</section>` : ''}
       </div>
       ${s?.errors?.length ? `<p class="hcap">Couldn't read: ${esc(s.errors.join('; '))}</p>` : ''}`;
   }
@@ -761,6 +763,7 @@
         <td class="mspark">${sparkline(m.procSpark?.[p.pid], { color: 'var(--accent)', w: 80, h: 20 })}</td><td class="num code ${p.mem >= 1073741824 ? 'hot' : ''}">${bytes(p.mem)}</td>${started ? `<td class="num">${age(m, p.start)}</td>` : ''}${rowMenu(`mp-${p.pid}`, [copyItem(p.pid, 'PID'), reloadable.test(p.name) && names.get(p.ppid) !== p.name && signed(m, 'process-hup', pidStart(p), p.name, ICON.redo, 'Send reload signal (SIGHUP)'), signed(m, 'process-stop', pidStart(p), p.name, ICON.stop, 'Stop'), signed(m, 'process-kill', pidStart(p), p.name, ICON.close, 'Force quit', 'danger')])}</tr>`, p.ppid]);
       return ch.html + table(regions, [['Process', '', 'name'], ['User', '', 'user'], ['PID', 'num', 'pid'], ['CPU', 'num', 'cpu'], ['Last 15 min'], ['Memory', 'num', 'mem'], ...(started ? [['Started', 'num', 'start']] : []), ['']], rows, 'No processes match') + '<p class="hcap mnote">Top CPU and memory users plus coding agents, refreshed every 3 seconds.</p>';
     }
+    if (mtab === 'storage') return '<div id="machineDisk" data-live-slot></div>'; // machine-disk.js
     if (mtab === 'services') {
       const rows = sorted(s.services.filter(v => matches(q, v.name))).map(v => ['service:' + v.name, `<tr data-key="service:${esc(v.name)}"><td><b>${esc(v.name)}</b></td><td class="num">${pctText(v.cpu)}</td><td class="num">${bytes(v.mem)}</td><td class="num">${v.pids}</td></tr>`]);
       return table(regions, [['Service', '', 'name'], ['CPU', 'num', 'cpu'], ['Memory', 'num', 'mem'], ['Processes', 'num', 'pids']], rows, 'No services match') + '<p class="hcap mnote">Systemd units in system.slice.</p>';

@@ -429,7 +429,7 @@ mod tests {
     fn no_mac_words_are_left_where_people_look() {
         for windows in [false, true] {
             for f in ["public/index.html", "views/history.html", "views/lock.html", "js/tabprefs.js", "js/onboarding.js", "js/keys.js", "js/history.js", "js/menus.js", "js/view-helpers.js",
-                "js/view-registry.js", "js/settings.js", "js/views/home.js", "js/views/servers.js", "js/views/vitals.js", "js/views/containers.js", "js/views/sessions.js", "js/views/coding.js", "js/views/machines.js", "js/terminal.js", "js/views/jobs.js", "js/views/apps.js", "js/views/storage.js"] {
+                "js/view-registry.js", "js/settings.js", "js/views/home.js", "js/views/servers.js", "js/views/vitals.js", "js/views/containers.js", "js/views/sessions.js", "js/views/coding.js", "js/views/machines.js", "js/views/machine-disk.js", "js/terminal.js", "js/views/jobs.js", "js/views/apps.js", "js/views/storage.js"] {
                 let mut text = change(f, &file(f), windows);
                 // what a Mac says about its volumes, snapshots and Full Disk Access: storage.rs sends none of it
                 for (from, to) in [("function systemLines", "// folders skipped"), ("async function thinSnapshots", "// the disk as one ring"), ("(snapshotNote ?", "const details"), ("if (s.fda === false", "view.querySelector('#stNotes')")] {
