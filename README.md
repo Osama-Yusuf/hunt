@@ -41,7 +41,7 @@ Get the file for your system from the [latest release](https://github.com/Osama-
 - **Ubuntu 22.04 or later, Debian 12 or later**: `sudo apt install ./hunt-desktop_…_amd64.deb`, or `arm64`. The package is called `hunt-desktop` because `hunt` is another program there.
 - **Other Linux**: `chmod +x` the `.AppImage` and open it. If your system has no FUSE, add `--appimage-extract-and-run`. The AppImage is tested on Kali. Fedora and Arch are untested.
 
-All nine tabs are there. Not yet: Ask Hunt, alerts, app and cluster installs, starting servers or agents from Hunt, worktrees, uninstalling apps, large and duplicate files, jumping to a terminal window, and actions on remote machines, which you can only watch. On Windows, Sessions shows tmux inside WSL.
+All nine tabs are there. Not yet: Ask Hunt, alerts, app and cluster installs, starting servers or agents from Hunt, worktrees, uninstalling apps, large and duplicate files, jumping to a terminal window, and actions on remote machines, which you can only watch. On Windows, the Sessions tab shows tmux inside WSL, and is there only when WSL is installed.
 
 Hunt says when a newer version is out and links to it. You install it yourself. Cleaning moves things to the Trash or the Recycle Bin, so look there first if something is missing. Found a problem? [Open an issue](https://github.com/Osama-Yusuf/hunt/issues) with your system's name and version.
 
