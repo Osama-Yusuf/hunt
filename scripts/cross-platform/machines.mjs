@@ -119,6 +119,16 @@ try {
   const sshes = () => win ? sh('tasklist', '/NH', '/FO', 'CSV', '/FI', 'IMAGENAME eq ssh.exe').split('\n').filter(l => l.startsWith('"ssh.exe"')).length : sh('ps', '-eo', 'comm=').split('\n').filter(l => l.trim() === 'ssh').length;
   check('closing a shell that keeps printing', `${t.out.includes('from-check\r\nfrom-check')}, ${await until('ssh to go', () => !sshes(), 15).then(() => 0).catch(sshes)} ssh left, ${(await act('sshTarget', { id })).body.target}`, 'true, 0 ssh left, hunt-self', win ? 'tasklist' : 'ps');
   next('Its terminals work');
+
+  // what fills its disk, read over the same SSH login
+  const big = `${there('mkdir -p "$HOME/from check" && dd if=/dev/zero of="$HOME/from check/big one.bin" bs=1048576 count=200 2>/dev/null; cd && pwd -P')}/from check/big one.bin`;
+  const { mount } = m().snap.disks.filter(d => big.startsWith(d.mount.replace(/\/?$/, '/'))).sort((a, b) => b.mount.length - a.mount.length)[0] ?? {};
+  check('the disk its home is on', mount, there(`df -P "$HOME" | awk 'NR==2{print $6}'`), 'df');
+  await act('diskScan', { id, mount });
+  const disk = await until('its disk to be read', async () => { const d = (await act('disk', { id })).body; return d.running === false && d; }, 180);
+  const found = big.slice(mount.length).split('/').filter(Boolean).reduce((at, n) => at?.kids?.find(k => k.n === n), disk.tree);
+  check('reading its disk', disk.error ?? 'read', 'read', 'expected');
+  near('a file on it, MB', found && found.s / 1048576, there(`du -k '${big}'`).split(/\s/)[0] / 1024, 'du', 1);
   t = hunt.terminal('machines', { id, kind: 'agent-update' });
   const update = await until('the update to end', () => t.exit, 120).catch(e => ({ reason: e.message }));
   check('updating the agent', `${update.reason} ${update.code}`, 'Ended 0', t.out.replace(/\x1b\][^\x07]*\x07|\x1b\[[0-9;?]*[a-zA-Z]/g, '').trim().split(/\r?\n/).pop());
@@ -132,9 +142,10 @@ try {
   await p.click('#tabs [data-tab="machines"]', 2500);
   await p.picture('machines');
   await p.run(`HuntViews.machines.open('${id}')`);
-  let onTab = '';
-  for (const tab of ['overview', 'ports', 'sessions', 'processes', 'settings']) { await p.run(`HuntViews.machines.tab('${tab}')`); await sleep(2500); await p.picture(`machine-${tab}`); if (tab === 'sessions') await until('its sessions', async () => (onTab = await p.run(`document.querySelector('#machinesView').innerText`) ?? '').includes('from-check'), 15).catch(() => {}); }
+  let onTab = '', onStorage = '';
+  for (const tab of ['overview', 'ports', 'sessions', 'processes', 'storage', 'settings']) { await p.run(`HuntViews.machines.tab('${tab}')`); await sleep(2500); await p.picture(`machine-${tab}`); if (tab === 'storage') onStorage = await p.run(`document.querySelector('#machinesView').innerText`) ?? ''; if (tab === 'sessions') await until('its sessions', async () => (onTab = await p.run(`document.querySelector('#machinesView').innerText`) ?? '').includes('from-check'), 15).catch(() => {}); }
   const seen = await p.run(`document.querySelector('#machinesView').innerText`) ?? '';
+  check('its disk on the page', ['free of', 'Read again'].map(x => onStorage.includes(x)).join(), 'true,true', 'expected');
   check('its session on the page', ['from-check', 'Attach ›', "can't attach"].map(x => onTab.includes(x)).join(), win ? 'true,false,true' : 'true,true,false', 'listed, a button, a note');
   check('its page', seen.includes('self'), true, 'expected');
   await p.run('HuntViews.machines.back()');
